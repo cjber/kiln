@@ -22,9 +22,11 @@ function sockets(): string[] {
 
 async function windowsAt(socket: string): Promise<KittyWindow[]> {
   const process = Bun.spawn(["kitty", "@", "--to", socket, "ls"], { stdout: "pipe", stderr: "ignore", timeout: 2_000 });
-  if (await process.exited) return [];
+  // Read while it runs: a listing larger than the pipe blocks the child until someone reads, and the timeout kills it.
+  const [source, code] = await Promise.all([new Response(process.stdout).text(), process.exited]);
+  if (code) return [];
   try {
-    const instances = JSON.parse(await new Response(process.stdout).text()) as KittyLs;
+    const instances = JSON.parse(source) as KittyLs;
     return instances.flatMap((instance) =>
       instance.tabs.flatMap((tab) =>
         tab.windows.map((window) => ({

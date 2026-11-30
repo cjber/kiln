@@ -9,6 +9,11 @@ verbatim.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The session list no longer keeps every session's edit history in memory.** Each listed session's edits, including whole written files, stayed in memory for as long as the session was listed. The list now keeps them only for expanded rows and the open review. Refs #381, which may have other causes.
+- **Listing kitty windows no longer stalls on a large result.** `kitty @ ls` output was read only after the command exited, so a listing larger than the pipe blocked it until the two-second timeout killed it. It is now read while it runs.
+
 ## [0.37.9] - 2026-11-28
 
 - **A web client for kiln.** `kiln serve` serves a browser client at its HTTPS origin with the phone's screens: the live session list with search and filters, conversations, replies, Stop, numbered-menu answers as buttons, new sessions and resuming stopped ones. `kiln pair` prints a browser link alongside the phone invitation. A paired browser holds an `HttpOnly`, `SameSite=Strict` cookie that `kiln revoke` ends, and the server refuses browser requests from any other origin. `kiln setup` now records the tunnel's origin in its service, so run it again to serve the web client from an existing install.
