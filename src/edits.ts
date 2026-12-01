@@ -283,7 +283,9 @@ export function scanEdits(path: string, agent: keyof typeof readers, scan?: Scan
         if (!count) break;
         read += count;
       }
-      const last = bytes.lastIndexOf(10);
+      // A file cut short mid-read fills less than asked; the rest of the buffer still holds the step before.
+      const filled = bytes.subarray(0, read);
+      const last = filled.lastIndexOf(10);
       if (last === -1) {
         // A line longer than a whole step is read whole on a later call, once it is complete.
         if (end < info.size) {
@@ -295,7 +297,7 @@ export function scanEdits(path: string, agent: keyof typeof readers, scan?: Scan
         }
         break;
       }
-      collectLines(state, agent, bytes.subarray(0, last + 1));
+      collectLines(state, agent, filled.subarray(0, last + 1));
       state.offset += last + 1;
     }
   } finally {
