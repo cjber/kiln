@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { clearSpent, recordSpent, spentUntil } from "./spent";
+import { claudeSpentUntil, clearSpent, recordSpent, spentUntil } from "./spent";
 
 test("clearing a provider reset only forgets the selected account", () => {
   const dir = mkdtempSync(join(tmpdir(), "kiln-spent-"));
@@ -17,6 +17,29 @@ test("clearing a provider reset only forgets the selected account", () => {
     expect(spentUntil("claude", "personal", 0, path)).toBe(200);
     recordSpent("claude", "work", 300, path);
     expect(spentUntil("claude", "work", 0, path)).toBe(300);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a newer reading of the refused Claude window releases a recorded limit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-spent-"));
+  try {
+    const path = join(dir, "spent.json");
+    const resetsAt = 20_000;
+    const meter = { label: "wk", percent: 1, resetsAt: resetsAt + 393 };
+    recordSpent("claude", "work", resetsAt, path, { observedAt: 100, window: "wk" });
+    expect(claudeSpentUntil("work", 200, [meter], 99, path)).toBe(resetsAt);
+    expect(claudeSpentUntil("work", 200, [{ ...meter, label: "5h" }], 150, path)).toBe(resetsAt);
+    expect(claudeSpentUntil("work", 200, [{ ...meter, resetsAt: resetsAt + 1000 }], 150, path)).toBe(resetsAt);
+    expect(claudeSpentUntil("work", 200, [{ ...meter, percent: 100 }], 150, path)).toBe(resetsAt);
+    expect(claudeSpentUntil("work", 200, [meter], 150, path)).toBeUndefined();
+    expect(spentUntil("claude", "work", 200, path)).toBeUndefined();
+
+    recordSpent("claude", "work", resetsAt, path);
+    expect(claudeSpentUntil("work", 200, [meter], 150, path)).toBe(resetsAt);
+    recordSpent("claude", "work", resetsAt, path, { observedAt: 180, window: "wk" });
+    expect(claudeSpentUntil("work", 200, [meter], 150, path)).toBe(resetsAt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

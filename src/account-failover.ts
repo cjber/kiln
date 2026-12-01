@@ -110,7 +110,10 @@ export async function failOverLimited(
       if (first) {
         // A limit that only refuses one model leaves the account's other models working, so it does not spend it.
         // A full window with no reset time is already read as spent, and there is no time to record.
-        if (spendsAccount(limited.limit) && Number.isFinite(resetsAt)) recordSpent("claude", account, resetsAt);
+        if (spendsAccount(limited.limit) && Number.isFinite(resetsAt)) {
+          const window = limited.limit?.window;
+          recordSpent("claude", account, resetsAt, undefined, window ? { observedAt: limited.at, window } : undefined);
+        }
         forgetReads();
       }
       let to: Awaited<ReturnType<typeof routeNew>>;

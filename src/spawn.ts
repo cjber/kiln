@@ -1337,7 +1337,16 @@ async function failOver(record: Saved, output: string | undefined, to: string): 
   const hit = detectLimit(record, now, quota, output);
   if (!hit) return;
   // A limit that refuses one model leaves the rest of the account working, so only a whole-account limit spends it.
-  if (hit.resetsAt !== undefined && spendsAccount(hit.limit)) recordSpent(record.agent, record.account, hit.resetsAt);
+  if (hit.resetsAt !== undefined && spendsAccount(hit.limit)) {
+    const window = hit.limit?.window;
+    recordSpent(
+      record.agent,
+      record.account,
+      hit.resetsAt,
+      undefined,
+      window ? { observedAt: now, window } : undefined,
+    );
+  }
   const reset = hit.resetsAt === undefined ? "" : `, which resets ${new Date(hit.resetsAt).toISOString()}`;
   await restartOnNextAccount(
     record,

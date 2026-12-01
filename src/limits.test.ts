@@ -20,7 +20,7 @@ describe("limit detection", () => {
     const refused = Date.parse("2026-11-19T23:10:04.000Z");
     expect(claudeLimit("id", refused - 4000, limited)).toEqual({
       resetsAt: 1795392000_000,
-      limit: { kind: "account", label: "weekly limit" },
+      limit: { kind: "account", label: "weekly limit", window: "wk" },
     });
     // A resumed conversation still holds the record that ended its previous run.
     expect(claudeLimit("id", refused + 1, limited)).toBeUndefined();
