@@ -35,6 +35,7 @@ import {
 } from "./sessions";
 import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { SkillsView } from "./skills-view";
+import { reapUnclaimed } from "./spawn";
 import { attach } from "./tmux";
 import { color, displayWidth, openInEditor, tilde, typed, untilde } from "./tui";
 import { useLatest } from "./use-latest";
@@ -199,6 +200,7 @@ export function App({
   const offered = agents.filter((agent) => settings.agents[agent].length);
   const refreshing = useRef(false);
   const readingQuota = useRef(false);
+  const reaping = useRef(false);
   const prs = useMemo(() => givenPrs ?? pullRequests(loadSessions ? { gh: false } : {}), [givenPrs, loadSessions]);
   const [pulls, setPulls] = useState<ReadonlyMap<string, PullRequest[]>>(new Map());
   const [changes, setChanges] = useState<ReadonlyMap<string, number>>(new Map());
@@ -286,6 +288,15 @@ export function App({
           )
           .finally(() => {
             readingQuota.current = false;
+          });
+      }
+      // A spawned run whose exit no reporter can claim keeps its dead pane until something closes it.
+      if (!loadSessions && !reaping.current) {
+        reaping.current = true;
+        void reapUnclaimed()
+          .catch(() => {})
+          .finally(() => {
+            reaping.current = false;
           });
       }
       const found = await discover();

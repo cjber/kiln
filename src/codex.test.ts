@@ -152,7 +152,7 @@ describe("Codex archive", () => {
       exitCode: 0,
     })) as unknown as typeof Bun.spawnSync);
     try {
-      restartStopped([{ ...ownedSession, pid: process.pid }]);
+      restartStopped([{ ...ownedSession, pid: process.pid }], new Set());
       const db = new Database(join(root, "kiln", "sessions.sqlite"), { readonly: true });
       try {
         expect(db.query("SELECT id FROM sessions").all()).toHaveLength(1);

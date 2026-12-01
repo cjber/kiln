@@ -29,10 +29,20 @@ import { piExtensionPath } from "./pi-status";
 import { forgetReads, readQuota } from "./quota";
 import { type Route, routed, routeNew, signIn } from "./routing";
 import { forget, recordSpawn, restoreRow, type Saved, savedRow, spawnRecord } from "./saved-sessions";
-import { type Agent, agentName, agents, isFullName, listSessions, type Session, sessionIdentity } from "./sessions";
+import {
+  type Agent,
+  agentName,
+  agents,
+  isFullName,
+  listSessions,
+  processStartedAt,
+  type Session,
+  sessionIdentity,
+} from "./sessions";
 import { loadSettings, type Settings } from "./settings";
 import { recordSpent } from "./spent";
 import {
+  deadPanes,
   ended,
   endedPane,
   exists,
@@ -613,14 +623,6 @@ export function exitReportId(record: Pick<Saved, "agent" | "id" | "startedAt">):
   return `exit:${record.agent}:${record.id}:${record.startedAt}`;
 }
 
-function processStartedAt(pid: number): number {
-  try {
-    return statSync(`/proc/${pid}`).mtimeMs;
-  } catch {
-    return Date.now();
-  }
-}
-
 /** How long a spawn waits for Codex to start its thread. It bounds a run that hangs before then. */
 const codexThreadWaitMs = 30_000;
 
@@ -898,7 +900,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
       release();
       throw new Error(`could not find the ${agentName(agent)} process kiln started`);
     }
-    const startedAt = processStartedAt(pid);
+    const startedAt = processStartedAt(pid) ?? Date.now();
     // The thread id names the rollout, which stays readable after the process exits. A run that hangs before starting
     // its thread has no rollout, and keeps the name of its process.
     const id = thread ?? `${pid}:${startedAt}`;
@@ -1100,6 +1102,36 @@ export async function reportSpawnExit(name: string, _child: string, parent: stri
   if (firstReport && ending?.status !== undefined && ending.status !== 0) await failOver(record, ending.output, to);
   // Provider conversations can be resumed independently of this pane. Exit hooks cannot
   // bind a remote interrupt/archive to its generation, so only explicit close does that.
+}
+
+/**
+ * The run a pane's `pane-died` hook reports, as `exitReporter` wrote it: the start time it is bound to, empty for a run
+ * named per pane, or undefined for a hook that is not a kiln exit report.
+ */
+export function hookRun(hook: string): string | undefined {
+  const reported = hook
+    .trim()
+    .match(/ msg exit (.*)"$/)?.[1]
+    ?.split(" ");
+  if (!reported || reported.length < 3 || reported.length > 4) return undefined;
+  return reported[3] ?? "";
+}
+
+/**
+ * Close the dead panes of spawned runs that no reporter can claim: the run's record is gone or belongs to another run, so
+ * its hook and watcher report nothing and would leave the pane open for good. A pane is first left for
+ * `codexThreadWaitMs` and `exitReadWaitMs`, which a Codex or agy spawn can take to record its run, or to close the pane
+ * of one that failed to start, after the pane died. Answers how many it closed.
+ */
+export async function reapUnclaimed(now = Date.now()): Promise<number> {
+  let reaped = 0;
+  for (const dead of await deadPanes()) {
+    const run = hookRun(dead.hook);
+    if (run === undefined || now - dead.diedAt < codexThreadWaitMs + exitReadWaitMs || runRecord(dead.name, run))
+      continue;
+    if (reapEnded(dead)) reaped++;
+  }
+  return reaped;
 }
 
 /** Whether the kiln pane `name` holds a headless `kiln msg spawn` run, whose exit is what reports its usage limit. */

@@ -121,6 +121,26 @@ export function processStartTicks(pid: number): number | undefined {
   }
 }
 
+/** When this boot started, in ms since the epoch: the `btime` line of /proc/stat. */
+let bootedAt: number | undefined;
+
+/**
+ * When a process started, in ms since the epoch, from its start in clock ticks after boot. The mtime of `/proc/<pid>` is
+ * not its start: it is when the kernel last made that directory's inode, which it drops and makes again under memory
+ * pressure, so it moves. The kernel counts these ticks in USER_HZ, 100 a second on every Linux ABI. Undefined once the
+ * process is gone.
+ */
+export function processStartedAt(pid: number): number | undefined {
+  const ticks = processStartTicks(pid);
+  if (ticks === undefined || Number.isNaN(ticks)) return undefined;
+  try {
+    bootedAt ??= Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]) * 1_000;
+  } catch {
+    return undefined;
+  }
+  return Number.isNaN(bootedAt) ? undefined : bootedAt + ticks * 10;
+}
+
 /** Alternate names that remain valid after a provider assigns its own session id. */
 export function sessionAliases(session: Session): string[] {
   const process = session.pid === undefined ? undefined : processIdentity(session);

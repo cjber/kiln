@@ -32,6 +32,7 @@ import {
   type Lifecycle,
   type Missing,
   type Place,
+  processStartedAt,
   processStartTicks,
   type Session,
   sessionIdentity,
@@ -136,14 +137,8 @@ type ClaudeAgent = {
   processStart?: number;
 };
 
-function startedAt(pid: number): number {
-  // On Linux /proc/<pid> is created with the process, so its mtime is the start time.
-  try {
-    return statSync(`/proc/${pid}`).mtimeMs;
-  } catch {
-    return 0;
-  }
-}
+/** When a process started, ms; 0 once it is gone. */
+const startedAt = (pid: number): number => processStartedAt(pid) ?? 0;
 
 /** Whether a process is stopped by a signal, as SIGSTOP or a job-control stop leaves it until it is continued. */
 export function processStopped(pid: number): boolean {
@@ -830,7 +825,7 @@ export async function listNativeSessions({
   };
   const ownedPanes = panes();
   const [claude, owned, windows, codex, codexExec, pi, opencode, muse, agy] = await Promise.all([
-    claudeSessions(ownedPanes),
+    claudeSessions(ownedPanes.then((found) => found ?? [])),
     ownedPanes,
     kitty ? kittyWindows() : [],
     readCodex(),
@@ -856,7 +851,7 @@ export async function listNativeSessions({
     for (const pid of window.pids) places.set(pid, { kind: "kitty", socket: window.socket, windowId: window.id });
   }
   // A kiln pane wins over a kitty window: the window only holds the tmux client, never the agent.
-  for (const pane of owned) places.set(pane.pid, { kind: "kiln", name: pane.name });
+  for (const pane of owned ?? []) places.set(pane.pid, { kind: "kiln", name: pane.name });
 
   const runningPids = new Set([
     ...running.map((process) => process.pid),
@@ -908,7 +903,7 @@ export async function listNativeSessions({
   let stopped: Session[] = [];
   let problem = "";
   try {
-    stopped = restartStopped(listed);
+    stopped = restartStopped(listed, owned && new Set(owned.map((pane) => pane.name)));
   } catch (error) {
     problem = `Stopped sessions unavailable: ${error instanceof Error ? error.message : String(error)}`;
   }

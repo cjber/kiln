@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
-import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { Activity, Place, Session } from "./sessions";
+import { type Activity, type Place, processStartedAt, type Session } from "./sessions";
 
 /** An Antigravity CLI process before kiln knows where its terminal lives, in the shape native discovery consumes. */
 export type AgyProcess = Omit<Session, "place" | "branch"> & { pid: number; background?: Place };
@@ -397,13 +397,13 @@ export async function agyProcesses(): Promise<AgyProcess[]> {
     const args = processArgs(pid);
     if (!args || classifyAgy(args).kind === "other") continue;
     let cwd: string;
-    let startedAt: number;
     try {
       cwd = readlinkSync(`/proc/${pid}/cwd`);
-      startedAt = statSync(`/proc/${pid}`).mtimeMs;
     } catch {
       continue;
     }
+    const startedAt = processStartedAt(pid);
+    if (startedAt === undefined) continue;
     candidates.push({ pid, args, cwd, startedAt, terminal: hasTerminal(pid), openId: openConversationId(pid) });
   }
   if (!candidates.length) return [];

@@ -36,17 +36,22 @@ function pidNamespace(): string | undefined {
  * namespace of its own, where no session's process is visible, and can refuse it kiln's tmux socket; either way
  * discovery would find nothing and report each session as gone.
  */
-export async function sessionsHidden(namespace = pidNamespace(), socket = tmuxSocket()): Promise<string | undefined> {
-  if (namespace !== undefined && namespace !== hostPidNamespace)
-    return "kiln runs in a process namespace of its own (sandboxed?), so it cannot see the sessions running outside it";
-  const code = await new Promise<string | undefined>((resolve) => {
+/** Why connecting to a tmux server's socket fails, as an errno code, or undefined when a server takes the connection. */
+function connectError(socket: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
     const connection = createConnection(socket);
     connection.once("connect", () => {
       connection.destroy();
       resolve(undefined);
     });
-    connection.once("error", (error: NodeJS.ErrnoException) => resolve(error.code));
+    connection.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? "unknown"));
   });
+}
+
+export async function sessionsHidden(namespace = pidNamespace(), socket = tmuxSocket()): Promise<string | undefined> {
+  if (namespace !== undefined && namespace !== hostPidNamespace)
+    return "kiln runs in a process namespace of its own (sandboxed?), so it cannot see the sessions running outside it";
+  const code = await connectError(socket);
   // No socket, or none listening, is a kiln with no sessions; a refusal is a kiln this process may not reach.
   if (code === "EACCES" || code === "EPERM")
     return `cannot reach kiln's tmux server at ${socket}: permission denied (${code}, sandboxed?)`;
@@ -100,13 +105,17 @@ export async function panePid(name: string): Promise<number | undefined> {
   return Number.isInteger(pid) && pid > 1 ? pid : undefined;
 }
 
-export async function panes(): Promise<{ name: string; pid: number }[]> {
+/**
+ * Every pane on kiln's server, dead ones included. Undefined when the server is there but did not answer, as a loaded
+ * machine can keep it past the timeout: that says nothing about which sessions are in a pane, unlike no server at all.
+ */
+export async function panes(): Promise<{ name: string; pid: number }[] | undefined> {
   const format = "#{pane_pid} #{session_name}";
   const process = Bun.spawn([...tmux(), "list-panes", "-a", "-F", format], { stdout: "pipe", stderr: "ignore" });
   const timeout = setTimeout(() => process.kill(), 2_000);
   const [source, code] = await Promise.all([new Response(process.stdout).text(), process.exited]);
   clearTimeout(timeout);
-  if (code) return [];
+  if (code) return (await connectError(tmuxSocket())) ? [] : undefined;
   return source
     .split("\n")
     .filter(Boolean)
@@ -503,6 +512,36 @@ export function paneState(name: string): PaneExit | Watched | "gone" {
 export function ended(name: string): { status: number; output: string } | undefined {
   const exit = endedPane(name);
   return exit ? { status: exit.status, output: exit.output } : undefined;
+}
+
+/** What a tmux call printed, or undefined when it failed or outlasted the timeout a loaded machine can push it past. */
+async function output(args: string[]): Promise<string | undefined> {
+  const child = Bun.spawn([...tmux(), ...args], { stdout: "pipe", stderr: "ignore" });
+  const timeout = setTimeout(() => child.kill(), 2_000);
+  const [printed, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  clearTimeout(timeout);
+  return code ? undefined : printed;
+}
+
+/** A dead pane that `start` kept, the `pane-died` hook it holds (empty for none), and when it died, ms. */
+export type DeadPane = PaneExit & { name: string; diedAt: number; hook: string };
+
+/** Every dead pane on kiln's server that `start` kept, which only a reporter or a person closes. */
+export async function deadPanes(): Promise<DeadPane[]> {
+  const listed = await output([
+    "list-panes",
+    "-a",
+    "-F",
+    "#{pane_dead} #{remain-on-exit} #{pane_dead_time} #{pane_id} #{@kiln_generation} #{session_name}",
+  ]);
+  const dead: DeadPane[] = [];
+  for (const line of listed?.split("\n") ?? []) {
+    const [isDead, kept, diedAt, pane = "", generation = "", ...name] = line.split(" ");
+    if (isDead !== "1" || kept !== "on" || !generation) continue;
+    const hook = (await output(["show-hooks", "-w", "-t", pane, "pane-died"])) ?? "";
+    dead.push({ name: name.join(" "), pane, generation, status: -1, output: "", diedAt: Number(diedAt) * 1_000, hook });
+  }
+  return dead;
 }
 
 /** Close the pane of an exit already reported, unless a respawn has replaced it since it was read. */
