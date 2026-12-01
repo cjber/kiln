@@ -20,6 +20,9 @@ const museSessions = () => join(Bun.env.XDG_DATA_HOME || join(homedir(), ".local
  */
 const museResetSentence = /Subscription quota exhausted\. Your usage window resets at (\S+Z)\. \(rate_limit_error\)/;
 
+/** How much of a Muse session log is read at a time, so a large log is never held whole. */
+const logStepBytes = 1 << 20;
+
 /** What reading a Muse session log so far has found, and where to carry on. */
 type LogRead = { inode: number; offset: number; limited: boolean; observedAt?: number; resetsAt?: number };
 
@@ -33,22 +36,37 @@ function readLog(path: string, from?: LogRead): LogRead {
     from && from.inode === info.ino && from.offset <= info.size
       ? { ...from }
       : { inode: info.ino, offset: 0, limited: false };
-  if (read.offset >= info.size) return read;
-  const bytes = Buffer.alloc(info.size - read.offset);
+  let buffer = Buffer.alloc(Math.min(logStepBytes, info.size - read.offset));
   const fd = openSync(path, "r");
-  let count = 0;
   try {
-    while (count < bytes.length) {
-      const got = readSync(fd, bytes, count, bytes.length - count, read.offset + count);
-      if (!got) break;
-      count += got;
+    while (read.offset < info.size) {
+      const bytes = buffer.subarray(0, Math.min(buffer.length, info.size - read.offset));
+      let count = 0;
+      while (count < bytes.length) {
+        const got = readSync(fd, bytes, count, bytes.length - count, read.offset + count);
+        if (!got) break;
+        count += got;
+      }
+      const filled = bytes.subarray(0, count);
+      const last = filled.lastIndexOf(10);
+      if (last === -1) {
+        // A line longer than the buffer is read whole with a larger one; a line still being written waits for its end.
+        if (count < bytes.length || read.offset + count >= info.size) break;
+        buffer = Buffer.alloc(buffer.length * 2);
+        continue;
+      }
+      readLines(read, filled.toString("utf8", 0, last));
+      read.offset += last + 1;
     }
   } finally {
     closeSync(fd);
   }
-  const last = bytes.subarray(0, count).lastIndexOf(10);
-  if (last === -1) return read;
-  for (const line of bytes.toString("utf8", 0, last).split("\n")) {
+  return read;
+}
+
+/** Note the limit and reset time that complete log lines record. */
+function readLines(read: LogRead, text: string): void {
+  for (const line of text.split("\n")) {
     if (!line.includes("tier_limit") && !line.includes("resets at")) continue;
     try {
       const event = JSON.parse(line) as {
@@ -68,8 +86,6 @@ function readLog(path: string, from?: LogRead): LogRead {
       // A malformed line holds no limit.
     }
   }
-  read.offset += last + 1;
-  return read;
 }
 
 const hitOf = (read: LogRead): LimitHit | undefined =>

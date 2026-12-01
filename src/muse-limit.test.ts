@@ -42,3 +42,11 @@ test("a Muse log is read again only from where the last read stopped, and a line
   writeFileSync(log, status);
   expect(museRecentLimit(now, root)).toBeUndefined();
 });
+
+test("a log line longer than one read is read whole", () => {
+  const big = join(root, "big");
+  const dir = join(big, "2026", "12", "01", "01a22f93-35fb-7093-b1fb-f75c2a8a44b9");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "session.jsonl"), status + line({ kind: "status" }, 3 << 20) + refused + terminal);
+  expect(museRecentLimit(now, big)).toEqual({ resetsAt: Date.parse("2026-12-02T00:00:00Z"), observedAt: now });
+});
