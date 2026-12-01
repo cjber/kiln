@@ -17,8 +17,9 @@ const spentPath = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local",
 const key = (agent: Agent, account: string | undefined) => `${agent}:${account ?? defaultAccount}`;
 
 type ClaudeRefusal = { observedAt: number; window: ClaudeQuotaWindow };
-type Spent = number | (ClaudeRefusal & { resetsAt: number });
-type SpentState = Record<string, Spent>;
+type RefusalRecord = ClaudeRefusal & { resetsAt: number };
+type SpentState = Record<string, number | RefusalRecord>;
+const refusalKey = (name: string) => `refusal:${name}`;
 
 function read(path: string): SpentState {
   try {
@@ -66,7 +67,11 @@ export function recordSpent(
   refusal?: ClaudeRefusal,
 ): void {
   update(path, (state) => {
-    state[key(agent, account)] = refusal ? { ...refusal, resetsAt } : resetsAt;
+    const name = key(agent, account);
+    // Keep the reset numeric so already-running kiln processes can still read it.
+    state[name] = resetsAt;
+    if (refusal) state[refusalKey(name)] = { ...refusal, resetsAt };
+    else delete state[refusalKey(name)];
     return true;
   });
 }
@@ -77,6 +82,7 @@ export function clearSpent(agent: Agent, account: string | undefined, path = spe
     const name = key(agent, account);
     if (!Object.hasOwn(state, name)) return false;
     delete state[name];
+    delete state[refusalKey(name)];
     return true;
   });
 }
@@ -91,9 +97,8 @@ export function spentUntil(
   return activeUntil(read(path)[key(agent, account)], now);
 }
 
-function activeUntil(record: Spent | undefined, now: number): number | undefined {
-  const until = typeof record === "number" ? record : record?.resetsAt;
-  return until !== undefined && until > now ? until : undefined;
+function activeUntil(until: SpentState[string] | undefined, now: number): number | undefined {
+  return typeof until === "number" && until > now ? until : undefined;
 }
 
 /** A later reading of the same metered window can supersede its refusal after an early provider reset. */
@@ -105,24 +110,32 @@ export function claudeSpentUntil(
   path = spentPath(),
 ): number | undefined {
   const name = key("claude", account);
-  const released = (record: Spent | undefined): boolean =>
-    typeof record === "object" &&
-    record.resetsAt > now &&
-    fetchedAt !== undefined &&
-    fetchedAt > record.observedAt &&
-    windows.some(
-      (window) =>
-        window.label === record.window &&
-        window.percent < 100 &&
-        window.resetsAt !== undefined &&
-        // Claude's refusal reports seconds and its usage meter reports milliseconds.
-        Math.floor(window.resetsAt / 1000) === Math.floor(record.resetsAt / 1000),
+  const metadata = refusalKey(name);
+  const released = (state: SpentState): boolean => {
+    const record = state[metadata];
+    const until = activeUntil(state[name], now);
+    return (
+      record !== null &&
+      typeof record === "object" &&
+      record.resetsAt === until &&
+      fetchedAt !== undefined &&
+      fetchedAt > record.observedAt &&
+      windows.some(
+        (window) =>
+          window.label === record.window &&
+          window.percent < 100 &&
+          window.resetsAt !== undefined &&
+          // Claude's refusal reports seconds and its usage meter reports milliseconds.
+          Math.floor(window.resetsAt / 1000) === Math.floor(record.resetsAt / 1000),
+      )
     );
-  const record = read(path)[name];
-  if (!released(record)) return activeUntil(record, now);
+  };
+  const state = read(path);
+  if (!released(state)) return activeUntil(state[name], now);
   update(path, (state) => {
-    if (!released(state[name])) return false;
+    if (!released(state)) return false;
     delete state[name];
+    delete state[refusalKey(name)];
     return true;
   });
   return activeUntil(read(path)[name], now);

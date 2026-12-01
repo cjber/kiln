@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,6 +29,7 @@ test("a newer reading of the refused Claude window releases a recorded limit", (
     const resetsAt = 20_000;
     const meter = { label: "wk", percent: 1, resetsAt: resetsAt + 393 };
     recordSpent("claude", "work", resetsAt, path, { observedAt: 100, window: "wk" });
+    expect(JSON.parse(readFileSync(path, "utf8"))["claude:work"]).toBe(resetsAt);
     expect(claudeSpentUntil("work", 200, [meter], 99, path)).toBe(resetsAt);
     expect(claudeSpentUntil("work", 200, [{ ...meter, label: "5h" }], 150, path)).toBe(resetsAt);
     expect(claudeSpentUntil("work", 200, [{ ...meter, resetsAt: resetsAt + 1000 }], 150, path)).toBe(resetsAt);
