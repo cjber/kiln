@@ -402,31 +402,39 @@ export function reparent(child: Session, parent: Session, path = statePath()): v
 /** The spawn recorded for a tmux session, which its exit hook names after the child's process has gone. */
 export function spawnRecord(pane: string, path = statePath()): Saved | undefined {
   try {
-    if (!existsSync(path)) return undefined;
-    const row = open(path)
-      .query<Row, [string]>("SELECT * FROM sessions WHERE pane = ? ORDER BY startedAt DESC LIMIT 1")
-      .get(pane);
-    return row
-      ? {
-          ...(row as Saved),
-          title: row.title ?? undefined,
-          parent: row.parent ?? undefined,
-          lastActiveAt: row.lastActiveAt ?? undefined,
-          pid: row.pid ?? undefined,
-          goneAt: row.goneAt ?? undefined,
-          pane: row.pane ?? undefined,
-          runBound: row.runBound ? true : undefined,
-          account: row.account ?? undefined,
-          brief: row.brief ?? undefined,
-          tried: row.tried ?? undefined,
-          interactive: row.interactive ? true : undefined,
-          claudeHome: row.claudeHome ?? undefined,
-        }
-      : undefined;
+    return storedSpawnRecord(pane, path);
   } catch {
     // An unreadable state file only costs the exit report.
     return undefined;
   }
+}
+
+/**
+ * The spawn recorded for a tmux session, as `spawnRecord` reads it, but throwing when the state cannot be read or there
+ * is no state file, so a caller that would close the pane never takes a failed read for a run with no record.
+ */
+export function storedSpawnRecord(pane: string, path = statePath()): Saved | undefined {
+  if (!existsSync(path)) throw new Error(`no session state at ${path}`);
+  const row = open(path)
+    .query<Row, [string]>("SELECT * FROM sessions WHERE pane = ? ORDER BY startedAt DESC LIMIT 1")
+    .get(pane);
+  return row
+    ? {
+        ...(row as Saved),
+        title: row.title ?? undefined,
+        parent: row.parent ?? undefined,
+        lastActiveAt: row.lastActiveAt ?? undefined,
+        pid: row.pid ?? undefined,
+        goneAt: row.goneAt ?? undefined,
+        pane: row.pane ?? undefined,
+        runBound: row.runBound ? true : undefined,
+        account: row.account ?? undefined,
+        brief: row.brief ?? undefined,
+        tried: row.tried ?? undefined,
+        interactive: row.interactive ? true : undefined,
+        claudeHome: row.claudeHome ?? undefined,
+      }
+    : undefined;
 }
 
 /**

@@ -28,7 +28,15 @@ import { newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { forgetReads, readQuota } from "./quota";
 import { type Route, routed, routeNew, signIn } from "./routing";
-import { forget, recordSpawn, restoreRow, type Saved, savedRow, spawnRecord } from "./saved-sessions";
+import {
+  forget,
+  recordSpawn,
+  restoreRow,
+  type Saved,
+  savedRow,
+  spawnRecord,
+  storedSpawnRecord,
+} from "./saved-sessions";
 import {
   type Agent,
   agentName,
@@ -1027,8 +1035,8 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
  * reporter's run was reported, or failed to start. A reporter naming no run acts only on a record whose hooks name none
  * either, from a Codex spawn or an older kiln.
  */
-function runRecord(name: string, run: string): Saved | undefined {
-  const record = spawnRecord(name);
+function runRecord(name: string, run: string, lookup = spawnRecord): Saved | undefined {
+  const record = lookup(name);
   // The hook can beat registration. The spawner checks for an already-ended pane after saving its record.
   if (!record) return undefined;
   return (run ? Number(run) === record.startedAt : !record.runBound) ? record : undefined;
@@ -1119,20 +1127,25 @@ export function hookRun(hook: string): string | undefined {
 
 /**
  * Close the dead panes of spawned runs that no reporter can claim: the run's record is gone or belongs to another run, so
- * its hook and watcher report nothing and would leave the pane open for good. A pane is first left for
- * `codexThreadWaitMs` and `exitReadWaitMs`, which a Codex or agy spawn can take to record its run, or to close the pane
- * of one that failed to start, after the pane died. Answers how many it closed.
+ * its hook and watcher report nothing and would leave the pane open for good. A pane is first left for `reapAfterMs`
+ * after it died. A state file that cannot be read stops the sweep, since it cannot tell a run with no record from one
+ * whose record it failed to read. Answers how many it closed.
  */
 export async function reapUnclaimed(now = Date.now()): Promise<number> {
   let reaped = 0;
   for (const dead of await deadPanes()) {
     const run = hookRun(dead.hook);
-    if (run === undefined || now - dead.diedAt < codexThreadWaitMs + exitReadWaitMs || runRecord(dead.name, run))
-      continue;
+    if (run === undefined || now - dead.diedAt < reapAfterMs || runRecord(dead.name, run, storedSpawnRecord)) continue;
     if (reapEnded(dead)) reaped++;
   }
   return reaped;
 }
+
+/**
+ * How long a dead spawn pane is left before the sweep may close it: well past the `codexThreadWaitMs` and
+ * `exitReadWaitMs` a Codex or agy spawn can take to record its run, or to close the pane of one that failed to start.
+ */
+const reapAfterMs = 5 * 60_000;
 
 /** Whether the kiln pane `name` holds a headless `kiln msg spawn` run, whose exit is what reports its usage limit. */
 export function headlessSpawn(name: string): boolean {

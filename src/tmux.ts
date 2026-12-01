@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,15 +36,21 @@ function pidNamespace(): string | undefined {
  * namespace of its own, where no session's process is visible, and can refuse it kiln's tmux socket; either way
  * discovery would find nothing and report each session as gone.
  */
-/** Why connecting to a tmux server's socket fails, as an errno code, or undefined when a server takes the connection. */
+/**
+ * Why connecting to a tmux server's socket fails, as an errno code, or undefined when a server takes the connection or
+ * neither takes nor refuses it within a second, as a server with a full listen backlog can.
+ */
 function connectError(socket: string): Promise<string | undefined> {
   return new Promise((resolve) => {
     const connection = createConnection(socket);
-    connection.once("connect", () => {
+    const settle = (code: string | undefined) => {
+      clearTimeout(timeout);
       connection.destroy();
-      resolve(undefined);
-    });
-    connection.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? "unknown"));
+      resolve(code);
+    };
+    const timeout = setTimeout(() => settle(undefined), 1_000);
+    connection.once("connect", () => settle(undefined));
+    connection.once("error", (error: NodeJS.ErrnoException) => settle(error.code ?? "unknown"));
   });
 }
 
@@ -115,7 +121,11 @@ export async function panes(): Promise<{ name: string; pid: number }[] | undefin
   const timeout = setTimeout(() => process.kill(), 2_000);
   const [source, code] = await Promise.all([new Response(process.stdout).text(), process.exited]);
   clearTimeout(timeout);
-  if (code) return (await connectError(tmuxSocket())) ? [] : undefined;
+  if (code) {
+    // Only no socket, or none listening, is no server; any other failure says nothing about its panes.
+    const refused = await connectError(tmuxSocket());
+    return refused === "ENOENT" || refused === "ECONNREFUSED" ? [] : undefined;
+  }
   return source
     .split("\n")
     .filter(Boolean)
@@ -532,14 +542,23 @@ export async function deadPanes(): Promise<DeadPane[]> {
     "list-panes",
     "-a",
     "-F",
-    "#{pane_dead} #{remain-on-exit} #{pane_dead_time} #{pane_id} #{@kiln_generation} #{session_name}",
+    "#{pane_dead} #{remain-on-exit} #{pane_dead_time} #{pane_pid} #{pane_id} #{@kiln_generation} #{session_name}",
   ]);
   const dead: DeadPane[] = [];
   for (const line of listed?.split("\n") ?? []) {
-    const [isDead, kept, diedAt, pane = "", generation = "", ...name] = line.split(" ");
-    if (isDead !== "1" || kept !== "on" || !generation) continue;
+    const [isDead, kept, died, pid, pane = "", generation = "", ...name] = line.split(" ");
+    const diedAt = Number(died) * 1_000;
+    // A pane with no time of death, or whose command still runs after its terminal closed, has not ended yet.
+    if (
+      isDead !== "1" ||
+      kept !== "on" ||
+      !generation ||
+      !(diedAt > 0) ||
+      (/^\d+$/.test(pid) && existsSync(`/proc/${pid}`))
+    )
+      continue;
     const hook = (await output(["show-hooks", "-w", "-t", pane, "pane-died"])) ?? "";
-    dead.push({ name: name.join(" "), pane, generation, status: -1, output: "", diedAt: Number(diedAt) * 1_000, hook });
+    dead.push({ name: name.join(" "), pane, generation, status: -1, output: "", diedAt, hook });
   }
   return dead;
 }

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { piStatus } from "./pi-status";
+import { processStartedAt } from "./sessions";
 
 const directory = mkdtempSync(join(tmpdir(), "kiln-pi-status-"));
 const before = Bun.env.KILN_PI_STATUS_DIR;
@@ -42,6 +43,8 @@ test("the extension hands each message kiln leaves to Pi once, as a follow-up, a
     extension(pi);
     handlers.get("session_start")?.({}, ctx);
     handlers.get("session_start")?.({}, ctx);
+    // The record names this process by the start time kiln itself reads for it.
+    expect(piStatus(process.pid, processStartedAt(process.pid) ?? 0).id).toBe("s1");
     writeFileSync(join(inbox, "2.tmp"), JSON.stringify({ text: "half written" }));
     writeFileSync(join(inbox, "3.json"), JSON.stringify({ text: "after start" }));
     for (let tries = 0; sent.length < 2 && tries < 50; tries++) await Bun.sleep(20);

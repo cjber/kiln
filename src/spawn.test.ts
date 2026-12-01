@@ -1911,7 +1911,8 @@ test("a dead spawn pane no reporter can claim is closed; a claimed, recent or ho
     for (const name of [...Object.keys(panes), "reap-hookless"])
       for (let waited = 0; !ended(name) && waited < 2_000; waited += 20) await Bun.sleep(20);
     expect(await reapUnclaimed()).toBe(0);
-    expect(await reapUnclaimed(Date.now() + 60_000)).toBe(2);
+    expect(await reapUnclaimed(Date.now() + 60_000)).toBe(0);
+    expect(await reapUnclaimed(Date.now() + 10 * 60_000)).toBe(2);
     expect([...Object.keys(panes), "reap-hookless"].filter(exists)).toEqual(["reap-claimed", "reap-hookless"]);
   } finally {
     for (const name of [...Object.keys(panes), "reap-hookless"]) kill(name);

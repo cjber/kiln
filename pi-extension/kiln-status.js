@@ -1,7 +1,7 @@
 // kiln loads this into the Pi sessions it starts (`pi -e`). It reports the session's identity,
 // title and activity to a private file that kiln's session list reads, and passes on messages
 // other agents leave for it through `kiln msg send`.
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,12 +48,21 @@ export default function status(pi) {
     return undefined;
   }
 
+  // When this process started, in ms, computed as kiln's processStartedAt does: its start in clock ticks (USER_HZ, 100 a
+  // second) after the boot time /proc/stat gives.
+  function startedAt() {
+    const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
+    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    const booted = Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]);
+    return booted * 1_000 + ticks * 10;
+  }
+
   function write(ctx) {
     const manager = ctx.sessionManager;
     const record = {
       pid: process.pid,
       // The process start time tells kiln this file is not a leftover from a reused pid.
-      startedAt: Math.trunc(statSync(`/proc/${process.pid}`).mtimeMs),
+      startedAt: startedAt(),
       sessionId: manager.getSessionId(),
       title: manager.getSessionName() ?? firstPrompt(manager),
       activity: prompts ? "waiting" : running ? "working" : "idle",
