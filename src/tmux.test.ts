@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sessionsHidden, tmuxSocket, zombieStatus } from "./tmux";
+import { panes, sessionsHidden, tmuxSocket, zombieStatus } from "./tmux";
 import { killServer } from "./tmux-server";
 
 const host = "pid:[4026531836]";
@@ -96,3 +96,28 @@ test("an exited process its parent has not reaped yet has its status read from t
     await parent.exited;
   }
 });
+
+test("a server that does not answer leaves the panes unknown, and no server has none", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-tmux-"));
+  const saved = { dir: Bun.env.TMUX_TMPDIR, server: Bun.env.KILN_TMUX_SERVER };
+  Bun.env.TMUX_TMPDIR = root;
+  Bun.env.KILN_TMUX_SERVER = "silent";
+  const server = createServer();
+  try {
+    expect(await panes()).toEqual([]);
+    mkdirSync(join(root, `tmux-${process.getuid?.()}`), { mode: 0o700 });
+    // A socket that takes the connection and never replies, as a server too loaded to answer in time does.
+    await new Promise<void>((resolve) => server.listen(tmuxSocket(), resolve));
+    expect(await panes()).toBeUndefined();
+  } finally {
+    server.close();
+    for (const [key, value] of [
+      ["TMUX_TMPDIR", saved.dir],
+      ["KILN_TMUX_SERVER", saved.server],
+    ] as const) {
+      if (value === undefined) delete Bun.env[key];
+      else Bun.env[key] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 10_000);

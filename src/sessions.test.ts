@@ -3,6 +3,7 @@ import {
   keepLast,
   nestSessions,
   openable,
+  processStartedAt,
   type Session,
   sessionAliases,
   sessionIdentity,
@@ -204,4 +205,21 @@ test("a source says when a running session may be absent from its rows", async (
     stale: true,
     missing: { reason: "Native discovery failed" },
   });
+});
+
+test("a process's start time is when it started, read the same each time", async () => {
+  const before = Date.now();
+  const child = Bun.spawn(["sleep", "5"]);
+  try {
+    const started = processStartedAt(child.pid);
+    // The kernel gives the boot time to the second, so a start can read up to a second early.
+    expect(started).toBeGreaterThan(before - 1_100);
+    expect(started).toBeLessThan(Date.now() + 100);
+    await Bun.sleep(30);
+    expect(processStartedAt(child.pid)).toBe(started);
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+  expect(processStartedAt(child.pid)).toBeUndefined();
 });

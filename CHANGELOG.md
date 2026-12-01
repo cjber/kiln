@@ -9,6 +9,12 @@ verbatim.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Expanding a row or opening the review no longer raises memory with the transcript's size.** Reading a session's edits decoded and parsed every line of its transcript, so a 400 MB transcript raised the list's peak memory by about 340 MB, which then stayed in swap. It now decodes only the lines that can hold an edit or a prompt, reusing one read buffer: the same transcript raises it by about 60 MB and reads in a third of the time. Refs #381.
+- **The quota line no longer rereads Muse's session logs on every refresh.** Each two-second refresh read the five newest Muse session logs whole, about 5 MB, and a slow read could start again beside the one still running. Each log is now read only from where the last read stopped, and a quota read still running is not started again. Refs #381.
+- **Finished spawned runs no longer leave dead tmux panes behind.** kiln read a process's start time from the modification time of its `/proc` entry, which the kernel resets when memory runs short, and took a tmux listing that timed out as a server with no panes. Either made a refresh forget which pane a spawned run was in, or which run its exit hook was bound to, so its exit went unreported and its pane stayed open: 98 had built up on one machine. Start times now come from the kernel's own record of when the process started, a listing that could not read tmux saves nothing, and the session list closes the dead pane of any spawned run that no exit report can claim. Refs #381.
+
 ## [0.37.10] - 2026-12-01
 
 ### Fixed

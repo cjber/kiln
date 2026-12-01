@@ -1,7 +1,7 @@
-import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { Place, Session } from "./sessions";
+import { type Place, processStartedAt, type Session } from "./sessions";
 
 /** A Muse process before kiln knows where its terminal lives, in the shape native discovery consumes. */
 export type MuseProcess = Omit<Session, "place" | "branch"> & { pid: number; background?: Place };
@@ -244,12 +244,8 @@ export async function museProcesses(): Promise<MuseProcess[]> {
     } catch {
       continue;
     }
-    let startedAt = 0;
-    try {
-      startedAt = statSync(`/proc/${pid}`).mtimeMs;
-    } catch {
-      continue;
-    }
+    const startedAt = processStartedAt(pid);
+    if (startedAt === undefined) continue;
     candidates.push({ pid, args, cwd, startedAt, terminal: hasTerminal(pid), logId: openLogId(pid) });
   }
   if (!candidates.length) return [];

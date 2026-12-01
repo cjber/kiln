@@ -249,7 +249,7 @@ test("closing a running session also drops it from the sessions a restart brings
     };
     const path = join(state, "kiln", "sessions.sqlite");
     const saved = () => new Database(path, { readonly: true }).query("SELECT id FROM sessions").all();
-    restartStopped([session]);
+    restartStopped([session], new Set());
     expect(saved()).toHaveLength(1);
     expect(await closeSession(session)).toBe(true);
     expect(saved()).toEqual([]);

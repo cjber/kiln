@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { findClaudeTranscript } from "./claude-inbox";
 import { type Agent, gitBranch, processIdentity, processStartTicks, type Session, sessionIdentity } from "./sessions";
-import { endedPane, paneState } from "./tmux";
+import { endedPane } from "./tmux";
 
 /** A terminal session as it was last seen running, kept so a restart does not lose it. */
 export type Saved = {
@@ -287,8 +287,16 @@ function savedConversation(item: Saved): boolean {
   return item.agent !== "claude" || findClaudeTranscript(item.id, item.cwd) !== undefined;
 }
 
-/** Save what is running and return the sessions a restart stopped. Throws when the state file cannot be used. */
-export function restartStopped(sessions: readonly Session[], path = statePath()): Session[] {
+/**
+ * Save what is running and return the sessions a restart stopped. `panes` names every pane on kiln's server; undefined
+ * when tmux did not answer, and a listing that could not see the panes cannot tell a pane's session from one elsewhere or
+ * a kept pane from a gone one, so it is not saved. Throws when the state file cannot be used.
+ */
+export function restartStopped(
+  sessions: readonly Session[],
+  panes: ReadonlySet<string> | undefined,
+  path = statePath(),
+): Session[] {
   const boot = bootId();
   if (!boot) return [];
   const db = open(path);
@@ -305,9 +313,9 @@ export function restartStopped(sessions: readonly Session[], path = statePath())
         savedConversation,
         // An agent that exits with status 0 quit on its own, as a person closing it leaves it.
         (pane) => (endedPane(pane)?.status ?? 0) !== 0,
-        (pane) => paneState(pane) !== "gone",
+        (pane) => panes?.has(pane) ?? true,
       );
-      if (JSON.stringify(result.saved) !== JSON.stringify(before)) {
+      if (panes && JSON.stringify(result.saved) !== JSON.stringify(before)) {
         db.exec("DELETE FROM sessions");
         for (const item of result.saved) insert(db, item);
       }
@@ -394,31 +402,39 @@ export function reparent(child: Session, parent: Session, path = statePath()): v
 /** The spawn recorded for a tmux session, which its exit hook names after the child's process has gone. */
 export function spawnRecord(pane: string, path = statePath()): Saved | undefined {
   try {
-    if (!existsSync(path)) return undefined;
-    const row = open(path)
-      .query<Row, [string]>("SELECT * FROM sessions WHERE pane = ? ORDER BY startedAt DESC LIMIT 1")
-      .get(pane);
-    return row
-      ? {
-          ...(row as Saved),
-          title: row.title ?? undefined,
-          parent: row.parent ?? undefined,
-          lastActiveAt: row.lastActiveAt ?? undefined,
-          pid: row.pid ?? undefined,
-          goneAt: row.goneAt ?? undefined,
-          pane: row.pane ?? undefined,
-          runBound: row.runBound ? true : undefined,
-          account: row.account ?? undefined,
-          brief: row.brief ?? undefined,
-          tried: row.tried ?? undefined,
-          interactive: row.interactive ? true : undefined,
-          claudeHome: row.claudeHome ?? undefined,
-        }
-      : undefined;
+    return storedSpawnRecord(pane, path);
   } catch {
     // An unreadable state file only costs the exit report.
     return undefined;
   }
+}
+
+/**
+ * The spawn recorded for a tmux session, as `spawnRecord` reads it, but throwing when the state cannot be read or there
+ * is no state file, so a caller that would close the pane never takes a failed read for a run with no record.
+ */
+export function storedSpawnRecord(pane: string, path = statePath()): Saved | undefined {
+  if (!existsSync(path)) throw new Error(`no session state at ${path}`);
+  const row = open(path)
+    .query<Row, [string]>("SELECT * FROM sessions WHERE pane = ? ORDER BY startedAt DESC LIMIT 1")
+    .get(pane);
+  return row
+    ? {
+        ...(row as Saved),
+        title: row.title ?? undefined,
+        parent: row.parent ?? undefined,
+        lastActiveAt: row.lastActiveAt ?? undefined,
+        pid: row.pid ?? undefined,
+        goneAt: row.goneAt ?? undefined,
+        pane: row.pane ?? undefined,
+        runBound: row.runBound ? true : undefined,
+        account: row.account ?? undefined,
+        brief: row.brief ?? undefined,
+        tried: row.tried ?? undefined,
+        interactive: row.interactive ? true : undefined,
+        claudeHome: row.claudeHome ?? undefined,
+      }
+    : undefined;
 }
 
 /**

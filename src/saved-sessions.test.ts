@@ -214,7 +214,7 @@ test("the saved list is stored, and forgetting removes one session from it", () 
       .query<{ id: string }, []>("SELECT id FROM sessions ORDER BY id")
       .all()
       .map((row) => row.id);
-  expect(restartStopped([running, { ...running, id: "b", pid: 11 }], path)).toEqual([]);
+  expect(restartStopped([running, { ...running, id: "b", pid: 11 }], new Set(), path)).toEqual([]);
   expect(ids()).toEqual(["a", "b"]);
   forget(running, path);
   expect(ids()).toEqual(["b"]);
@@ -236,12 +236,12 @@ test("a state file a newer kiln gave another column still lists the sessions a r
   const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
   const terminal: Session = { ...running, agent: "codex" };
   recordSpawn({ agent: "opencode", id: "child", cwd: "/repo", parent: "codex:a", startedAt: 2 }, path);
-  restartStopped([terminal], path);
+  restartStopped([terminal], new Set(), path);
   const db = new Database(path);
   db.exec("ALTER TABLE sessions ADD COLUMN future TEXT; UPDATE sessions SET boot = 'earlier';");
   db.close();
   // The child from the earlier boot is dropped, so the list is written back into the wider table.
-  expect(restartStopped([], path).map((session) => session.id)).toEqual(["a"]);
+  expect(restartStopped([], new Set(), path).map((session) => session.id)).toEqual(["a"]);
   expect(
     new Database(path, { readonly: true })
       .query<{ id: string }, []>("SELECT id FROM sessions")
@@ -254,7 +254,7 @@ test("a state file that cannot be read is an error, not an empty list", () => {
   const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, "not a database");
-  expect(() => restartStopped([], path)).toThrow();
+  expect(() => restartStopped([], new Set(), path)).toThrow();
 });
 
 test("a parent recorded for a spawn survives reconciliation and reaches the session", () => {
@@ -271,9 +271,9 @@ test("a parent recorded for a spawn survives reconciliation and reaches the sess
     startedAt: 2,
     place: { kind: "thread", id: "child", attach: [] },
   };
-  restartStopped([child], path);
+  restartStopped([child], new Set(), path);
   expect(attachParents([child], path)[0]?.spawnParent).toBe("claude:parent");
-  expect(restartStopped([child], path)).toEqual([]);
+  expect(restartStopped([child], new Set(), path)).toEqual([]);
   expect(attachParents([child], path)[0]?.spawnParent).toBe("claude:parent");
 });
 
@@ -299,7 +299,7 @@ test("a headless child keeps the parent ancestry found while its process ran, wh
   rememberParents(attachParents([parent, running], path), path);
   // The run has exited; the OpenCode service still lists the session, with no process to trace.
   const { pid: _pid, parentSessionPid: _ancestor, ...finished } = running;
-  restartStopped([parent, finished], path);
+  restartStopped([parent, finished], new Set(), path);
   expect(attachParents([parent, finished], path)[1]?.spawnParent).toBe("claude:lead");
   // A provider parent outranks ancestry, so nothing is recorded for a child that has one.
   const provided = { ...running, id: "ses_other", parentSessionId: "lead", parentSessionAgent: "claude" as const };
@@ -406,6 +406,7 @@ test("a spawn is found by its pane after its process has gone, even when its row
   // The row moves to the thread id once Codex names it, and keeps the pane its exit hook still names.
   restartStopped(
     [{ agent: "codex", id: "thread", pid: 40, cwd: "/repo", startedAt: 7, place: { kind: "kiln", name: "c" } }],
+    new Set(),
     path,
   );
   expect(spawnRecord("codex-1", path)).toMatchObject({ agent: "codex", id: "thread", pane: "codex-1" });
@@ -437,6 +438,7 @@ test("a spawned run keeps the start time its exit hook was bound to while it run
         place: { kind: "kiln", name: "claude-child" },
       },
     ],
+    new Set(),
     path,
   );
   expect(spawnRecord("claude-child", path)).toMatchObject({ startedAt: 5_000, parent: "codex:lead" });
@@ -452,6 +454,7 @@ test("a spawned run keeps the start time its exit hook was bound to while it run
         place: { kind: "kiln", name: "claude-0123456789abcdef" },
       },
     ],
+    new Set(),
     path,
   );
   expect(spawnRecord("claude-child", path)).toMatchObject({ startedAt: 9_000 });
@@ -469,9 +472,9 @@ test("a spawned Codex run keeps its recorded parent and title once its thread id
   const named = { ...unnamed, id: "0193-thread" };
   expect(attachParents([named], path)[0]).toMatchObject({ spawnParent: "claude:lead", title: "audit" });
   // Saving the run under its thread id replaces the row recorded for its process.
-  restartStopped([named], path);
+  restartStopped([named], new Set(), path);
   expect(attachParents([named], path)[0]).toMatchObject({ spawnParent: "claude:lead", title: "audit" });
-  expect(restartStopped([named], path)).toEqual([]);
+  expect(restartStopped([named], new Set(), path)).toEqual([]);
   expect(attachParents([named], path)[0]).toMatchObject({ spawnParent: "claude:lead", title: "audit" });
 });
 
@@ -519,4 +522,19 @@ test("a child's record outlives its process while its pane waits for the exit re
       () => false,
     ).saved,
   ).toHaveLength(0);
+});
+
+test("a listing that could not see kiln's panes saves nothing, so a spawned run keeps its pane and start time", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
+  recordSpawn(
+    { agent: "muse", id: "child", cwd: "/repo", parent: "claude:lead", startedAt: 5_000, pid: 40, pane: "muse-child" },
+    path,
+  );
+  // tmux did not answer, so the run in its pane is listed as running elsewhere, with its process's start time.
+  const listed = { agent: "muse" as const, id: "child", pid: 40, cwd: "/repo", startedAt: 5_078 };
+  restartStopped([{ ...listed, place: { kind: "elsewhere", source: "muse" } }], undefined, path);
+  expect(spawnRecord("muse-child", path)).toMatchObject({ startedAt: 5_000, pid: 40 });
+  // Gone, with tmux still not answering, its row stays for the exit report.
+  restartStopped([], undefined, path);
+  expect(spawnRecord("muse-child", path)).toMatchObject({ startedAt: 5_000 });
 });

@@ -21,7 +21,9 @@ import {
   exitReporter,
   exitReportId,
   headlessCommand,
+  hookRun,
   interactiveClaudeCommand,
+  reapUnclaimed,
   reportSpawnExit,
   settleClaudeTrust,
   spawnAgent,
@@ -813,7 +815,9 @@ test("kiln resume offers a session whose spawn pane holds a failed exit, not one
       for (let waited = 0; !ended(pane) && waited < 5_000; waited += 50) await Bun.sleep(50);
       recordSpawn({ agent: "claude", id: pane, cwd: paneDir, startedAt: 1_000, pane }, path);
     }
-    expect(restartStopped([], path).map((session) => session.id)).toEqual(["claude-oomed"]);
+    expect(restartStopped([], new Set(Object.keys(statuses)), path).map((session) => session.id)).toEqual([
+      "claude-oomed",
+    ]);
   } finally {
     for (const pane of Object.keys(statuses)) kill(pane);
   }
@@ -1868,5 +1872,51 @@ test("task output mentioning authentication failed does not mark a logged-in acc
       if (value === undefined) delete Bun.env[key];
       else Bun.env[key] = value;
     }
+  }
+});
+
+test("a hook's run is read back as exitReporter wrote it, and a hook that is not an exit report has none", () => {
+  const hook = (...args: string[]) => `pane-died[0] ${exitHook(["env", "kiln", "msg", "exit", ...args])}`;
+  expect(hookRun(hook("muse-a", "muse:a", "claude:lead", "1796042542606"))).toBe("1796042542606");
+  expect(hookRun(hook("codex-a", "", "claude:lead"))).toBe("");
+  expect(hookRun('pane-died[0] run-shell -b "echo done"')).toBeUndefined();
+  expect(hookRun("")).toBeUndefined();
+});
+
+test("a dead spawn pane no reporter can claim is closed; a claimed, recent or hookless one is left", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "reap-state");
+  // A hook that does nothing, so the panes wait for the sweep rather than for a reporter.
+  const hook = (name: string, run = "") =>
+    exitHook(["true", "msg", "exit", name, "", "claude:lead", ...(run ? [run] : [])]);
+  const panes = {
+    "reap-orphan": hook("reap-orphan"),
+    "reap-claimed": hook("reap-claimed", "7000"),
+    "reap-rerun": hook("reap-rerun", "7000"),
+  };
+  try {
+    for (const [name, onExit] of Object.entries(panes))
+      expect(start(name, paneDir, ["sh", "-c", "exit 0"], name, false, onExit)).toBe(true);
+    expect(start("reap-hookless", paneDir, ["sh", "-c", "exit 0"], "reap-hookless", true)).toBe(true);
+    recordSpawn({
+      agent: "claude",
+      id: "claimed",
+      cwd: paneDir,
+      startedAt: 7_000,
+      pane: "reap-claimed",
+      runBound: true,
+    });
+    // A later run took this pane's record, so the hook bound to the first run has nothing to report.
+    recordSpawn({ agent: "claude", id: "rerun", cwd: paneDir, startedAt: 7_001, pane: "reap-rerun", runBound: true });
+    for (const name of [...Object.keys(panes), "reap-hookless"])
+      for (let waited = 0; !ended(name) && waited < 2_000; waited += 20) await Bun.sleep(20);
+    expect(await reapUnclaimed()).toBe(0);
+    expect(await reapUnclaimed(Date.now() + 60_000)).toBe(0);
+    expect(await reapUnclaimed(Date.now() + 10 * 60_000)).toBe(2);
+    expect([...Object.keys(panes), "reap-hookless"].filter(exists)).toEqual(["reap-claimed", "reap-hookless"]);
+  } finally {
+    for (const name of [...Object.keys(panes), "reap-hookless"]) kill(name);
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
   }
 });

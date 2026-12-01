@@ -137,6 +137,17 @@ describe("scanEdits", () => {
     expect(scanEdits(codex, "codex").ledger.turns.map((turn) => turn.prompt)).toEqual(["edit x"]);
   });
 
+  test("a string one line holds never counts for the next", () => {
+    // The first record says it is a user record but is a tool result; the second is a typed prompt whose tool result
+    // marker belongs to the line before it.
+    const path = jsonl("neighbours.jsonl", [
+      { type: "user", uuid: "t1", message: { content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } },
+      { type: "user", uuid: "u1", promptSource: "typed", message: { content: "typed" } },
+      { type: "assistant", uuid: "a1", message: { content: "no user here" } },
+    ]);
+    expect(scanEdits(path, "claude").ledger.turns.map((turn) => turn.prompt)).toEqual(["typed"]);
+  });
+
   test("reads only what was appended, and a line still being written waits", () => {
     const path = jsonl("growing.jsonl", [
       { type: "user", uuid: "u1", promptSource: "typed", message: { content: "first" } },

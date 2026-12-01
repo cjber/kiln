@@ -265,7 +265,7 @@ test("an agent that quits after a while, before its provider lists it, is report
     const boots = () =>
       new Database(path, { readonly: true }).query("SELECT boot FROM sessions WHERE id = 'slow-refusal'").all();
     // A row a restart stopped: saved in an earlier boot.
-    restartStopped([{ ...session, pid: process.pid, place: { kind: "kiln", name: "old" } }]);
+    restartStopped([{ ...session, pid: process.pid, place: { kind: "kiln", name: "old" } }], new Set());
     new Database(path).query("UPDATE sessions SET boot = 'earlier'").run();
     const settings = {
       ...defaults,
@@ -274,7 +274,7 @@ test("an agent that quits after a while, before its provider lists it, is report
     };
     // Refreshes while the agent briefly ran saw the conversation, as `kiln serve` does, which marks it resumed.
     const refresh = setInterval(
-      () => restartStopped([{ ...session, pid: process.pid, place: { kind: "kiln", name: "claude-x" } }]),
+      () => restartStopped([{ ...session, pid: process.pid, place: { kind: "kiln", name: "claude-x" } }], new Set()),
       50,
     );
     try {
@@ -312,7 +312,7 @@ test("a listing taken while a failed resume ran does not take the stopped row ov
   try {
     const session = stopped("stale-listing");
     const path = join(dir, "stale-state", "kiln", "sessions.sqlite");
-    restartStopped([{ ...session, pid: process.pid, place: { kind: "kiln", name: "old" } }]);
+    restartStopped([{ ...session, pid: process.pid, place: { kind: "kiln", name: "old" } }], new Set());
     new Database(path).query("UPDATE sessions SET boot = 'earlier'").run();
     const pidFile = join(dir, "stale-listing-pid");
     const settings = {
@@ -325,11 +325,11 @@ test("a listing taken while a failed resume ran does not take the stopped row ov
     });
     // A refresh that listed the agent while it ran, and writes only now that the resume has failed.
     const pid = Number(readFileSync(pidFile, "utf8"));
-    restartStopped([{ ...session, pid, place: { kind: "kiln", name: "claude-stale-listing" } }]);
+    restartStopped([{ ...session, pid, place: { kind: "kiln", name: "claude-stale-listing" } }], new Set());
     expect(new Database(path, { readonly: true }).query("SELECT boot FROM sessions").all()).toEqual([
       { boot: "earlier" },
     ]);
-    expect(restartStopped([]).map((item) => item.id)).toEqual(["stale-listing"]);
+    expect(restartStopped([], new Set()).map((item) => item.id)).toEqual(["stale-listing"]);
   } finally {
     if (before === undefined) delete Bun.env.XDG_STATE_HOME;
     else Bun.env.XDG_STATE_HOME = before;
