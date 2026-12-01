@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.37.11] - 2026-12-01
+
 ### Fixed
 
 - **Expanding a row or opening the review no longer raises memory with the transcript's size.** Reading a session's edits decoded and parsed every line of its transcript, so a 400 MB transcript raised the list's peak memory by about 340 MB, which then stayed in swap. It now decodes only the lines that can hold an edit or a prompt, reusing one read buffer: the same transcript raises it by about 60 MB and reads in a third of the time. Refs #381.
