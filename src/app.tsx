@@ -283,18 +283,17 @@ export function App({
       setSessions(found.sessions);
       setProblem(found.problem);
       countChanges(found.sessions);
-      // Only an expanded row or the open review reads a ledger, so every other session's is released.
-      if (!found.stale) {
-        const wanted = getExpanded();
-        const reviewed = getReviewing();
-        edits.sweep(
-          found.sessions.filter(
-            (session) =>
-              wanted.has(sessionIdentity(session)) ||
-              (reviewed && sessionIdentity(session) === sessionIdentity(reviewed.session)),
-          ),
-        );
-      }
+      // Only an expanded row or the open review reads a ledger, so every other session's is released. A stale list is
+      // the last one shown, so it still holds every expanded row and the reviewed session.
+      const wanted = getExpanded();
+      const reviewed = getReviewing();
+      edits.sweep(
+        found.sessions.filter(
+          (session) =>
+            wanted.has(sessionIdentity(session)) ||
+            (reviewed && sessionIdentity(session) === sessionIdentity(reviewed.session)),
+        ),
+      );
       const foundPrs = new Map<string, PullRequest[]>();
       for (const session of found.sessions) {
         const list = prs.of(session);

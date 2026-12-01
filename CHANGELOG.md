@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.37.10] - 2026-12-01
+
 ### Fixed
 
 - **The session list no longer keeps every session's edit history in memory.** Each listed session's edits, including whole written files, stayed in memory for as long as the session was listed. The list now keeps them only for expanded rows and the open review. Refs #381, which may have other causes.
