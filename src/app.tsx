@@ -198,6 +198,7 @@ export function App({
   const edits = useMemo(() => ledgers(), []);
   const offered = agents.filter((agent) => settings.agents[agent].length);
   const refreshing = useRef(false);
+  const readingQuota = useRef(false);
   const prs = useMemo(() => givenPrs ?? pullRequests(loadSessions ? { gh: false } : {}), [givenPrs, loadSessions]);
   const [pulls, setPulls] = useState<ReadonlyMap<string, PullRequest[]>>(new Map());
   const [changes, setChanges] = useState<ReadonlyMap<string, number>>(new Map());
@@ -265,20 +266,28 @@ export function App({
     refreshing.current = true;
     try {
       const routing = getSettings();
-      // An account the settings turn off is not one a run can start on, so the footer leaves it out.
-      void readQuotaNow(routing.accounts).then(
-        (read) => {
-          const usable = read.filter((account) => !accountDisabled(routing, account.agent, account.name));
-          setQuota(usable);
-          // Fixture sessions in tests have no accounts whose limits are worth reporting.
-          if (loadSessions) return;
-          for (const account of availableAgain(usable)) {
-            setNotice(`${account} has allowance again`);
-            if (routing.notifications) notify("kiln.usage", "Usage limit reset", `${account} has allowance again`);
-          }
-        },
-        () => {},
-      );
+      // An account the settings turn off is not one a run can start on, so the footer leaves it out. A read that outlasts
+      // a refresh is not started again beside itself; the next refresh after it ends reads afresh.
+      if (!readingQuota.current) {
+        readingQuota.current = true;
+        void readQuotaNow(routing.accounts)
+          .then(
+            (read) => {
+              const usable = read.filter((account) => !accountDisabled(routing, account.agent, account.name));
+              setQuota(usable);
+              // Fixture sessions in tests have no accounts whose limits are worth reporting.
+              if (loadSessions) return;
+              for (const account of availableAgain(usable)) {
+                setNotice(`${account} has allowance again`);
+                if (routing.notifications) notify("kiln.usage", "Usage limit reset", `${account} has allowance again`);
+              }
+            },
+            () => {},
+          )
+          .finally(() => {
+            readingQuota.current = false;
+          });
+      }
       const found = await discover();
       setSessions(found.sessions);
       setProblem(found.problem);
