@@ -20,6 +20,7 @@ describe("limit detection", () => {
     const refused = Date.parse("2026-11-19T23:10:04.000Z");
     expect(claudeLimit("id", refused - 4000, limited)).toEqual({
       resetsAt: 1795392000_000,
+      observedAt: refused,
       limit: { kind: "account", label: "weekly limit", window: "wk" },
     });
     // A resumed conversation still holds the record that ended its previous run.
@@ -35,6 +36,7 @@ describe("limit detection", () => {
     // The same weekly reset the account-wide window uses, but only the Fable allowance is used up.
     expect(claudeLimit("id", refused - 4000, fable)).toEqual({
       resetsAt: 1795687200_000,
+      observedAt: refused,
       limit: { kind: "model", label: "Fable limit" },
     });
   });

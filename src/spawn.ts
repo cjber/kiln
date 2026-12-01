@@ -1344,7 +1344,7 @@ async function failOver(record: Saved, output: string | undefined, to: string): 
       record.account,
       hit.resetsAt,
       undefined,
-      window ? { observedAt: now, window } : undefined,
+      window && hit.observedAt !== undefined ? { observedAt: hit.observedAt, window } : undefined,
     );
   }
   const reset = hit.resetsAt === undefined ? "" : `, which resets ${new Date(hit.resetsAt).toISOString()}`;
