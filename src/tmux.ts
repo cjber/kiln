@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -548,13 +548,15 @@ export async function deadPanes(): Promise<DeadPane[]> {
   for (const line of listed?.split("\n") ?? []) {
     const [isDead, kept, died, pid, pane = "", generation = "", ...name] = line.split(" ");
     const diedAt = Number(died) * 1_000;
-    // A pane with no time of death, or whose command still runs after its terminal closed, has not ended yet.
+    // A pane with no time of death, or whose command still runs after its terminal closed, has not ended yet. tmux
+    // clears the pid of a command it has reaped; a zombie one has ended too, as tmux built with libutempter can miss
+    // its SIGCHLD and leave it unreaped.
     if (
       isDead !== "1" ||
       kept !== "on" ||
       !generation ||
       !(diedAt > 0) ||
-      (/^\d+$/.test(pid) && existsSync(`/proc/${pid}`))
+      (pid !== "" && hasExited(Number(pid)) === false)
     )
       continue;
     const hook = (await output(["show-hooks", "-w", "-t", pane, "pane-died"])) ?? "";
