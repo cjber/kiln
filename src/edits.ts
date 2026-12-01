@@ -245,21 +245,23 @@ function piRecord({ scan, record }: Collect) {
 
 const readers = { claude: claudeRecord, codex: codexRecord, pi: piRecord };
 
-/** Lines that can hold a prompt or an edit for each agent; every other line is skipped without parsing. */
+/** Whether a line contains an ASCII byte string. */
+type Has = (needle: string) => boolean;
+
+/**
+ * Lines that can hold a prompt or an edit for each agent, by the strings a line contains; every other line is skipped
+ * without decoding or parsing it.
+ */
 const relevant = {
-  claude: (line: string) =>
-    line.includes('"structuredPatch"') || (line.includes('"type":"user"') && !line.includes('"tool_use_id"')),
-  codex: (line: string) => line.includes('"FileChange"') || line.includes('"role":"user"'),
-  pi: (line: string) =>
-    line.includes('"type":"session"') ||
-    line.includes('"toolResult"') ||
-    line.includes('"toolCall"') ||
-    line.includes('"role":"user"'),
+  claude: (has: Has) => has('"structuredPatch"') || (has('"type":"user"') && !has('"tool_use_id"')),
+  codex: (has: Has) => has('"FileChange"') || has('"role":"user"'),
+  pi: (has: Has) => has('"type":"session"') || has('"toolResult"') || has('"toolCall"') || has('"role":"user"'),
 };
 
 /**
- * Read a transcript's edits from the scan's offset to its end, `stepBytes` at a time so memory stays bounded. The first
- * read of a long transcript parses it all (a 150 MB one takes about half a second); later reads parse what was appended.
+ * Read a transcript's edits from the scan's offset to its end, `stepBytes` at a time into one buffer, decoding only the
+ * lines that can hold an edit or a prompt, so memory stays bounded whatever the transcript's size. The first read of a
+ * long transcript scans it all (a 400 MB one takes about a third of a second); later reads scan what was appended.
  */
 export function scanEdits(path: string, agent: keyof typeof readers, scan?: Scan): Scan {
   const info = statSync(path);
@@ -268,11 +270,13 @@ export function scanEdits(path: string, agent: keyof typeof readers, scan?: Scan
     scan && scan.inode === info.ino && scan.offset <= info.size
       ? scan
       : { inode: info.ino, offset: 0, ledger: { turns: [], edits: [] }, writes: new Map() };
+  if (state.offset >= info.size) return state;
+  const buffer = Buffer.alloc(Math.min(stepBytes, info.size - state.offset));
   const fd = openSync(path, "r");
   try {
     while (state.offset < info.size) {
       const end = Math.min(info.size, state.offset + stepBytes);
-      const bytes = Buffer.alloc(end - state.offset);
+      const bytes = buffer.subarray(0, end - state.offset);
       let read = 0;
       while (read < bytes.length) {
         const count = readSync(fd, bytes, read, bytes.length - read, state.offset + read);
@@ -291,11 +295,7 @@ export function scanEdits(path: string, agent: keyof typeof readers, scan?: Scan
         }
         break;
       }
-      for (const line of bytes
-        .subarray(0, last + 1)
-        .toString("utf8")
-        .split("\n"))
-        collect(state, agent, line);
+      collectLines(state, agent, bytes.subarray(0, last + 1));
       state.offset += last + 1;
     }
   } finally {
@@ -304,8 +304,43 @@ export function scanEdits(path: string, agent: keyof typeof readers, scan?: Scan
   return state;
 }
 
+/** Where `needle` occurs in `bytes`, in order. */
+function positions(bytes: Buffer, needle: string): number[] {
+  const found: number[] = [];
+  for (let at = bytes.indexOf(needle); at !== -1; at = bytes.indexOf(needle, at + 1)) found.push(at);
+  return found;
+}
+
+/**
+ * Collect the relevant lines of `bytes`, which ends with a newline. Each needle is searched once over the whole chunk,
+ * and a line has it when a match starts inside the line: a needle holds no newline, so a match never spans two lines.
+ * The search is over bytes, which matches the decoded text: the needles are ASCII, and no byte of a multi-byte UTF-8
+ * character is.
+ */
+function collectLines(state: Scan, agent: keyof typeof readers, bytes: Buffer) {
+  const found = new Map<string, { at: number[]; next: number }>();
+  let start = 0;
+  let end = 0;
+  const has: Has = (needle) => {
+    let entry = found.get(needle);
+    if (!entry) {
+      entry = { at: positions(bytes, needle), next: 0 };
+      found.set(needle, entry);
+    }
+    while (entry.next < entry.at.length && (entry.at[entry.next] as number) < start) entry.next++;
+    return entry.next < entry.at.length && (entry.at[entry.next] as number) < end;
+  };
+  for (; start < bytes.length; start = end + 1) {
+    end = bytes.indexOf(10, start);
+    if (end > start && relevant[agent](has)) parse(state, agent, bytes.toString("utf8", start, end));
+  }
+}
+
 function collect(state: Scan, agent: keyof typeof readers, line: string) {
-  if (!line || !relevant[agent](line)) return;
+  if (line && relevant[agent]((needle) => line.includes(needle))) parse(state, agent, line);
+}
+
+function parse(state: Scan, agent: keyof typeof readers, line: string) {
   try {
     readers[agent]({ scan: state, record: JSON.parse(line) });
   } catch {
