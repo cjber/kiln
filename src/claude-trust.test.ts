@@ -290,9 +290,16 @@ function launcher(id: string, outer: string, inner: string, helper: string) {
   });
 }
 
+/**
+ * The first process of each config the launch reaches, once there are `count` of them. A shell between fork and exec
+ * still carries its parent's command line, so `launchProcesses` can list one program twice for a moment.
+ */
 async function launched(pid: number, id: string, count: number) {
   for (let tries = 0; ; tries++) {
-    const found = launchProcesses(pid, id);
+    const listed = launchProcesses(pid, id);
+    const found = listed.filter(
+      ({ config }, at) => listed.findIndex((other) => other.config.json === config.json) === at,
+    );
     if (found.length >= count || tries > 100) return found;
     await Bun.sleep(20);
   }

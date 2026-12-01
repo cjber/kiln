@@ -75,10 +75,13 @@ test("a session started from inside another tmux pane keeps its own exit options
 });
 
 test("an exited process its parent has not reaped yet has its status read from the kernel", async () => {
-  // The shell starts each child in the background, prints its pid and becomes `sleep`, which never reaps it.
-  const parent = Bun.spawn(["sh", "-c", "sh -c 'exit 7' & echo $!; sh -c 'kill -9 $$' & echo $!; exec sleep 5"], {
-    stdout: "pipe",
-  });
+  // The shell starts each child in the background, prints its pid and becomes `sleep`, which never reaps it. A child
+  // waits for that exec before it exits: the shell reaps a child that exits earlier, and its status is then gone.
+  const untilSleep = 'until [ "$(cat /proc/$PPID/comm)" = sleep ]; do kill -0 $PPID 2>/dev/null || exit 1; done';
+  const parent = Bun.spawn(
+    ["sh", "-c", `sh -c '${untilSleep}; exit 7' & echo $!; sh -c '${untilSleep}; kill -9 $$' & echo $!; exec sleep 5`],
+    { stdout: "pipe" },
+  );
   try {
     const reader = parent.stdout.getReader();
     let text = "";

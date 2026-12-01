@@ -211,6 +211,8 @@ export interface LaunchProcess {
  * The processes under `root` (itself included) that carry `sessionId`, the id kiln passed with `--session-id`: a
  * launcher hands it on down to Claude Code, which keeps it. Matching that id, not a program name, finds Claude under
  * any launcher or executable name, and leaves out anything else a launcher runs, such as a helper on another account.
+ * A shell between fork and exec still carries its parent's command line, so it is listed beside its parent for that
+ * moment.
  */
 export function launchProcesses(root: number, sessionId: string): LaunchProcess[] {
   const tree = children();
