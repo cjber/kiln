@@ -9,7 +9,7 @@ import { museRecentLimit } from "./muse-limit";
 import { forgetMuseAllowances, museAllowance } from "./muse-usage";
 import { forgetAllowances, opencodeAllowance } from "./opencode-usage";
 import type { Agent } from "./sessions";
-import { spentUntil } from "./spent";
+import { claudeSpentUntil, spentUntil } from "./spent";
 import { color } from "./tui";
 
 /** One rate-limit window an agent's provider reports: how much of it is used and when it resets. */
@@ -273,7 +273,11 @@ export async function readQuota(now = Date.now(), accounts: readonly Account[] =
     { agent: "pi", windows: [], source: "none" },
   ] satisfies QuotaAccount[];
   return listed.map((account) => {
-    const until = Math.max(spentUntil(account.agent, account.name, now) ?? 0, account.spentUntil ?? 0);
+    const recorded =
+      account.agent === "claude"
+        ? claudeSpentUntil(account.name, now, account.windows, account.fetchedAt)
+        : spentUntil(account.agent, account.name, now);
+    const until = Math.max(recorded ?? 0, account.spentUntil ?? 0);
     return until > now ? { ...account, spentUntil: until } : account;
   });
 }

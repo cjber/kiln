@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Claude accounts can become available again after an early provider reset.** A newer usage reading that shows room in the same window clears its recorded run refusal. The manual reset command is still available when Claude reports no matching window.
+
 ## [0.37.11] - 2026-12-01
 
 ### Fixed

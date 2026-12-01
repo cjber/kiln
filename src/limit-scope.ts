@@ -3,11 +3,14 @@
  * allowance for one model at a time; a refusal on that one leaves the others working, and Claude Code answers it with
  * "switch models". Every other limit refuses the whole account, whichever model the run was using.
  */
+export type ClaudeQuotaWindow = "5h" | "wk";
+
 export type LimitScope = {
   /** `account` refuses every model; `model` only the one its label names. */
   kind: "account" | "model";
   /** The limit in the provider's own words: `weekly limit`, `Fable limit`, `5-hour limit`. */
   label: string;
+  window?: ClaudeQuotaWindow;
 };
 
 /** Whether a refusal of this limit says the account has no allowance at all, rather than one model's share of it. */
@@ -33,9 +36,9 @@ export type ClaudeRateLimit = (typeof claudeRateLimits)[number];
 export function claudeLimitScope(type: ClaudeRateLimit): LimitScope {
   switch (type) {
     case "five_hour":
-      return { kind: "account", label: "5-hour limit" };
+      return { kind: "account", label: "5-hour limit", window: "5h" };
     case "seven_day":
-      return { kind: "account", label: "weekly limit" };
+      return { kind: "account", label: "weekly limit", window: "wk" };
     case "overage":
       return { kind: "account", label: "usage credit limit" };
     case "seven_day_opus":

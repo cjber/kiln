@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { defaultAccount } from "./accounts";
+import type { ClaudeQuotaWindow } from "./limit-scope";
+import type { QuotaWindow } from "./quota";
 import type { Agent } from "./sessions";
 
 /**
@@ -14,16 +16,21 @@ const spentPath = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local",
 
 const key = (agent: Agent, account: string | undefined) => `${agent}:${account ?? defaultAccount}`;
 
-function read(path: string): Record<string, number> {
+type ClaudeRefusal = { observedAt: number; window: ClaudeQuotaWindow };
+type RefusalRecord = ClaudeRefusal & { resetsAt: number };
+type SpentState = Record<string, number | RefusalRecord>;
+const refusalKey = (name: string) => `refusal:${name}`;
+
+function read(path: string): SpentState {
   try {
-    return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, number>) : {};
+    return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as SpentState) : {};
   } catch {
     // A file kiln is rewriting reads whole on the next call.
     return {};
   }
 }
 
-function update(path: string, edit: (state: Record<string, number>) => boolean): boolean {
+function update(path: string, edit: (state: SpentState) => boolean): boolean {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   // The list, the phone server and each child's exit reporter all record here, and two that read the file before
   // either wrote it would drop one account. Only the process that acquired the lock can replace the file.
@@ -52,9 +59,19 @@ function update(path: string, edit: (state: Record<string, number>) => boolean):
 }
 
 /** Remember that `account` of `agent` is spent until `resetsAt` (ms). */
-export function recordSpent(agent: Agent, account: string | undefined, resetsAt: number, path = spentPath()): void {
+export function recordSpent(
+  agent: Agent,
+  account: string | undefined,
+  resetsAt: number,
+  path = spentPath(),
+  refusal?: ClaudeRefusal,
+): void {
   update(path, (state) => {
-    state[key(agent, account)] = resetsAt;
+    const name = key(agent, account);
+    // Keep the reset numeric so already-running kiln processes can still read it.
+    state[name] = resetsAt;
+    if (refusal) state[refusalKey(name)] = { ...refusal, resetsAt };
+    else delete state[refusalKey(name)];
     return true;
   });
 }
@@ -65,6 +82,7 @@ export function clearSpent(agent: Agent, account: string | undefined, path = spe
     const name = key(agent, account);
     if (!Object.hasOwn(state, name)) return false;
     delete state[name];
+    delete state[refusalKey(name)];
     return true;
   });
 }
@@ -76,6 +94,49 @@ export function spentUntil(
   now: number,
   path = spentPath(),
 ): number | undefined {
-  const until = read(path)[key(agent, account)];
-  return until !== undefined && until > now ? until : undefined;
+  return activeUntil(read(path)[key(agent, account)], now);
+}
+
+function activeUntil(until: SpentState[string] | undefined, now: number): number | undefined {
+  return typeof until === "number" && until > now ? until : undefined;
+}
+
+/** A later reading of the same metered window can supersede its refusal after an early provider reset. */
+export function claudeSpentUntil(
+  account: string | undefined,
+  now: number,
+  windows: readonly QuotaWindow[],
+  fetchedAt: number | undefined,
+  path = spentPath(),
+): number | undefined {
+  const name = key("claude", account);
+  const metadata = refusalKey(name);
+  const released = (state: SpentState): boolean => {
+    const record = state[metadata];
+    const until = activeUntil(state[name], now);
+    return (
+      record !== null &&
+      typeof record === "object" &&
+      record.resetsAt === until &&
+      fetchedAt !== undefined &&
+      fetchedAt > record.observedAt &&
+      windows.some(
+        (window) =>
+          window.label === record.window &&
+          window.percent < 100 &&
+          window.resetsAt !== undefined &&
+          // Claude's refusal reports seconds and its usage meter reports milliseconds.
+          Math.floor(window.resetsAt / 1000) === Math.floor(record.resetsAt / 1000),
+      )
+    );
+  };
+  const state = read(path);
+  if (!released(state)) return activeUntil(state[name], now);
+  update(path, (state) => {
+    if (!released(state)) return false;
+    delete state[name];
+    delete state[refusalKey(name)];
+    return true;
+  });
+  return activeUntil(read(path)[name], now);
 }
