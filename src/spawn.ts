@@ -64,6 +64,7 @@ import {
   screen,
   start,
   survives,
+  tmuxFailure,
   tmuxServer,
 } from "./tmux";
 import { readTranscript } from "./transcript";
@@ -748,7 +749,7 @@ export async function settleClaudeTrust(
         `Claude started ${launch} times under a config dir that had not trusted ${options.dir}; it is trusted in each now`,
       );
     if (!start(name, options.dir, argv, title, false, hook, env))
-      throw new Error(`could not start ${agentName("claude")}`);
+      throw new Error(`could not start ${agentName("claude")}: ${tmuxFailure()}`);
   }
 }
 
@@ -885,7 +886,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
       )
     ) {
       release();
-      throw new Error(`could not start ${agentName(agent)}`);
+      throw new Error(`could not start ${agentName(agent)}: ${tmuxFailure()}`);
     }
     const pid = await panePid(name);
     const thread = pid
@@ -1017,7 +1018,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
   let pid: number | undefined;
   try {
     if (!start(name, options.dir, argv, title, false, hook, env))
-      throw new Error(`could not start ${agentName(options.agent)}`);
+      throw new Error(`could not start ${agentName(options.agent)}: ${tmuxFailure()}`);
     pid = options.interactive
       ? await settleClaudeTrust(name, id, options, argv, title, hook, undefined, env)
       : await panePid(name);

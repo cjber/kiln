@@ -86,8 +86,24 @@ function byFirstSpace(line: string): [string, string] {
   return space < 0 ? [line, ""] : [line.slice(0, space), line.slice(space + 1)];
 }
 
+let failure = "";
+
+/** Run tmux; a failing call leaves its subcommand, exit code and stderr for `tmuxFailure` to name. */
+function ran(args: string[], env?: Record<string, string | undefined>): boolean {
+  const done = Bun.spawnSync([...tmux(), ...args], { stdout: "pipe", stderr: "pipe", env });
+  if (done.exitCode === 0) return true;
+  const said = (done.stderr?.toString() ?? "").trim().split("\n")[0]?.slice(0, 200);
+  failure = `tmux ${args.find((arg) => /^[a-z]+(-[a-z]+)+$/.test(arg)) ?? "call"} exited ${done.exitCode}${said ? `: ${said}` : ""}`;
+  return false;
+}
+
+/** Why the last tmux call that failed did, for an error whose `start` gave only false. */
+export function tmuxFailure(): string {
+  return failure || "tmux gave no reason";
+}
+
 function run(...args: string[]): boolean {
-  return Bun.spawnSync([...tmux(), ...args], { stdout: "pipe", stderr: "pipe" }).exitCode === 0;
+  return ran(args);
 }
 
 /**
@@ -97,7 +113,7 @@ function run(...args: string[]): boolean {
  */
 function runNew(...args: string[]): boolean {
   const { TMUX: _client, TMUX_PANE: _pane, ...env } = Bun.env;
-  return Bun.spawnSync([...tmux(), ...args], { stdout: "pipe", stderr: "pipe", env }).exitCode === 0;
+  return ran(args, env);
 }
 
 /** The PID of a session's pane command, when tmux can say. */
