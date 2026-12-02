@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A spawn that cannot start says why.** `kiln msg spawn` and opening a session used to fail with only `could not start Codex`; the message now adds the tmux call that failed and its error, such as `tmux new-session exited 1: duplicate session`.
+
 ## [0.37.13] - 2026-12-02
 
 ### Fixed

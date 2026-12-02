@@ -124,3 +124,22 @@ test("a server that does not answer leaves the panes unknown, and no server has 
     rmSync(root, { recursive: true, force: true });
   }
 }, 10_000);
+
+test("a start tmux refuses says which tmux call failed and why", () => {
+  const server = `kiln-fail-${process.pid}`;
+  const run = Bun.spawnSync(
+    [
+      process.execPath,
+      "-e",
+      `import { start, tmuxFailure } from ${JSON.stringify(join(import.meta.dir, "tmux"))};
+      start("twice", "/", ["sleep", "60"], "t");
+      process.stdout.write(start("twice", "/", ["sleep", "60"], "t") ? "started" : tmuxFailure());`,
+    ],
+    { env: { ...Bun.env, KILN_TMUX_SERVER: server, TMUX: "", TMUX_PANE: "" }, stdout: "pipe" },
+  );
+  try {
+    expect(run.stdout.toString()).toBe("tmux new-session exited 1: duplicate session: twice");
+  } finally {
+    killServer(server);
+  }
+});
