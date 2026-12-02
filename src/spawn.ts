@@ -961,7 +961,11 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
   // A conversation still running in its pane is not resumed a second time beside it.
   if (exists(name)) throw new Error(`${options.agent}:${id} is already running in ${name}`);
   const startedAt = Date.now();
-  const { env, writable, release } = outbox(outboxKey(name, String(startedAt)));
+  const { env: outboxEnv, writable, release } = outbox(outboxKey(name, String(startedAt)));
+  // The pane's first process is the `env` that names Claude's config dir, and until it execs Claude its environment is
+  // the pane's. A trust settle reading it then would take the tmux server's config for the launch's, and trust the folder
+  // there (#390), so the pane itself carries the config dir; empty reads as unset, the home default `env -u` gives.
+  const env = options.interactive ? { ...outboxEnv, CLAUDE_CONFIG_DIR: configDir ?? "" } : outboxEnv;
   const launch = options.agent === "claude" ? claudeGrants(command, options.dir, writable) : command;
   // Claude titles its own session from the prompt, and that title outranks the recorded one: name it only when asked.
   const argv = options.interactive

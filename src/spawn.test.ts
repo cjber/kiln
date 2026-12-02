@@ -658,6 +658,68 @@ test.each(["1000", ""])(
   },
 );
 
+test("an interactive spawn's launcher reads the config dir kiln trusted, never the pane's home", async () => {
+  const root = join(paneDir, "launcher-config");
+  const home = join(root, "home");
+  const bin = join(root, "bin");
+  const dir = join(root, "work");
+  for (const path of [join(root, "config", "kiln"), join(root, "claude"), home, bin, dir])
+    mkdirSync(path, { recursive: true });
+  const claude = join(root, "claude.sh");
+  writeFileSync(claude, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(root, "config", "kiln", "config.toml"), `[agents]\nclaude = [${JSON.stringify(claude)}]\n`);
+  // env(1) held before it execs Claude: its command line carries the session id, its environment is the pane's. It
+  // registers the session where its arguments say Claude will run, so a launch read with that config settles at once.
+  writeFileSync(
+    join(bin, "env"),
+    [
+      "#!/bin/sh",
+      'case " $* " in *" --session-id "*) ;; *) exec /usr/bin/env "$@" ;; esac',
+      'dir=$(printf %s "$1" | cut -d= -f2-)',
+      'while [ "$1" != --session-id ]; do shift; done',
+      'mkdir -p "$dir/sessions" && printf \'{"sessionId":"%s"}\' "$2" > "$dir/sessions/$$.json"',
+      "read -r _",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const server = `kiln-spawn-${process.pid}`;
+  const tmux = (...args: string[]) => Bun.spawnSync(["tmux", "-L", server, ...args], { stdout: "pipe" });
+  // A pane's environment is the tmux server's, whose HOME and CLAUDE_CONFIG_DIR are not the spawn's. The server's
+  // global environment lasts only while it runs.
+  expect(start("launcher-hold", paneDir, ["sh", "-c", "read -r _"], "hold")).toBe(true);
+  const restore = ["HOME", "CLAUDE_CONFIG_DIR"].map(
+    (key) => [key, tmux("show-environment", "-g", key).stdout.toString().trim()] as const,
+  );
+  tmux("set-environment", "-g", "HOME", home);
+  tmux("set-environment", "-gu", "CLAUDE_CONFIG_DIR");
+  // tmux finds a pane's command on its client's PATH, which Bun hands a child only from the environment it started with.
+  const spawner = `import { spawnAgent } from ${JSON.stringify(resolve(import.meta.dir, "spawn.ts"))}; console.log(await spawnAgent({ agent: "claude", dir: ${JSON.stringify(dir)}, prompt: "go", interactive: true }));`;
+  const spawned = Bun.spawnSync([process.execPath, "-e", spawner], {
+    env: {
+      ...Bun.env,
+      PATH: `${bin}:${Bun.env.PATH}`,
+      XDG_STATE_HOME: join(root, "state"),
+      XDG_CONFIG_HOME: join(root, "config"),
+      CLAUDE_CONFIG_DIR: join(root, "claude"),
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const child = spawned.stdout.toString().trim();
+  try {
+    expect(existsSync(join(home, ".claude.json"))).toBe(false);
+    expect(spawned.stderr.toString()).toBe("");
+    expect(child).toStartWith("claude:");
+  } finally {
+    kill("launcher-hold");
+    if (child) kill(`claude-${child.slice("claude:".length).replaceAll("-", "").slice(0, 20)}`);
+    for (const [key, line] of restore)
+      if (line.startsWith(`${key}=`)) tmux("set-environment", "-g", key, line.slice(key.length + 1));
+      else tmux("set-environment", "-gu", key);
+  }
+}, 60_000);
+
 test("a resumed child that exits before its spawn settles reports to the new parent under a new exit id", async () => {
   const saved = {
     state: Bun.env.XDG_STATE_HOME,
