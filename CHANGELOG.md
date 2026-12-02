@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.37.13] - 2026-12-02
+
 ### Fixed
 
 - **An interactive Claude spawn trusts its folder only in the config it runs with.** While a spawned pane was still starting, kiln could read the tmux server's Claude config for it and write the folder's trust there, which could be your default `~/.claude.json` when the spawn ran on another account.
