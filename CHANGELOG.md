@@ -12,6 +12,7 @@ verbatim.
 ### Fixed
 
 - **A spawn that cannot start says why.** `kiln msg spawn` and opening a session used to fail with only `could not start Codex`; the message now adds the tmux call that failed and its error, such as `tmux new-session exited 1: duplicate session`.
+- **A message to a headless run that cannot read it is refused.** `kiln msg send` to a running `codex exec`, `muse exec` or `agy -p` child used to answer "queued" for a message nothing would ever deliver. It now fails and says the run cannot receive messages; `--all` skips such runs and names them, and the phone app no longer offers a reply box for them.
 
 ## [0.37.13] - 2026-12-02
 

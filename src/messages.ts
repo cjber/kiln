@@ -156,7 +156,9 @@ export type Route =
   /** It can, once the agent stops working or asking. */
   | { wait: string }
   /** The agent has to read it with `kiln msg inbox`. */
-  | { inbox: string };
+  | { inbox: string }
+  /** Nothing reads it while this run lasts, so kiln refuses it rather than queue a message nobody takes. */
+  | { refused: string };
 
 /** How a message reaches a session. Only an agent's own queue takes one while it works; typing waits until its turn ends. */
 export function route(session: Session, inboxExists: (pid: number) => boolean = isPiInbox, from?: string): Route {
@@ -179,8 +181,10 @@ export function route(session: Session, inboxExists: (pid: number) => boolean = 
         ? { push: "pi" }
         : { inbox: "it was not started by kiln, or before kiln could message it" };
     case "codex":
-      // Only that daemon can start a turn; a thread whose status it does not report, or an exec run, is not on it.
-      return session.activity === undefined || session.codexExec
+      // A codex exec run reads its brief and nothing else until it exits, so no transport reaches it.
+      if (session.codexExec) return { refused: "it is a headless codex exec run, which reads only its brief" };
+      // Only the shared daemon can start a turn; a thread whose status it does not report is not on it.
+      return session.activity === undefined
         ? { inbox: "it is not on Codex's shared daemon" }
         : session.activity === "waiting" && !session.turnEnded
           ? { wait: "Codex is waiting" }
@@ -199,15 +203,20 @@ export function route(session: Session, inboxExists: (pid: number) => boolean = 
         : { inbox: "it has no Claude inbox, and kiln can only type into Claude sessions it started" };
     case "muse":
       // Muse's own session messaging queues a message with its live session, as Claude's inbox does.
-      if (session.museExec) return { inbox: "it is a headless muse exec run, with no live session to message" };
+      if (session.museExec) return { refused: "it is a headless muse exec run, with no live session to message" };
       return session.id !== undefined ? { push: "muse" } : { inbox: "kiln does not know its Muse session id" };
     case "agy":
       // agy has no push transport: kiln types into a terminal it started once the turn ends, which its summary row reports.
-      if (session.agyExec) return { inbox: "it is a headless agy -p run, with no terminal to type into" };
+      if (session.agyExec) return { refused: "it is a headless agy -p run, with no terminal to type into" };
       return session.place.kind === "kiln"
         ? (busy() ?? { push: "tmux" })
         : { inbox: "kiln can only type into agy sessions it started" };
   }
+}
+
+/** Why a message does not go now, for a route that does not push it. */
+export function routeReason(way: Exclude<Route, { push: unknown }>): string {
+  return "wait" in way ? way.wait : "inbox" in way ? way.inbox : way.refused;
 }
 
 export type Interruption = { via: "codex" | "opencode" | "tmux" } | { unsupported: string };
@@ -393,8 +402,8 @@ function typingHold(name: string): string | undefined {
 
 /**
  * Why a message for this session waits right now, in the words flush reports, when the wait ends by itself and flush
- * then delivers it. Nothing when it can go now, or when it never goes by itself: it is not running, or it reads its
- * mailbox, which `sessionAbilities` reports as `inbox`.
+ * then delivers it. Nothing when it can go now, or when it never goes by itself: it is not running, it reads its
+ * mailbox, which `sessionAbilities` reports as `inbox`, or it takes no messages at all.
  */
 export function heldBecause(
   session: Session,
@@ -404,7 +413,7 @@ export function heldBecause(
   if (!reachable(session)) return undefined;
   const way = route(session, inboxExists, from);
   if ("wait" in way) return way.wait;
-  if ("inbox" in way) return undefined;
+  if (!("push" in way)) return undefined;
   return way.push === "tmux" && session.place.kind === "kiln" ? typingHold(session.place.name) : undefined;
 }
 
@@ -451,7 +460,7 @@ export async function flush(
         const way = route(session, options.inboxExists, message.from);
         if (!("push" in way)) {
           if ("wait" in way) held = way.wait;
-          outcomes.set(message.id, { message, delivered: false, reason: "wait" in way ? way.wait : way.inbox });
+          outcomes.set(message.id, { message, delivered: false, reason: routeReason(way) });
           continue;
         }
         if (!claim(message.id, path)) continue;

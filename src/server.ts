@@ -126,7 +126,11 @@ export function sessionAbilities(session: Session): {
   return {
     read: conversationReader(session) !== undefined,
     // A reply the agent can never take is refused; a reachable session may still wait in the mailbox.
-    reply: !reachable(session) ? "kiln can only write to a running session that reports its id" : undefined,
+    reply: !reachable(session)
+      ? "kiln can only write to a running session that reports its id"
+      : "refused" in way
+        ? way.refused
+        : undefined,
     inbox: "inbox" in way ? way.inbox : undefined,
     stop: session.activity === "working" && "via" in interruption(session),
   };
@@ -384,6 +388,8 @@ export function startServer({
       throw new Refusal(400, "Invalid message id");
     const recipient = listed.find((session) => reachable(session) && answersTo(session, id));
     if (!recipient) throw new Refusal(404, "That session is not running");
+    const way = route(recipient, undefined, phoneSender(device.name));
+    if ("refused" in way) throw new Refusal(409, `That session cannot receive messages: ${way.refused}`);
     let message: ReturnType<typeof post>;
     try {
       const key = body.id === undefined ? undefined : `phone-${device.id}-${body.id}`;

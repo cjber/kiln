@@ -72,7 +72,8 @@ function queueUnseen(
 
 function delivery(session: Session): string {
   const way = route(session);
-  return "push" in way ? "now" : "wait" in way ? `when idle (${way.wait})` : `inbox (${way.inbox})`;
+  if ("push" in way) return "now";
+  return "wait" in way ? `when idle (${way.wait})` : "inbox" in way ? `inbox (${way.inbox})` : `none (${way.refused})`;
 }
 
 /** A running session by any of its names, or one that has ended by its full name. */
@@ -206,13 +207,26 @@ export async function runMsgCli(args: string[]): Promise<void> {
       }
       const observed = peer === undefined ? await observe() : { sessions: [] };
       const found = observed.sessions;
+      const chosen = (
+        peer !== undefined ? [] : name === undefined ? found : [findRecipient(found, name, undefined, observed.missing)]
+      ).filter((session) => sessionIdentity(session) !== me);
+      // A message that no transport can ever hand to a run is refused, not queued for a reader that never comes.
+      const refusals = chosen.flatMap((session) => {
+        const way = route(session, undefined, me ?? terminal);
+        return "refused" in way
+          ? [{ to: sessionIdentity(session), delivered: false as const, reason: way.refused }]
+          : [];
+      });
+      const [only] = refusals;
+      if (name !== undefined && only)
+        throw new Error(
+          `${only.to} cannot receive messages: ${only.reason}. Its exit report reaches its parent when it ends; resume it then to continue`,
+        );
       const recipients =
         peer !== undefined
           ? [peer]
-          : (name === undefined ? found : [findRecipient(found, name, undefined, observed.missing)])
-              .map(sessionIdentity)
-              .filter((recipient) => recipient !== me);
-      if (!recipients.length) throw new Error("there is no other session to message");
+          : chosen.map(sessionIdentity).filter((recipient) => !refusals.some((refusal) => refusal.to === recipient));
+      if (!recipients.length && !refusals.length) throw new Error("there is no other session to message");
       const sent = recipients.map((recipient) => post(me ?? terminal, recipient, body));
       const outcomes = peer === undefined ? await flush(found, { recipients: new Set(recipients) }) : [];
       const results = sent.map((message) => {
@@ -227,8 +241,8 @@ export async function runMsgCli(args: string[]): Promise<void> {
           ? { to: message.to, delivered: false, reason: outcome.reason }
           : { to: message.to, delivered: true, reason: undefined };
       });
-      if (values.json) console.log(JSON.stringify(results, null, 2));
-      else
+      if (values.json) console.log(JSON.stringify([...results, ...refusals], null, 2));
+      else {
         for (const result of results)
           console.log(
             result.delivered
@@ -237,6 +251,8 @@ export async function runMsgCli(args: string[]): Promise<void> {
                 ? `${result.to}: queued; read with kiln msg inbox --as ${result.to}`
                 : `${result.to}: queued; ${result.reason}. It is delivered when that changes, or read with kiln msg inbox.`,
           );
+        for (const refusal of refusals) console.log(`${refusal.to}: not sent; ${refusal.reason}`);
+      }
       return;
     }
     case "inbox": {

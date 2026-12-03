@@ -76,6 +76,47 @@ test("a waiting inbox rides out a busy database until its deadline (#368)", asyn
   }
 });
 
+test("a headless exec run that reads no messages is refused, never queued (#400)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-msg-refused-"));
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = root;
+  const run = {
+    agent: "codex",
+    id: "0193-exec",
+    pid: 41,
+    startedAt: 1,
+    activity: "working",
+    codexExec: true,
+    place: { kind: "job" },
+  } as unknown as sessions.Session;
+  const listening = { ...run, agent: "claude", id: "listening", codexExec: undefined, place: { kind: "elsewhere" } };
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
+  const discovery = spyOn(sessions, "discovery").mockImplementation(
+    () => async () => ({ sessions: [run, listening], missing: [] }) as never,
+  );
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await expect(runMsgCli(["send", "--as", "@tester", "codex:0193-exec", "status?"])).rejects.toThrow(
+      "codex:0193-exec cannot receive messages: it is a headless codex exec run, which reads only its brief",
+    );
+    expect(peekUnread("codex:0193-exec")).toEqual([]);
+    // A broadcast still reaches every session that can read it, and names the run it skipped.
+    await runMsgCli(["send", "--as", "@tester", "--all", "status?"]);
+    expect(peekUnread("codex:0193-exec")).toEqual([]);
+    expect(peekUnread("claude:listening").map(({ body }) => body)).toEqual(["status?"]);
+    expect(printed.mock.calls.map(([line]) => String(line))).toContain(
+      "codex:0193-exec: not sent; it is a headless codex exec run, which reads only its brief",
+    );
+  } finally {
+    hidden.mockRestore();
+    discovery.mockRestore();
+    printed.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a sandboxed child addresses its parent by full name without seeing the sessions (#264)", async () => {
   const root = mkdtempSync(join(tmpdir(), "kiln-msg-outbox-"));
   const outbox = Bun.env.KILN_OUTBOX;
