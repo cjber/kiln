@@ -6,7 +6,7 @@ import { pullRequests } from "./dashboard";
 import { pending } from "./mailbox";
 import { Pairing, serverOrigin, startLimit } from "./pairing";
 import type { PushAlert } from "./push";
-import { offeredDirectories, phoneSession, promptLimit, startServer } from "./server";
+import { offeredDirectories, phoneSession, promptLimit, sessionAbilities, startServer } from "./server";
 import { keepLast, type Session, sessionParents } from "./sessions";
 import { defaults, type Settings } from "./settings";
 
@@ -781,4 +781,21 @@ test("a session view reads its transcript, posts a retried reply once and refuse
       if (value === undefined) delete Bun.env[key];
       else Bun.env[key] = value;
   }
+});
+
+test("the phone is told a headless exec run takes no reply, rather than offered a mailbox nobody reads (#400)", () => {
+  const run: Session = {
+    id: "0193-exec",
+    agent: "codex",
+    cwd: "/x",
+    startedAt: 1,
+    activity: "working",
+    codexExec: true,
+    place: { kind: "elsewhere" },
+  };
+  expect(sessionAbilities(run)).toMatchObject({
+    reply: "it is a headless codex exec run, which reads only its brief",
+    inbox: undefined,
+  });
+  expect(sessionAbilities({ ...run, codexExec: undefined, activity: undefined }).reply).toBeUndefined();
 });

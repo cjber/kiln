@@ -15,6 +15,8 @@ verbatim.
 - **`kiln accounts` says how old the Antigravity numbers are.** Only an interactive `agy` updates its status line, so the row now ends with `read <time>`, and a reading from hours before a headless refusal no longer looks current.
 
 - **A spawn that cannot start says why.** `kiln msg spawn` and opening a session used to fail with only `could not start Codex`; the message now adds the tmux call that failed and its error, such as `tmux new-session exited 1: duplicate session`.
+- **Spawned children no longer leave dead panes behind.** A spawn's tmux pane whose run no exit report could claim stayed open until a kiln list swept it, so headless use piled up dead panes on kiln's tmux server. Every child's exit now closes such panes once they have been dead for five minutes, and a Codex or agy spawn whose process kiln cannot find closes its pane as it fails.
+- **A message to a headless run that cannot read it is refused.** `kiln msg send` to a running `codex exec`, `muse exec` or `agy -p` child used to answer "queued" for a message nothing would ever deliver. It now fails and says the run cannot receive messages; `--all` skips such runs and names them, and the phone app no longer offers a reply box for them.
 
 ## [0.37.13] - 2026-12-02
 
