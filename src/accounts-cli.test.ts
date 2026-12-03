@@ -72,6 +72,22 @@ test("an Antigravity account names its full model group, and is spent only when 
   expect(accountRows([agy(["gemini-5h", 50])], { ...defaults }, now)[0]).toMatchObject({ state: "ok" });
 });
 
+test("an Antigravity account is spent while the group of the model kiln runs is full (#395)", () => {
+  const geminiReset = later + 3_600_000;
+  const agy = (gemini: number): QuotaAccount => ({
+    agent: "agy",
+    windows: [
+      { label: "3p-5h", percent: 0 },
+      { label: "3p-weekly", percent: 0 },
+      { label: "gemini-weekly", percent: gemini, resetsAt: geminiReset },
+    ],
+    source: "agy-statusline",
+    agyGroup: "gemini",
+  });
+  expect(accountRows([agy(100)], { ...defaults }, now)[0]).toMatchObject({ state: "spent", until: geminiReset });
+  expect(accountRows([agy(40)], { ...defaults }, now)[0]).toMatchObject({ state: "ok" });
+});
+
 test("an Antigravity row says when its status line was read (#395)", () => {
   const read = Date.parse("2026-12-02T15:18:00Z");
   const account: QuotaAccount = { agent: "agy", windows: [], source: "agy-statusline", fetchedAt: read };

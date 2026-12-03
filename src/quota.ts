@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Account, defaultAccount } from "./accounts";
-import { type AgyBucket, agyQuotaWindows, agyUsage } from "./agy-usage";
+import { type AgyBucket, agyGroup, agyModel, agyModelGroup, agyQuotaWindows, agyUsage } from "./agy-usage";
 import { claudeNeedsLogin, claudeSignedIn, claudeUsage, forgetClaudeUsage } from "./claude-usage";
 import { codexHome, codexRateLimits } from "./codex";
 import { museRecentLimit } from "./muse-limit";
@@ -32,6 +32,8 @@ export type QuotaAccount = {
   /** Where the numbers came from, for diagnosing a wrong one. */
   source: "claude-usage" | "codex-daemon" | "codex-rollout" | "muse-usage" | "opencode-go" | "agy-statusline" | "none";
   agyBuckets?: AgyBucket[];
+  /** The Antigravity model group of the model kiln starts agy with, when its buckets name that group. */
+  agyGroup?: string;
 };
 
 /** When the account has allowance again, if the provider says it has none now: a run found it spent, or a window is full. */
@@ -51,7 +53,7 @@ function limitedUntil(account: QuotaAccount, now: number): number | undefined {
 export function agyFullGroups(account: QuotaAccount, now: number): { group: string; until: number }[] {
   const groups = new Map<string, number | undefined>();
   for (const window of account.windows) {
-    const group = window.label.replace(/-(5h|weekly)$/, "");
+    const group = agyGroup(window.label);
     const full = window.percent >= 100 ? (window.resetsAt ?? Number.POSITIVE_INFINITY) : undefined;
     groups.set(group, full === undefined ? groups.get(group) : Math.max(full, groups.get(group) ?? 0));
   }
@@ -62,18 +64,23 @@ export function agyFullGroups(account: QuotaAccount, now: number): { group: stri
  * When a new run may not start on the account. Everywhere but OpenCode and Antigravity that is {@link limitedUntil}.
  * OpenCode's windows are OpenCode Go's alone, one provider of the many an opencode session runs on, and Go itself keeps
  * answering past a full monthly window, so a full Go window ranks the account last but never refuses a start; only
- * a limit a run actually ended on, recorded as `spentUntil`, does. Antigravity buckets cover model groups, so one full
- * group leaves the others startable (`agyFullGroups` names it); only when every group is full, or a run recorded a
- * limit, is no model left to start.
+ * a limit a run actually ended on, recorded as `spentUntil`, does. Antigravity buckets cover model groups, and a run
+ * kiln starts uses one model, so the account is spent while that model's group (`agyGroup`) is full, whatever the
+ * others have left. With that group unknown, one full group leaves the others startable (`agyFullGroups` names it);
+ * only when every group is full, or a run recorded a limit, is no model left to start.
  */
 export function startLimitedUntil(account: QuotaAccount, now: number): number | undefined {
   if (account.agent !== "opencode" && account.agent !== "agy") return limitedUntil(account, now);
   const recorded = account.spentUntil !== undefined && account.spentUntil > now ? account.spentUntil : undefined;
   if (account.agent === "opencode") return recorded;
-  const groups = new Set(account.windows.map((window) => window.label.replace(/-(5h|weekly)$/, "")));
+  const groups = new Set(account.windows.map((window) => agyGroup(window.label)));
   const full = agyFullGroups(account, now);
   const exhausted =
-    groups.size > 0 && full.length === groups.size ? Math.min(...full.map((item) => item.until)) : undefined;
+    account.agyGroup !== undefined
+      ? full.find((item) => item.group === account.agyGroup)?.until
+      : groups.size > 0 && full.length === groups.size
+        ? Math.min(...full.map((item) => item.until))
+        : undefined;
   return recorded === undefined ? exhausted : Math.max(recorded, exhausted ?? 0);
 }
 
@@ -179,7 +186,11 @@ export async function codexAccount(now: number, home?: string): Promise<QuotaAcc
  * `/usage` view reads, for each config dir that is signed in. OpenCode Go's allowance comes from the usage
  * endpoint OpenCode's own Console view reads. Muse comes from its native usage command.
  */
-export async function readQuota(now = Date.now(), accounts: readonly Account[] = []): Promise<QuotaAccount[]> {
+export async function readQuota(
+  now = Date.now(),
+  accounts: readonly Account[] = [],
+  agyCommand: readonly string[] = [],
+): Promise<QuotaAccount[]> {
   const named = (agent: Account["agent"]) => accounts.filter((account) => account.agent === agent);
   // An agent with configured accounts names its own home too, so every row says which login it is.
   const codexRead = Promise.all([
@@ -253,6 +264,8 @@ export async function readQuota(now = Date.now(), accounts: readonly Account[] =
   );
   const [codex, muse, opencode, claude] = await Promise.all([codexRead, museRead, opencodeRead, claudeRead]);
   const agy = agyUsage();
+  const agyRuns = agy && agyModel(agyCommand);
+  const agyRunsGroup = agy && agyRuns ? agyModelGroup(agyRuns, agy.buckets) : undefined;
   const listed = [
     ...claude,
     ...codex.map(
@@ -269,6 +282,7 @@ export async function readQuota(now = Date.now(), accounts: readonly Account[] =
       fetchedAt: agy?.observedAt,
       source: agy ? "agy-statusline" : "none",
       agyBuckets: agy?.buckets,
+      ...(agyRunsGroup ? { agyGroup: agyRunsGroup } : {}),
     },
     { agent: "pi", windows: [], source: "none" },
   ] satisfies QuotaAccount[];

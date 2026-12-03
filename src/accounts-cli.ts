@@ -198,6 +198,6 @@ export async function runAccountsCli(
   }
   if (args.some((arg) => arg !== "--json")) throw new Error(usage);
   const now = Date.now();
-  const rows = accountRows(await readQuota(now, settings.accounts), settings, now);
+  const rows = accountRows(await readQuota(now, settings.accounts, settings.agents.agy), settings, now);
   console.log(first === "--json" ? JSON.stringify(rows, null, 2) : formatAccounts(rows));
 }

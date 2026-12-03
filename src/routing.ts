@@ -127,7 +127,7 @@ export async function routeNew(
   const requested = options.requested ?? pin?.account;
   let quota: QuotaAccount[];
   try {
-    quota = await readQuota(now, settings.accounts);
+    quota = await readQuota(now, settings.accounts, settings.agents?.agy);
   } catch {
     if (requested !== undefined) throw new Error(`could not read ${agent} accounts to find ${requested}`);
     return { env: {} };

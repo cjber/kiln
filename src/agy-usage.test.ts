@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { agyQuotaWindows, agyUsage, parseAgyUsage, recordAgyUsage } from "./agy-usage";
+import { agyModel, agyModelGroup, agyQuotaWindows, agyUsage, parseAgyUsage, recordAgyUsage } from "./agy-usage";
 
 test("Antigravity quota captures only the provider buckets", () => {
   const dir = mkdtempSync(join(tmpdir(), "kiln-agy-usage-"));
@@ -64,4 +64,25 @@ test("an unset reset time leaves the bucket current", () => {
     { id: "3p-weekly", remainingFraction: 1 },
     { id: "gemini-weekly", remainingFraction: 0, resetsAt: Date.parse("2026-12-08T08:11:58Z") },
   ]);
+});
+
+test("the model kiln starts agy with is the command's --model, else agy's settings", () => {
+  const home = mkdtempSync(join(tmpdir(), "kiln-agy-home-"));
+  try {
+    expect(agyModel(["agy"], home)).toBeUndefined();
+    writeFileSync(join(home, "settings.json"), JSON.stringify({ model: "Gemini 4 Neon (High)" }));
+    expect(agyModel(["agy"], home)).toBe("Gemini 4 Neon (High)");
+    expect(agyModel(["agy", "--model", "claude-opus-5-5-high"], home)).toBe("claude-opus-5-5-high");
+    expect(agyModel(["agy", "--model=gemini-4-hydrogen-low"], home)).toBe("gemini-4-hydrogen-low");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a model draws on the group its name starts with", () => {
+  const buckets = [{ id: "3p-5h" }, { id: "3p-weekly" }, { id: "gemini-5h" }, { id: "gemini-weekly" }];
+  expect(agyModelGroup("Gemini 4 Neon (High)", buckets)).toBe("gemini");
+  expect(agyModelGroup("gemini-4-neon-high", buckets)).toBe("gemini");
+  expect(agyModelGroup("claude-opus-5-5-high", buckets)).toBeUndefined();
+  expect(agyModelGroup("Gemini 4 Neon (High)", [{ id: "3p-weekly" }])).toBeUndefined();
 });
