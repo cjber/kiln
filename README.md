@@ -131,7 +131,8 @@ To show model-group quota in Kiln, add this to Antigravity's
 
 If you already have a custom status line, have its command pass a copy of its input
 to `kiln accounts capture-agy`. Kiln records only quota fields. Run `/quota` in
-Antigravity to refresh its reading.
+Antigravity to refresh its reading. Kiln counts agy as spent while the model group of the model it starts agy
+with is used up: a spawn's `--model`, else the one in the configured agy command, else `model` in that settings.json.
 
 An Antigravity child runs as `agy -p` and is listed as `working` until it exits. Antigravity reports its
 status in its own summary database, so an interactive `agy` session shows working or idle once its first

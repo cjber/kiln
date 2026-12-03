@@ -870,6 +870,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
     requested: options.account,
     skip: options.tried,
     cwd: options.dir,
+    model: options.model,
   });
   const account = {
     account: route.name,
@@ -1370,7 +1371,7 @@ async function failOver(record: Saved, output: string | undefined, to: string): 
   }
   forgetReads();
   const now = Date.now();
-  const quota = await readQuota(now, settings.accounts).catch(() => []);
+  const quota = await readQuota(now, settings.accounts, settings.agents.agy).catch(() => []);
   const hit = detectLimit(record, now, quota, output);
   if (!hit) return;
   // A limit that refuses one model leaves the rest of the account working, so only a whole-account limit spends it.

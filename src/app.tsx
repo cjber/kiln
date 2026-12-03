@@ -164,7 +164,7 @@ type AppProps = {
   /** Pull requests for session branches; demo and test lists look none up unless given one. */
   prs?: ReturnType<typeof pullRequests>;
   /** Plan usage for the footer; tests and screenshots give fixed numbers instead of reading the machine's. */
-  loadQuota?: (accounts: Account[]) => Promise<QuotaAccount[]>;
+  loadQuota?: (accounts: Account[], agyCommand: readonly string[]) => Promise<QuotaAccount[]>;
 };
 
 export function App({
@@ -173,7 +173,7 @@ export function App({
   loadSessions,
   initialNotice = "",
   prs: givenPrs,
-  loadQuota = (accounts) => readQuota(Date.now(), accounts),
+  loadQuota = (accounts, agyCommand) => readQuota(Date.now(), accounts, agyCommand),
 }: AppProps) {
   const renderer = useRenderer();
   const { width, height } = useTerminalDimensions();
@@ -186,8 +186,6 @@ export function App({
   const [expanded, getExpanded, setExpanded] = useLatest<ReadonlySet<string>>(new Set());
   const [now, setNow] = useState(Date.now());
   const [quota, setQuota] = useState<QuotaAccount[]>([]);
-  const readQuotaNow =
-    loadQuota ?? (loadSessions ? async () => [] : (accounts: Account[]) => readQuota(Date.now(), accounts));
   const [pendingSession, getPendingSession, setPendingSession] = useLatest<Session | undefined>(undefined);
   const [notice, setNotice] = useState(initialNotice);
   const [problem, setProblem] = useState("");
@@ -272,7 +270,7 @@ export function App({
       // a refresh is not started again beside itself; the next refresh after it ends reads afresh.
       if (!readingQuota.current) {
         readingQuota.current = true;
-        void readQuotaNow(routing.accounts)
+        void loadQuota(routing.accounts, routing.agents.agy)
           .then(
             (read) => {
               const usable = read.filter((account) => !accountDisabled(routing, account.agent, account.name));
@@ -344,7 +342,7 @@ export function App({
     }
   }, [
     discover,
-    readQuotaNow,
+    loadQuota,
     view,
     getSettings,
     getSelection,

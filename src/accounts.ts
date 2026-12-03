@@ -16,7 +16,13 @@ export type Account = { agent: AccountAgent; name: string; home: string; disable
 export type Pin = { dir: string; agent: AccountAgent; account: string };
 
 /** What routing reads from the settings: the extra logins, the agents whose default login is not to be used, and the pins. */
-export type Routing = { accounts: readonly Account[]; defaultsOff?: readonly AccountAgent[]; pins?: readonly Pin[] };
+export type Routing = {
+  accounts: readonly Account[];
+  defaultsOff?: readonly AccountAgent[];
+  pins?: readonly Pin[];
+  /** The configured agy command, whose model decides which Antigravity group a run draws on. */
+  agents?: { agy?: readonly string[] };
+};
 
 /** Whether the settings say never to start a run on this account. `name` is absent for an agent's only account. */
 export function accountDisabled(settings: Routing, agent: string, name?: string): boolean {

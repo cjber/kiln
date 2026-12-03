@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { agyHome } from "./agy";
 import type { QuotaWindow } from "./quota";
 
 type StatusBucket = {
@@ -26,11 +27,15 @@ function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+/**
+ * When the bucket's window resets. A bucket whose window has not started (full allowance) carries the unset timestamp,
+ * 1970, so a reset time that is not after the observation names no reset at all.
+ */
 function resetsAt(bucket: StatusBucket, now: number): number | undefined {
   const absolute = typeof bucket.reset_time === "string" ? Date.parse(bucket.reset_time) : NaN;
-  if (Number.isFinite(absolute)) return absolute;
   const seconds = finite(bucket.reset_in_seconds);
-  return seconds !== undefined && seconds >= 0 ? now + seconds * 1_000 : undefined;
+  const at = Number.isFinite(absolute) ? absolute : seconds !== undefined ? now + seconds * 1_000 : undefined;
+  return at !== undefined && at > now ? at : undefined;
 }
 
 /** Select only quota fields from Antigravity's documented status-line JSON. */
@@ -59,6 +64,43 @@ export function agyQuotaWindows(usage: AgyUsage): QuotaWindow[] {
       ? []
       : [{ label: id, percent: (1 - remainingFraction) * 100, resetsAt }],
   );
+}
+
+/** A bucket id is its model group and its window: `gemini-5h` and `3p-weekly` are the `gemini` and `3p` groups. */
+export const agyGroup = (bucketId: string): string => bucketId.replace(/-(5h|weekly)$/, "");
+
+/**
+ * The model an agy run started with `command` uses: its last `--model` (agy's flag parser keeps the last, and a spawn's
+ * own `--model` follows the configured command), else the `model` agy's settings.json keeps.
+ */
+export function agyModel(command: readonly string[], home = agyHome()): string | undefined {
+  let flagged: string | undefined;
+  for (let index = 0; index < command.length; index++) {
+    const word = command[index] as string;
+    if (word === "--model") flagged = command[index + 1];
+    else if (word.startsWith("--model=")) flagged = word.slice("--model=".length);
+  }
+  if (flagged !== undefined) return flagged;
+  try {
+    const { model } = JSON.parse(readFileSync(join(home, "settings.json"), "utf8")) as { model?: unknown };
+    return typeof model === "string" && model ? model : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The quota group `model` draws on, among the groups `buckets` name. agy's status line names no model per bucket
+ * (https://antigravity.google/docs/cli/statusline), so the only link is the group id the model's name starts with:
+ * `agy models` lists `gemini-4-neon-high`, shown as "Gemini 4 Neon (High)", and both start with `gemini`. A model
+ * whose name no group id starts, such as the third-party ones in `3p`, has no known group.
+ */
+export function agyModelGroup(model: string, buckets: readonly AgyBucket[]): string | undefined {
+  const name = model
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return [...new Set(buckets.map(({ id }) => agyGroup(id)))].find((group) => name.startsWith(`${group}-`));
 }
 
 const statePath = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "agy-usage.json");

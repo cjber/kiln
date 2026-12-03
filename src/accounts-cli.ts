@@ -83,7 +83,10 @@ export function formatAccounts(rows: readonly AccountRow[]): string {
           : "",
       row.usageSource === "codex-rollout" ? "session history" : "",
       row.usageSource === "opencode-go" ? "OpenCode Go" : "",
-      row.usageSource === "agy-statusline" ? "Antigravity status line" : "",
+      // Only an interactive agy updates its status line, so its numbers can be hours older than a headless refusal.
+      row.usageSource === "agy-statusline"
+        ? `Antigravity status line${row.usageFetchedAt === undefined ? "" : ` read ${minute(row.usageFetchedAt)}`}`
+        : "",
       ...(row.fullGroups ?? []).map(
         ({ group, until }) => `${group} models full${Number.isFinite(until) ? ` until ${minute(until)}` : ""}`,
       ),
@@ -195,6 +198,6 @@ export async function runAccountsCli(
   }
   if (args.some((arg) => arg !== "--json")) throw new Error(usage);
   const now = Date.now();
-  const rows = accountRows(await readQuota(now, settings.accounts), settings, now);
+  const rows = accountRows(await readQuota(now, settings.accounts, settings.agents.agy), settings, now);
   console.log(first === "--json" ? JSON.stringify(rows, null, 2) : formatAccounts(rows));
 }
