@@ -114,7 +114,7 @@ export function chooseRoute(
 export async function routeNew(
   agent: Agent,
   settings: Routing,
-  options: { requested?: string; skip?: readonly string[]; now?: number; cwd?: string } = {},
+  options: { requested?: string; skip?: readonly string[]; now?: number; cwd?: string; model?: string } = {},
 ): Promise<Route> {
   const { skip = [], now = Date.now() } = options;
   if (agent === "pi") {
@@ -127,7 +127,10 @@ export async function routeNew(
   const requested = options.requested ?? pin?.account;
   let quota: QuotaAccount[];
   try {
-    quota = await readQuota(now, settings.accounts, settings.agents?.agy);
+    // An agy run draws on its model's quota group, and a spawn's own --model replaces the configured one.
+    const agy = settings.agents?.agy;
+    const agyCommand = agy && [...agy, ...(agent === "agy" && options.model ? ["--model", options.model] : [])];
+    quota = await readQuota(now, settings.accounts, agyCommand);
   } catch {
     if (requested !== undefined) throw new Error(`could not read ${agent} accounts to find ${requested}`);
     return { env: {} };

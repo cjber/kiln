@@ -189,7 +189,7 @@ export async function codexAccount(now: number, home?: string): Promise<QuotaAcc
 export async function readQuota(
   now = Date.now(),
   accounts: readonly Account[] = [],
-  agyCommand: readonly string[] = [],
+  agyCommand?: readonly string[],
 ): Promise<QuotaAccount[]> {
   const named = (agent: Account["agent"]) => accounts.filter((account) => account.agent === agent);
   // An agent with configured accounts names its own home too, so every row says which login it is.
@@ -264,7 +264,8 @@ export async function readQuota(
   );
   const [codex, muse, opencode, claude] = await Promise.all([codexRead, museRead, opencodeRead, claudeRead]);
   const agy = agyUsage();
-  const agyRuns = agy && agyModel(agyCommand);
+  // Without the agy command (a caller that reads no agy row) the model is not looked up, so agy's settings go unread.
+  const agyRuns = agy && agyCommand && agyModel(agyCommand);
   const agyRunsGroup = agy && agyRuns ? agyModelGroup(agyRuns, agy.buckets) : undefined;
   const listed = [
     ...claude,

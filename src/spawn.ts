@@ -870,6 +870,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
     requested: options.account,
     skip: options.tried,
     cwd: options.dir,
+    model: options.model,
   });
   const account = {
     account: route.name,

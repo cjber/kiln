@@ -70,15 +70,17 @@ export function agyQuotaWindows(usage: AgyUsage): QuotaWindow[] {
 export const agyGroup = (bucketId: string): string => bucketId.replace(/-(5h|weekly)$/, "");
 
 /**
- * The model kiln starts agy with: the configured command's `--model`, else the `model` agy's settings.json keeps,
- * which every run without the flag uses.
+ * The model an agy run started with `command` uses: its last `--model` (agy's flag parser keeps the last, and a spawn's
+ * own `--model` follows the configured command), else the `model` agy's settings.json keeps.
  */
 export function agyModel(command: readonly string[], home = agyHome()): string | undefined {
+  let flagged: string | undefined;
   for (let index = 0; index < command.length; index++) {
     const word = command[index] as string;
-    if (word === "--model") return command[index + 1];
-    if (word.startsWith("--model=")) return word.slice("--model=".length);
+    if (word === "--model") flagged = command[index + 1];
+    else if (word.startsWith("--model=")) flagged = word.slice("--model=".length);
   }
+  if (flagged !== undefined) return flagged;
   try {
     const { model } = JSON.parse(readFileSync(join(home, "settings.json"), "utf8")) as { model?: unknown };
     return typeof model === "string" && model ? model : undefined;

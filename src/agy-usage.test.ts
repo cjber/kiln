@@ -74,6 +74,9 @@ test("the model kiln starts agy with is the command's --model, else agy's settin
     expect(agyModel(["agy"], home)).toBe("Gemini 4 Neon (High)");
     expect(agyModel(["agy", "--model", "claude-opus-5-5-high"], home)).toBe("claude-opus-5-5-high");
     expect(agyModel(["agy", "--model=gemini-4-hydrogen-low"], home)).toBe("gemini-4-hydrogen-low");
+    expect(agyModel(["agy", "--model", "gemini-4-neon-high", "--model", "claude-opus-5-5-high"], home)).toBe(
+      "claude-opus-5-5-high",
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
