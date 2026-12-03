@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { agyQuotaWindows, agyUsage, recordAgyUsage } from "./agy-usage";
+import { agyQuotaWindows, agyUsage, parseAgyUsage, recordAgyUsage } from "./agy-usage";
 
 test("Antigravity quota captures only the provider buckets", () => {
   const dir = mkdtempSync(join(tmpdir(), "kiln-agy-usage-"));
@@ -44,4 +44,24 @@ test("Antigravity quota captures only the provider buckets", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an unset reset time leaves the bucket current", () => {
+  const now = Date.parse("2026-12-02T15:18:14Z");
+  const usage = parseAgyUsage(
+    {
+      product: "antigravity",
+      quota: {
+        "3p-5h": { remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+        "3p-weekly": { remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+        "gemini-weekly": { remaining_fraction: 0, reset_time: "2026-12-08T08:11:58Z" },
+      },
+    },
+    now,
+  );
+  expect(usage?.buckets).toEqual([
+    { id: "3p-5h", remainingFraction: 1 },
+    { id: "3p-weekly", remainingFraction: 1 },
+    { id: "gemini-weekly", remainingFraction: 0, resetsAt: Date.parse("2026-12-08T08:11:58Z") },
+  ]);
 });

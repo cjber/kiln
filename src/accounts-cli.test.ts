@@ -72,6 +72,14 @@ test("an Antigravity account names its full model group, and is spent only when 
   expect(accountRows([agy(["gemini-5h", 50])], { ...defaults }, now)[0]).toMatchObject({ state: "ok" });
 });
 
+test("an Antigravity row says when its status line was read (#395)", () => {
+  const read = Date.parse("2026-12-02T15:18:00Z");
+  const account: QuotaAccount = { agent: "agy", windows: [], source: "agy-statusline", fetchedAt: read };
+  expect(formatAccounts(accountRows([account], { ...defaults }, now))).toContain(
+    "Antigravity status line read 2026-12-02T15:18Z",
+  );
+});
+
 test("mclaude accounts not yet listed are adopted under their login's name, a taken name under its directory", () => {
   const root = mkdtempSync(join(tmpdir(), "kiln-adopt-"));
   const account = (id: string, email?: string, signedIn = true) => {

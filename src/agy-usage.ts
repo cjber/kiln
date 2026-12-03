@@ -26,11 +26,15 @@ function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+/**
+ * When the bucket's window resets. A bucket whose window has not started (full allowance) carries the unset timestamp,
+ * 1970, so a reset time that is not after the observation names no reset at all.
+ */
 function resetsAt(bucket: StatusBucket, now: number): number | undefined {
   const absolute = typeof bucket.reset_time === "string" ? Date.parse(bucket.reset_time) : NaN;
-  if (Number.isFinite(absolute)) return absolute;
   const seconds = finite(bucket.reset_in_seconds);
-  return seconds !== undefined && seconds >= 0 ? now + seconds * 1_000 : undefined;
+  const at = Number.isFinite(absolute) ? absolute : seconds !== undefined ? now + seconds * 1_000 : undefined;
+  return at !== undefined && at > now ? at : undefined;
 }
 
 /** Select only quota fields from Antigravity's documented status-line JSON. */

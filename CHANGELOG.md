@@ -11,6 +11,9 @@ verbatim.
 
 ### Fixed
 
+- **An Antigravity model group with its full allowance counts again.** agy reports a bucket whose window has not started with a 1970 reset time; kiln read that as a window that had already ended and dropped the group, so a full Gemini group could mark the whole account spent while the third-party models still had all of theirs. Such a bucket now has no reset time, and `kiln accounts` names the full group beside an `ok` account.
+- **`kiln accounts` says how old the Antigravity numbers are.** Only an interactive `agy` updates its status line, so the row now ends with `read <time>`, and a reading from hours before a headless refusal no longer looks current.
+
 - **A spawn that cannot start says why.** `kiln msg spawn` and opening a session used to fail with only `could not start Codex`; the message now adds the tmux call that failed and its error, such as `tmux new-session exited 1: duplicate session`.
 
 ## [0.37.13] - 2026-12-02
