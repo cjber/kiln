@@ -162,6 +162,9 @@ export type Route =
 
 /** How a message reaches a session. Only an agent's own queue takes one while it works; typing waits until its turn ends. */
 export function route(session: Session, inboxExists: (pid: number) => boolean = isPiInbox, from?: string): Route {
+  // A headless run reads nothing but its brief, stopped or not, so it is refused before a pause could make it wait.
+  const headless = headlessRun(session);
+  if (headless) return { refused: headless };
   // Nothing a stopped process holds, its own queue included, is read until it continues.
   if (session.paused) return { wait: "its process is stopped; it is delivered once the process continues" };
   const busy = () =>
@@ -181,8 +184,6 @@ export function route(session: Session, inboxExists: (pid: number) => boolean = 
         ? { push: "pi" }
         : { inbox: "it was not started by kiln, or before kiln could message it" };
     case "codex":
-      // A codex exec run reads its brief and nothing else until it exits, so no transport reaches it.
-      if (session.codexExec) return { refused: "it is a headless codex exec run, which reads only its brief" };
       // Only the shared daemon can start a turn; a thread whose status it does not report is not on it.
       return session.activity === undefined
         ? { inbox: "it is not on Codex's shared daemon" }
@@ -203,15 +204,21 @@ export function route(session: Session, inboxExists: (pid: number) => boolean = 
         : { inbox: "it has no Claude inbox, and kiln can only type into Claude sessions it started" };
     case "muse":
       // Muse's own session messaging queues a message with its live session, as Claude's inbox does.
-      if (session.museExec) return { refused: "it is a headless muse exec run, with no live session to message" };
       return session.id !== undefined ? { push: "muse" } : { inbox: "kiln does not know its Muse session id" };
     case "agy":
       // agy has no push transport: kiln types into a terminal it started once the turn ends, which its summary row reports.
-      if (session.agyExec) return { refused: "it is a headless agy -p run, with no terminal to type into" };
       return session.place.kind === "kiln"
         ? (busy() ?? { push: "tmux" })
         : { inbox: "kiln can only type into agy sessions it started" };
   }
+}
+
+/** Why a headless run that reads only its brief until it exits takes no message, or nothing for any other session. */
+function headlessRun(session: Session): string | undefined {
+  if (session.codexExec) return "it is a headless codex exec run, which reads only its brief";
+  if (session.museExec) return "it is a headless muse exec run, with no live session to message";
+  if (session.agyExec) return "it is a headless agy -p run, with no terminal to type into";
+  return undefined;
 }
 
 /** Why a message does not go now, for a route that does not push it. */

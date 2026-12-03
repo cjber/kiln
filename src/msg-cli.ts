@@ -110,10 +110,12 @@ export async function runMsgCli(args: string[]): Promise<void> {
     await reapUnclaimed();
     return;
   }
-  // A watcher the spawn started reports the same exit when a tmux that lost the pane's SIGCHLD never fires that hook.
+  // A watcher the spawn started reports the same exit, and sweeps the same panes, when a tmux that lost the pane's SIGCHLD
+  // never fires that hook.
   if (first === "watch") {
     const [, name, child, parent, run] = args;
     if (name) await watchSpawnExit(name, child ?? "", parent ?? "", run ?? "");
+    await reapUnclaimed();
     return;
   }
   // Older versions wrapped a spawned OpenCode run with this; keep it working for one already running.
