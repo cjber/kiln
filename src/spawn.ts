@@ -906,6 +906,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
       );
     }
     if (!pid) {
+      kill(name);
       release();
       throw new Error(`could not find the ${agentName(agent)} process kiln started`);
     }

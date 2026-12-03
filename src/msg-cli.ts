@@ -14,7 +14,7 @@ import {
   sessionIdentity,
   sessionParents,
 } from "./sessions";
-import { reportSpawnExit, spawnAgent, spawnOptions, spawnUsage, watchSpawnExit } from "./spawn";
+import { reapUnclaimed, reportSpawnExit, spawnAgent, spawnOptions, spawnUsage, watchSpawnExit } from "./spawn";
 import { sessionsHidden } from "./tmux";
 import { tilde } from "./tui";
 
@@ -102,10 +102,12 @@ export async function runMsgCli(args: string[]): Promise<void> {
     console.log(json ? JSON.stringify({ name, directory: options.dir, parent: parent ?? null }, null, 2) : name);
     return;
   }
-  // A spawned child's kept pane calls this from its pane-died hook when its process exits.
+  // A spawned child's kept pane calls this from its pane-died hook when its process exits. It also closes the dead panes
+  // no reporter can claim, so they go without a kiln list open to sweep them (#399).
   if (first === "exit") {
     const [, name, child, parent, run] = args;
     if (name) await reportSpawnExit(name, child ?? "", parent ?? "", run ?? "");
+    await reapUnclaimed();
     return;
   }
   // A watcher the spawn started reports the same exit when a tmux that lost the pane's SIGCHLD never fires that hook.
