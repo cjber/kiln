@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.37.14] - 2026-12-03
+
 ### Fixed
 
 - **agy counts as spent when the model kiln runs it with is out of quota.** Antigravity keeps a separate allowance per model group (Gemini, third-party). `kiln accounts` and routing now follow the group of the model kiln starts agy with (a spawn's `--model`, else the configured command's, else `model` in agy's settings.json), so a used-up Gemini allowance shows agy `spent` until the Gemini reset even while the third-party models have all of theirs.
