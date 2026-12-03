@@ -7,7 +7,7 @@ import { ledgers } from "./edits";
 import { agentColor, EditsView } from "./edits-view";
 import { closeSession, createSession, type Outcome, openSession, sessionAction } from "./launcher";
 import { post } from "./mailbox";
-import { flushInBackground, reachable, terminal } from "./messages";
+import { flushInBackground, reachable, route, terminal } from "./messages";
 import { nativeNotifications, notify } from "./notifications";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
 import { type DetailPart, newestFirst, sessionDetail } from "./session-detail";
@@ -580,6 +580,8 @@ export function App({
         onBack={() => setReviewing(undefined)}
         ask={async (to, body) => {
           if (!reachable(to)) return `${sessionIdentity(to)} is not running; resume it to ask`;
+          const way = route(to);
+          if ("refused" in way) return `${sessionIdentity(to)} cannot receive messages: ${way.refused}`;
           try {
             post(terminal, sessionIdentity(to), body);
           } catch (error) {

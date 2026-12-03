@@ -20,8 +20,8 @@ import { askClaude, claudeTokenHash, recordClaudeLoginFailure } from "./claude-u
 import { agentCommand, claudeCommand, promptArguments } from "./launcher";
 import { spendsAccount } from "./limit-scope";
 import { detectLimit } from "./limits";
-import { isPeer, outboxPath, pending, post, posted } from "./mailbox";
-import { findRecipient, flush, spawnReportSender } from "./messages";
+import { isPeer, outboxPath, pending, post, posted, release as releaseMessage } from "./mailbox";
+import { findRecipient, flush, route as messageRoute, reachable, spawnReportSender } from "./messages";
 import { afterMuseWord } from "./muse";
 import { codexThreadId } from "./native-sessions";
 import { newOpencodeSessionId } from "./opencode";
@@ -513,6 +513,35 @@ function notice(child: string, to: string, reason: string, body: string): [strin
   return [spawnReportSender(child), child, `Your message to ${to} was not delivered: ${reason}\n\n${body}`];
 }
 
+/** Whether a message was posted from one of these outboxes. */
+const fromOutboxes = (boxes: readonly string[]) => (message: { id: string }) =>
+  boxes.some((box) => message.id.startsWith(`outbox:${box}:`));
+
+/**
+ * A run that reads only its brief never takes what a child sent it, so the message is marked failed and the child hears
+ * why, rather than it waiting unread until it expires (#400). A message posted while discovery was down could not be
+ * checked then, so every one still pending from these outboxes is checked against `sessions`.
+ */
+function returnRefused(boxes: readonly string[], sessions: readonly Session[]): void {
+  for (const message of pending().filter(fromOutboxes(boxes))) {
+    const session = sessions.find((session) => reachable(session) && sessionIdentity(session) === message.to);
+    const way = session && messageRoute(session, undefined, message.from);
+    if (!way || !("refused" in way)) continue;
+    try {
+      post(
+        ...notice(message.from, message.to, way.refused, message.body),
+        undefined,
+        undefined,
+        `refused:${message.id}`,
+      );
+    } catch {
+      // A send limit or a locked mailbox leaves the message pending for the next pass.
+      continue;
+    }
+    releaseMessage(message.id, true);
+  }
+}
+
 /**
  * Relay a child's outbox and deliver what it sent. Returns whether anything still waits: a message the mailbox refused,
  * or one to a parent that is answering a question, so the watcher tries again later.
@@ -526,9 +555,10 @@ async function relayOutbox(boxes: readonly string[], from: string): Promise<bool
     // The messages stay in the outbox for the next pass.
   }
   for (const box of boxes) drainOutbox(box, from, sessions);
+  if (sessions) returnRefused(boxes, sessions);
   for (const box of boxes.slice(1)) releaseOutbox(box);
   // Only what these outboxes posted: an earlier run's exit report to a parent that is gone is not this watcher's to retry.
-  const ours = (message: { id: string }) => boxes.some((box) => message.id.startsWith(`outbox:${box}:`));
+  const ours = fromOutboxes(boxes);
   const waiting = pending().filter(ours);
   const left = () => boxes.some((box) => outboxFiles(box).length > 0);
   if (!sessions || !waiting.length) return left() || waiting.length > 0;
@@ -906,6 +936,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
       );
     }
     if (!pid) {
+      kill(name);
       release();
       throw new Error(`could not find the ${agentName(agent)} process kiln started`);
     }
@@ -1079,6 +1110,7 @@ export async function reportSpawnExit(name: string, _child: string, parent: stri
   // What the child sent before it exited goes ahead of its exit report.
   let relayed = 0;
   for (const box of boxes) relayed += drainOutbox(box, identity, recipients);
+  if (recipients) returnRefused(boxes, recipients);
   // A pane whose session is gone has no exit left to read: a person closed it, tmux restarted, or a tmux without
   // remain-on-exit removed it (#240). Reporters close a pane only once its report is posted, or when it has nobody to
   // report to, so a pane they closed had its status reported already, and this report, under the same id, is not posted.

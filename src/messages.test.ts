@@ -168,6 +168,8 @@ test("typing waits for an idle session; an agent's own queue takes a message at 
   // A stopped process reads nothing, its own queue included, so nothing is delivered to it (#280).
   for (const paused of [session({ paused: true }), session({ paused: true, claudeInbox: true })])
     expect(route(paused)).toEqual({ wait: "its process is stopped; it is delivered once the process continues" });
+  // A stopped exec run still reads nothing but its brief once it continues, so it is refused, not held (#400).
+  expect(route(session({ agent: "codex", paused: true, codexExec: true }))).toHaveProperty("refused");
   expect(route(session({ activity: "waiting" }))).toEqual({ wait: "Claude is waiting" });
   expect(route(session({ activity: undefined }))).toEqual({ wait: "its status is unknown" });
   expect("inbox" in route(session({ place: { kind: "elsewhere" } }))).toBe(true);
@@ -181,8 +183,11 @@ test("typing waits for an idle session; an agent's own queue takes a message at 
     },
   );
   expect("inbox" in route(session({ agent: "codex", activity: undefined }))).toBe(true);
-  // A working exec run reports its status but has no daemon to take the message.
-  expect("inbox" in route(session({ agent: "codex", activity: "working", codexExec: true }))).toBe(true);
+  // A working exec run reports its status, but nothing reads a message before it exits, so it is refused (#400).
+  expect(route(session({ agent: "codex", activity: "working", codexExec: true }))).toEqual({
+    refused: "it is a headless codex exec run, which reads only its brief",
+  });
+  expect(route(session({ agent: "codex", activity: undefined, codexExec: true }))).toHaveProperty("refused");
   expect(route(session({ agent: "opencode", activity: "working", opencodeService: true }))).toEqual({
     push: "opencode",
   });
@@ -196,13 +201,13 @@ test("typing waits for an idle session; an agent's own queue takes a message at 
   // Muse's session messaging takes a message at once; an exec run has no live session to take one.
   expect(route(session({ agent: "muse", activity: undefined }))).toEqual({ push: "muse" });
   expect(route(session({ agent: "muse", activity: "working" }))).toEqual({ push: "muse" });
-  expect("inbox" in route(session({ agent: "muse", activity: "working", museExec: true }))).toBe(true);
+  expect("refused" in route(session({ agent: "muse", activity: "working", museExec: true }))).toBe(true);
   expect("inbox" in route(session({ agent: "muse", id: undefined }))).toBe(true);
   // agy has no push transport: kiln types into its own pane once its summary row says idle.
   expect(route(session({ agent: "agy", activity: "idle" }))).toEqual({ push: "tmux" });
   expect(route(session({ agent: "agy", activity: "working" }))).toEqual({ wait: "Agy is working" });
   expect(route(session({ agent: "agy", activity: "waiting" }))).toEqual({ wait: "Agy is waiting" });
-  expect("inbox" in route(session({ agent: "agy", activity: "idle", agyExec: true }))).toBe(true);
+  expect("refused" in route(session({ agent: "agy", activity: "idle", agyExec: true }))).toBe(true);
   expect("inbox" in route(session({ agent: "agy", activity: "idle", place: { kind: "elsewhere" } }))).toBe(true);
 });
 

@@ -1445,6 +1445,57 @@ test("an exit watcher relays what a sandboxed child left in its outbox, as from 
   }
 });
 
+test("a child's message to a headless run is returned to it, even one posted while discovery was down (#400)", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "outbox-refused-state");
+  const name = "outbox-refused";
+  const child = "codex:refused-child";
+  const run = {
+    agent: "codex",
+    id: "exec-run",
+    pid: 41,
+    startedAt: 1,
+    activity: "working",
+    codexExec: true,
+    place: { kind: "job" },
+  } as unknown as sessions.Session;
+  const discovery = spyOn(sessions, "listSessions")
+    .mockRejectedValueOnce(new Error("discovery down"))
+    .mockResolvedValue([run]);
+  const realNow = Date.now();
+  const clock = spyOn(Date, "now").mockReturnValue(realNow);
+  const toRun = () => mailbox.pending().filter((message) => message.to === "codex:exec-run");
+  const notices = () => peekUnread(child).map(({ body }) => body);
+  try {
+    expect(start(name, paneDir, ["sleep", "60"], "outbox", true)).toBe(true);
+    recordSpawn({ agent: "codex", id: "refused-child", cwd: paneDir, startedAt: realNow, pane: name });
+    mkdirSync(outboxPath(name), { recursive: true });
+    writeOutbox(outboxPath(name), "codex:exec-run", "first");
+    const watching = watchSpawnExit(name, "", "", "", 20);
+    // Without discovery a full name is posted as given, since kiln cannot tell what reads it.
+    for (let waited = 0; !toRun().length && waited < 2_000; waited += 20) await Bun.sleep(20);
+    expect(toRun().map(({ body }) => body)).toEqual(["first"]);
+    // The watcher's retry finds the run, and one sent once it is listed is returned as it is relayed.
+    writeOutbox(outboxPath(name), "codex:exec-run", "second");
+    clock.mockReturnValue(realNow + 60_000);
+    for (let waited = 0; notices().length < 2 && waited < 2_000; waited += 20) await Bun.sleep(20);
+    const reason = "it is a headless codex exec run, which reads only its brief";
+    expect(notices().sort()).toEqual([
+      `Your message to codex:exec-run was not delivered: ${reason}\n\nfirst`,
+      `Your message to codex:exec-run was not delivered: ${reason}\n\nsecond`,
+    ]);
+    expect(toRun()).toEqual([]);
+    kill(name);
+    await watching;
+  } finally {
+    clock.mockRestore();
+    discovery.mockRestore();
+    kill(name);
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+  }
+});
+
 test("a Codex child's exit clears the mount points its sandbox left in granted git metadata, not in checkouts (#338)", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   Bun.env.XDG_STATE_HOME = join(paneDir, "mount-state");
@@ -1944,6 +1995,41 @@ test("a hook's run is read back as exitReporter wrote it, and a hook that is not
   expect(hookRun('pane-died[0] run-shell -b "echo done"')).toBeUndefined();
   expect(hookRun("")).toBeUndefined();
 });
+
+test.each(["exit", "watch"])(
+  "any child's %s reporter sweeps an orphaned dead spawn pane, so headless use needs no list open to reap it (#399)",
+  async (reporter) => {
+    const state = Bun.env.XDG_STATE_HOME;
+    Bun.env.XDG_STATE_HOME = join(paneDir, `${reporter}-sweep-state`);
+    // A hook that does nothing stands for a reporter that found no record to claim the pane with.
+    const onExit = exitHook(["true", "msg", "exit", "sweep-orphan", "", "claude:lead"]);
+    const now = Date.now();
+    const clock = spyOn(Date, "now");
+    try {
+      expect(start("sweep-orphan", paneDir, ["sh", "-c", "exit 0"], "sweep-orphan", false, onExit)).toBe(true);
+      // Another child's record makes the state file the sweep reads to tell a pane with no record from one it misread.
+      recordSpawn({
+        agent: "claude",
+        id: "other",
+        cwd: paneDir,
+        startedAt: 7_000,
+        pane: "sweep-other",
+        runBound: true,
+      });
+      for (let waited = 0; !ended("sweep-orphan") && waited < 2_000; waited += 20) await Bun.sleep(20);
+      await runMsgCli([reporter, "sweep-other", "", ""]);
+      expect(exists("sweep-orphan")).toBe(true);
+      clock.mockReturnValue(now + 10 * 60_000);
+      await runMsgCli([reporter, "sweep-other", "", ""]);
+      expect(exists("sweep-orphan")).toBe(false);
+    } finally {
+      clock.mockRestore();
+      kill("sweep-orphan");
+      if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+      else Bun.env.XDG_STATE_HOME = state;
+    }
+  },
+);
 
 test("a dead spawn pane no reporter can claim is closed; a claimed, recent or hookless one is left", async () => {
   const state = Bun.env.XDG_STATE_HOME;
