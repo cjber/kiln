@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/react/test-utils";
-import { act } from "react";
+import { act, useEffect, useState } from "react";
 import { App, ageColor } from "./app";
 import { pullRequests } from "./dashboard";
 import type { Session } from "./sessions";
@@ -290,5 +290,79 @@ test("rows on a branch with a pull request show its number and stage dot, the ex
       await act(async () => {
         setup.renderer.destroy();
       });
+  }
+});
+
+/** A parent that renders often and passes a new quota reader each time, as the default reader is on every render. */
+function Rerendering({ loadSessions }: { loadSessions: () => Promise<Session[]> }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const interval = setInterval(() => setTick((tick) => tick + 1), 20);
+    return () => clearInterval(interval);
+  }, []);
+  return (
+    <App
+      initialSettings={{ ...defaults, cloud: false }}
+      onQuit={() => {}}
+      loadSessions={loadSessions}
+      loadQuota={async () => []}
+    />
+  );
+}
+
+test("a render does not start another refresh", async () => {
+  let loads = 0;
+  const loadSessions = async (): Promise<Session[]> => {
+    loads++;
+    return [];
+  };
+  let setup!: Awaited<ReturnType<typeof testRender>>;
+  await act(async () => {
+    setup = await testRender(<Rerendering loadSessions={loadSessions} />, { width: 70, height: 12 });
+  });
+  try {
+    await act(async () => {
+      await Bun.sleep(1_000);
+    });
+    // The first refresh, and none other before the two-second interval.
+    expect(loads).toBe(1);
+  } finally {
+    await act(async () => {
+      setup.renderer.destroy();
+    });
+  }
+});
+
+test("a refresh asked for during another reads again once that one ends", async () => {
+  let loads = 0;
+  const loadSessions = async (): Promise<Session[]> => {
+    loads++;
+    if (loads === 1) await Bun.sleep(300);
+    return [];
+  };
+  let setup!: Awaited<ReturnType<typeof testRender>>;
+  await act(async () => {
+    setup = await testRender(
+      <App
+        initialSettings={{ ...defaults, cloud: false }}
+        onQuit={() => {}}
+        loadSessions={loadSessions}
+        loadQuota={async () => []}
+      />,
+      { width: 70, height: 12 },
+    );
+  });
+  try {
+    await act(async () => {
+      await Bun.sleep(100);
+      await setup.mockInput.pressKeys(["r"]);
+      await Bun.sleep(600);
+    });
+    // The first refresh, then the one "r" asked for, both before the two-second interval.
+    expect(loads).toBe(2);
+  } finally {
+    await act(async () => {
+      setup.renderer.destroy();
+    });
   }
 });

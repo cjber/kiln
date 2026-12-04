@@ -9,6 +9,11 @@ verbatim.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The session list refreshes every two seconds again, not several times a second.** Every render of the list gave its usage footer a new reader, which started another refresh at once, so the list ran discovery back to back: about 6 times a second, each starting `claude agents` and reading about 70 MB a second, around the clock and also while a session was open over it. A refresh now runs only on its two-second interval, which cuts the list's reads and CPU about twelvefold and the memory churn that left the list holding swap. Refs #381.
+- **The list shows a closed session gone, and new settings applied, as soon as the action ends.** A refresh asked for while another was running was dropped, so the list could show the state from before the action until the next interval. It now reads again once the running refresh ends. Changed-file counts also update on every refresh rather than every other one.
+
 ## [0.37.14] - 2026-12-03
 
 ### Fixed
