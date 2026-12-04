@@ -332,3 +332,37 @@ test("a render does not start another refresh", async () => {
     });
   }
 });
+
+test("a refresh asked for during another reads again once that one ends", async () => {
+  let loads = 0;
+  const loadSessions = async (): Promise<Session[]> => {
+    loads++;
+    if (loads === 1) await Bun.sleep(300);
+    return [];
+  };
+  let setup!: Awaited<ReturnType<typeof testRender>>;
+  await act(async () => {
+    setup = await testRender(
+      <App
+        initialSettings={{ ...defaults, cloud: false }}
+        onQuit={() => {}}
+        loadSessions={loadSessions}
+        loadQuota={async () => []}
+      />,
+      { width: 70, height: 12 },
+    );
+  });
+  try {
+    await act(async () => {
+      await Bun.sleep(100);
+      await setup.mockInput.pressKeys(["r"]);
+      await Bun.sleep(600);
+    });
+    // The first refresh, then the one "r" asked for, both before the two-second interval.
+    expect(loads).toBe(2);
+  } finally {
+    await act(async () => {
+      setup.renderer.destroy();
+    });
+  }
+});

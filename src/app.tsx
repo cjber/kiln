@@ -196,7 +196,8 @@ export function App({
   );
   const edits = useMemo(() => ledgers(), []);
   const offered = agents.filter((agent) => settings.agents[agent].length);
-  const refreshing = useRef(false);
+  const refreshRun = useRef<Promise<void> | undefined>(undefined);
+  const refreshAgain = useRef(false);
   const readingQuota = useRef(false);
   // Read through a ref, so a new function on each render, as the default is, does not start another refresh.
   const quotaReader = useRef(loadQuota);
@@ -205,7 +206,7 @@ export function App({
   const prs = useMemo(() => givenPrs ?? pullRequests(loadSessions ? { gh: false } : {}), [givenPrs, loadSessions]);
   const [pulls, setPulls] = useState<ReadonlyMap<string, PullRequest[]>>(new Map());
   const [changes, setChanges] = useState<ReadonlyMap<string, number>>(new Map());
-  const changeCache = useRef(new Map<string, { count?: number; checkedAt: number; pending: boolean }>());
+  const changeCache = useRef(new Map<string, { count?: number; pending: boolean }>());
   const notifyNative = useMemo(() => nativeNotifications(), []);
   const discover = useMemo(() => {
     if (loadSessions) return keepLast(loadSessions, "Session discovery");
@@ -218,7 +219,7 @@ export function App({
     [getSessions, getOrder, getFilter, getExpanded],
   );
 
-  /** Count uncommitted files per checkout off the render path, at most once per list refresh. */
+  /** Count uncommitted files per checkout off the render path, once per list refresh and never twice at once. */
   const countChanges = useCallback((sessions: readonly Session[]) => {
     const roots = new Set<string>();
     for (const session of sessions) {
@@ -237,8 +238,8 @@ export function App({
       );
     for (const root of roots) {
       const cached = changeCache.current.get(root);
-      if (cached?.pending || (cached && Date.now() - cached.checkedAt < refreshMs)) continue;
-      changeCache.current.set(root, { count: cached?.count, checkedAt: Date.now(), pending: true });
+      if (cached?.pending) continue;
+      changeCache.current.set(root, { count: cached?.count, pending: true });
       const child = Bun.spawn([...changedFiles], {
         cwd: root,
         stdin: "ignore",
@@ -252,98 +253,91 @@ export function App({
           const entry = changeCache.current.get(root);
           changeCache.current.set(root, {
             count: code === 0 ? output.split("\n").filter(Boolean).length : entry?.count,
-            checkedAt: Date.now(),
             pending: false,
           });
         } catch {
           const entry = changeCache.current.get(root);
-          changeCache.current.set(root, { count: entry?.count, checkedAt: Date.now(), pending: false });
+          changeCache.current.set(root, { count: entry?.count, pending: false });
         }
         publish();
       })();
     }
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (refreshing.current) return;
-    refreshing.current = true;
-    try {
-      const routing = getSettings();
-      // An account the settings turn off is not one a run can start on, so the footer leaves it out. A read that outlasts
-      // a refresh is not started again beside itself; the next refresh after it ends reads afresh.
-      if (!readingQuota.current) {
-        readingQuota.current = true;
-        void quotaReader
-          .current(routing.accounts, routing.agents.agy)
-          .then(
-            (read) => {
-              const usable = read.filter((account) => !accountDisabled(routing, account.agent, account.name));
-              setQuota(usable);
-              // Fixture sessions in tests have no accounts whose limits are worth reporting.
-              if (loadSessions) return;
-              for (const account of availableAgain(usable)) {
-                setNotice(`${account} has allowance again`);
-                if (routing.notifications) notify("kiln.usage", "Usage limit reset", `${account} has allowance again`);
-              }
-            },
-            () => {},
-          )
-          .finally(() => {
-            readingQuota.current = false;
-          });
-      }
-      // A spawned run whose exit no reporter can claim keeps its dead pane until something closes it.
-      if (!loadSessions && !reaping.current) {
-        reaping.current = true;
-        void reapUnclaimed()
-          .catch(() => {})
-          .finally(() => {
-            reaping.current = false;
-          });
-      }
-      const found = await discover();
-      setSessions(found.sessions);
-      setProblem(found.problem);
-      countChanges(found.sessions);
-      // Only an expanded row or the open review reads a ledger, so every other session's is released. A stale list is
-      // the last one shown, so it still holds every expanded row and the reviewed session.
-      const wanted = getExpanded();
-      const reviewed = getReviewing();
-      edits.sweep(
-        found.sessions.filter(
-          (session) =>
-            wanted.has(sessionIdentity(session)) ||
-            (reviewed && sessionIdentity(session) === sessionIdentity(reviewed.session)),
-        ),
-      );
-      const foundPrs = new Map<string, PullRequest[]>();
-      for (const session of found.sessions) {
-        const list = prs.of(session);
-        if (list.length) foundPrs.set(sessionIdentity(session), list);
-      }
-      if (!found.stale) prs.sweep();
-      setPulls(foundPrs);
-      if (!found.stale) {
-        notifyNative(found.sessions, getSettings().notifications);
-        // Fixture sessions in tests are not real recipients, nor panes to restart.
-        if (!loadSessions) {
-          flushInBackground(found.sessions);
-          void failOverLimited(found.sessions, getSettings()).then(
-            (events) => {
-              for (const event of events) {
-                setNotice(failoverNotice(event));
-                if (getSettings().notifications) notify("kiln.usage", "Claude usage limit", failoverNotice(event));
-              }
-            },
-            () => {},
-          );
-        }
-      }
-      // Re-anchor the cursor so it rests beside its session if that session later goes away.
-      setSelection(resolveSelection(view(found.sessions), getSelection()));
-    } finally {
-      refreshing.current = false;
+  const readList = useCallback(async () => {
+    const routing = getSettings();
+    // An account the settings turn off is not one a run can start on, so the footer leaves it out. A read that outlasts
+    // a refresh is not started again beside itself; the next refresh after it ends reads afresh.
+    if (!readingQuota.current) {
+      readingQuota.current = true;
+      void quotaReader
+        .current(routing.accounts, routing.agents.agy)
+        .then(
+          (read) => {
+            const usable = read.filter((account) => !accountDisabled(routing, account.agent, account.name));
+            setQuota(usable);
+            // Fixture sessions in tests have no accounts whose limits are worth reporting.
+            if (loadSessions) return;
+            for (const account of availableAgain(usable)) {
+              setNotice(`${account} has allowance again`);
+              if (routing.notifications) notify("kiln.usage", "Usage limit reset", `${account} has allowance again`);
+            }
+          },
+          () => {},
+        )
+        .finally(() => {
+          readingQuota.current = false;
+        });
     }
+    // A spawned run whose exit no reporter can claim keeps its dead pane until something closes it.
+    if (!loadSessions && !reaping.current) {
+      reaping.current = true;
+      void reapUnclaimed()
+        .catch(() => {})
+        .finally(() => {
+          reaping.current = false;
+        });
+    }
+    const found = await discover();
+    setSessions(found.sessions);
+    setProblem(found.problem);
+    countChanges(found.sessions);
+    // Only an expanded row or the open review reads a ledger, so every other session's is released. A stale list is
+    // the last one shown, so it still holds every expanded row and the reviewed session.
+    const wanted = getExpanded();
+    const reviewed = getReviewing();
+    edits.sweep(
+      found.sessions.filter(
+        (session) =>
+          wanted.has(sessionIdentity(session)) ||
+          (reviewed && sessionIdentity(session) === sessionIdentity(reviewed.session)),
+      ),
+    );
+    const foundPrs = new Map<string, PullRequest[]>();
+    for (const session of found.sessions) {
+      const list = prs.of(session);
+      if (list.length) foundPrs.set(sessionIdentity(session), list);
+    }
+    if (!found.stale) prs.sweep();
+    setPulls(foundPrs);
+    if (!found.stale) {
+      notifyNative(found.sessions, getSettings().notifications);
+      // Fixture sessions in tests are not real recipients, nor panes to restart.
+      if (!loadSessions) {
+        flushInBackground(found.sessions);
+        void failOverLimited(found.sessions, getSettings()).then(
+          (events) => {
+            for (const event of events) {
+              setNotice(failoverNotice(event));
+              if (getSettings().notifications) notify("kiln.usage", "Claude usage limit", failoverNotice(event));
+            }
+          },
+          () => {},
+        );
+      }
+    }
+    // Re-anchor the cursor so it rests beside its session if that session later goes away.
+    setSelection(resolveSelection(view(found.sessions), getSelection()));
   }, [
     discover,
     view,
@@ -360,9 +354,32 @@ export function App({
     edits,
   ]);
 
+  // A refresh asked for while one runs (after closing a session, say) reads again once that one ends, so it never shows
+  // the list from before the change. The interval does not ask again: a tick that finds a refresh running skips.
+  const refresh = useCallback(() => {
+    if (refreshRun.current) {
+      refreshAgain.current = true;
+      return refreshRun.current;
+    }
+    const run = (async () => {
+      try {
+        do {
+          refreshAgain.current = false;
+          await readList();
+        } while (refreshAgain.current);
+      } finally {
+        refreshRun.current = undefined;
+      }
+    })();
+    refreshRun.current = run;
+    return run;
+  }, [readList]);
+
   useEffect(() => {
     void refresh();
-    const interval = setInterval(() => void refresh(), refreshMs);
+    const interval = setInterval(() => {
+      if (!refreshRun.current) void refresh();
+    }, refreshMs);
     return () => clearInterval(interval);
   }, [refresh]);
 
