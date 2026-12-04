@@ -129,29 +129,36 @@ export function shellCommand(argv: readonly string[]): string {
 export const launchDir = (name = tmuxServer()) => `${tmuxSocket(name)}.launch`;
 
 /**
- * Start a pane command that runs `argv` with `env` set over what kiln's tmux server has. A tmux client sends its
- * whole command line to the server as one message of at most 16 KiB and refuses a longer one as "command too long",
- * while a pane's command has no such bound: a prompt, or a Codex child spawned in a main checkout, granted every
- * linked worktree. So `started` gives tmux only the path of a launch file, which removes itself and execs the command.
- * A pane killed before its shell reads the file leaves it, for the server's `killServer` to remove.
+ * Start a pane command that runs `argv`. A tmux client sends its whole command line to the server as one message of at
+ * most 16 KiB and refuses a longer one as "command too long", while a pane's command has no such bound: a prompt, or a
+ * Codex child spawned in a main checkout, granted every linked worktree. So `started` gives tmux only the path of a
+ * launch file, which removes itself and execs the command. A pane killed before its shell reads the file leaves it in
+ * the launch directory, where only a `killServer` or the system's own temporary-file cleanup removes it.
  */
-function launched(
-  argv: readonly string[],
-  env: Record<string, string>,
-  started: (command: string[]) => boolean,
-): boolean {
+function launched(argv: readonly string[], started: (command: string[]) => boolean): boolean {
   const dir = launchDir();
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, `${crypto.randomUUID()}.sh`);
-  const exported = Object.entries(env).map(([key, value]) => `export ${key}=${quote(value)}\n`);
-  writeFileSync(file, `rm -f -- ${quote(file)}\n${exported.join("")}exec ${shellCommand(argv)}\n`, {
-    mode: 0o600,
-    flag: "wx",
-  });
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try {
+      writeFileSync(file, `rm -f -- ${quote(file)}\nexec ${shellCommand(argv)}\n`, { mode: 0o600, flag: "wx" });
+    } catch (error) {
+      // A write that ran out of space can leave part of the file.
+      rmSync(file, { force: true });
+      throw error;
+    }
+  } catch (error) {
+    failure = `could not write the launch file ${file}: ${error instanceof Error ? error.message : String(error)}`;
+    return false;
+  }
   if (started(["/bin/sh", file])) return true;
   rmSync(file, { force: true });
   return false;
 }
+
+/** `-e` options that set `env` for a pane command; on `new-session` they also stay in the session's environment. */
+const environment = (env: Record<string, string>) =>
+  Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
 
 /** The PID of a session's pane command, when tmux can say. */
 export async function panePid(name: string): Promise<number | undefined> {
@@ -326,7 +333,7 @@ export function exists(name: string): boolean {
  * Start a detached session. With `keep`, its pane stays after the command exits, so `survives` can read why an agent
  * quit at launch; the option is set in the same tmux call that creates the session, before the command can exit.
  * `onExit` is a tmux hook command run from the kept pane after it dies, which is how a spawned child reports itself.
- * `env` is set for the command alone, over what kiln's tmux server has.
+ * `env` is set over what kiln's tmux server has; without `onExit` it stays in the session's environment for later respawns.
  */
 export function start(
   name: string,
@@ -375,7 +382,11 @@ export function start(
       )
     )
       return false;
-    if (launched(argv, env, (command) => run("respawn-pane", "-k", "-t", `=${name}:`, "-c", cwd, "--", ...command)))
+    if (
+      launched(argv, (command) =>
+        run("respawn-pane", "-k", "-t", `=${name}:`, "-c", cwd, ...environment(env), "--", ...command),
+      )
+    )
       return true;
     // The placeholder must not report an exit for an agent that never started.
     run("set-hook", "-u", "-w", "-t", `=${name}:`, "pane-died");
@@ -383,7 +394,7 @@ export function start(
     return false;
   }
   const kept = keep ? [";", "set-option", "-w", "remain-on-exit", "on"] : [];
-  return launched(argv, env, (command) =>
+  return launched(argv, (command) =>
     runNew(
       "-f",
       configPath(),
@@ -393,6 +404,7 @@ export function start(
       name,
       "-c",
       cwd,
+      ...environment(env),
       ...command,
       ...kept,
       ";",
@@ -419,7 +431,7 @@ export function respawn(
   onExit?: string,
   env: Record<string, string> = {},
 ): boolean {
-  return launched(argv, env, (command) =>
+  return launched(argv, (command) =>
     run(
       "set-option",
       "-p",
@@ -449,6 +461,7 @@ export function respawn(
       `=${name}:`,
       "-c",
       cwd,
+      ...environment(env),
       "--",
       ...command,
     ),
