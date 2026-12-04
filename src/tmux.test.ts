@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -141,5 +150,91 @@ test("a start tmux refuses says which tmux call failed and why", () => {
     expect(run.stdout.toString()).toBe("tmux new-session exited 1: duplicate session: twice");
   } finally {
     killServer(server);
+  }
+});
+
+test("a pane command longer than a tmux message starts with its environment, and leaves no launch file", async () => {
+  // tmux refuses a command line over 16 KiB as "command too long": a Codex child spawned in a main checkout with many
+  // linked worktrees was granted each of them in its argv, and could not start.
+  const root = mkdtempSync(join(tmpdir(), "kiln-launch-"));
+  const server = `kiln-launch-${process.pid}`;
+  const long = "w".repeat(40_000);
+  const env = { ...Bun.env, TMUX_TMPDIR: root, KILN_TMUX_SERVER: server, TMUX: "", TMUX_PANE: "" };
+  const launch = (call: string, ...reports: string[]) => {
+    const commands = reports.map((name) => [
+      "sh",
+      "-c",
+      `printf '%s %s' "$KILN_X" "${"$"}{#1}" > ${join(root, name)}; sleep 60`,
+      "sh",
+      long,
+    ]);
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { respawn, start, tmuxFailure } from ${JSON.stringify(join(import.meta.dir, "tmux"))};
+        const commands = JSON.parse(process.argv.at(-1));
+        const env = { KILN_X: "it's set" };
+        process.stdout.write(${call} ? "started" : tmuxFailure());`,
+        JSON.stringify(commands),
+      ],
+      { env, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(run.stdout.toString()).toBe("started");
+  };
+  const reported = async (name: string) => {
+    const path = join(root, name);
+    for (const deadline = Date.now() + 5_000; !existsSync(path) && Date.now() < deadline; ) await Bun.sleep(20);
+    expect(readFileSync(path, "utf8")).toBe(`it's set ${long.length}`);
+  };
+  try {
+    launch(
+      `start("hooked", "/", commands[0], "t", false, 'run-shell -b "true"', env) &&
+      start("kept", "/", commands[1], "t", true, undefined, env)`,
+      "hooked",
+      "kept",
+    );
+    await reported("hooked");
+    await reported("kept");
+    launch(`respawn("kept", "/", commands[0], undefined, env)`, "again");
+    await reported("again");
+    // A session started without an exit hook keeps its environment, so a respawn that names none, as a Codex
+    // reconnect does, still runs on the session's account.
+    launch(`respawn("kept", "/", commands[0])`, "bare");
+    await reported("bare");
+    expect(readdirSync(join(root, `tmux-${process.getuid?.()}`, `${server}.launch`))).toEqual([]);
+  } finally {
+    Bun.spawnSync(["tmux", "-L", server, "kill-server"], { env, stdout: "ignore", stderr: "ignore" });
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 10_000);
+
+test("a launch file kiln cannot write fails the start and leaves no placeholder session", () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-launch-"));
+  const server = `kiln-unwritable-${process.pid}`;
+  const sockets = join(root, `tmux-${process.getuid?.()}`);
+  mkdirSync(sockets, { mode: 0o700 });
+  // A file where the launch directory goes makes creating it fail.
+  writeFileSync(join(sockets, `${server}.launch`), "");
+  const env = { ...Bun.env, TMUX_TMPDIR: root, KILN_TMUX_SERVER: server, TMUX: "", TMUX_PANE: "" };
+  try {
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { exists, start, tmuxFailure } from ${JSON.stringify(join(import.meta.dir, "tmux"))};
+        const started = start("hooked", "/", ["true"], "t", false, 'run-shell -b "true"');
+        const failure = tmuxFailure();
+        process.stdout.write(JSON.stringify({ started, failure, exists: exists("hooked") }));`,
+      ],
+      { env, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(run.stderr.toString()).toBe("");
+    const outcome = JSON.parse(run.stdout.toString());
+    expect(outcome).toMatchObject({ started: false, exists: false });
+    expect(outcome.failure).toStartWith("could not write the launch file");
+  } finally {
+    Bun.spawnSync(["tmux", "-L", server, "kill-server"], { env, stdout: "ignore", stderr: "ignore" });
+    rmSync(root, { recursive: true, force: true });
   }
 });

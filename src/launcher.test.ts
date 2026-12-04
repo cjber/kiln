@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,8 +18,13 @@ import { defaults } from "./settings";
 import { kill, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
-/** The agent's own argv in a tmux call, before the options chained after `new-session`. */
-const agentArgv = (command: string[] = []) => command.slice(0, command.indexOf(";") >>> 0);
+/** The agent's own command line in a tmux call: the `exec` line of the launch file its pane would run, which it removes. */
+function agentLine(command: string[] = []): string | undefined {
+  const file = String(command[command.indexOf("/bin/sh") + 1]);
+  const line = readFileSync(file, "utf8").trimEnd().split("\n").at(-1);
+  rmSync(file);
+  return line;
+}
 
 test("only kiln-owned sessions can be closed", () => {
   const session: Session = {
@@ -127,11 +132,7 @@ test("opening a muse exec run resumes its conversation instead of attaching to i
     const id = session.id as string;
     const name = `muse-${new Bun.CryptoHasher("sha256").update(id).digest("hex").slice(0, 16)}`;
     expect(await openSession(live, defaults)).toEqual({ kind: "attach", name });
-    expect(agentArgv(commands.find((command) => command.includes("new-session"))).slice(-3)).toEqual([
-      "muse",
-      "resume",
-      id,
-    ]);
+    expect(agentLine(commands.find((command) => command.includes("new-session")))).toEndWith(` muse resume ${id}`);
     // A second open reuses the running resume pane instead of starting another.
     const started = commands.filter((command) => command.includes("new-session")).length;
     expect(await openSession(live, defaults)).toEqual({ kind: "attach", name });
@@ -211,20 +212,13 @@ test("a session a restart stopped resumes its conversation, and x only forgets t
     };
     const outcome = await openSession(stopped, settings);
     expect(outcome.kind).toBe("attach");
-    expect(agentArgv(commands.find((command) => command.includes("new-session"))).slice(-6)).toEqual([
-      "env",
-      "CODEX_HOME=/x",
-      "codex",
-      "resume",
-      "0199c5a1-7a0e-7c11-9d3f-2f6d1c0e8a11",
-      "--search",
-    ]);
+    expect(agentLine(commands.find((command) => command.includes("new-session")))).toEndWith(
+      " env CODEX_HOME=/x codex resume 0199c5a1-7a0e-7c11-9d3f-2f6d1c0e8a11 --search",
+    );
     expect(await openSession({ ...stopped, agent: "claude" }, settings)).toMatchObject({ kind: "attach" });
-    expect(agentArgv(commands.findLast((command) => command.includes("new-session"))).slice(-3)).toEqual([
-      "claude",
-      "--resume",
-      "0199c5a1-7a0e-7c11-9d3f-2f6d1c0e8a11",
-    ]);
+    expect(agentLine(commands.findLast((command) => command.includes("new-session")))).toEndWith(
+      " claude --resume 0199c5a1-7a0e-7c11-9d3f-2f6d1c0e8a11",
+    );
   } finally {
     spawn.mockRestore();
     which.mockRestore();
