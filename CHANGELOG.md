@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.37.15] - 2026-12-04
+
 ### Fixed
 
 - **A Codex spawn in a checkout with many linked worktrees starts.** `kiln msg spawn codex` in a main checkout grants the child every linked worktree, and with enough of them the command passed the 16 KiB tmux allows one call, so the spawn failed with `tmux respawn-pane exited 1: command too long`. Kiln now hands every pane its command through a launch file the pane removes as it starts, so no command or prompt length can hit that limit.
