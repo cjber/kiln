@@ -62,6 +62,7 @@ import {
   reapEnded,
   respawn,
   screen,
+  shellCommand,
   start,
   survives,
   tmuxFailure,
@@ -187,15 +188,6 @@ export function spawnOptions(args: readonly string[], cwd = process.cwd()): Spaw
     as: values.as,
     json: values.json,
   };
-}
-
-/** One shell word, quoted so a prompt or a path cannot split into another command. */
-function quote(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-}
-
-export function shellCommand(argv: readonly string[]): string {
-  return argv.map(quote).join(" ");
 }
 
 /** Each agent's own flag for a reasoning effort; OpenCode takes none, so {@link spawnOptions} refuses it there. */
