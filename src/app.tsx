@@ -198,6 +198,9 @@ export function App({
   const offered = agents.filter((agent) => settings.agents[agent].length);
   const refreshing = useRef(false);
   const readingQuota = useRef(false);
+  // Read through a ref, so a new function on each render, as the default is, does not start another refresh.
+  const quotaReader = useRef(loadQuota);
+  quotaReader.current = loadQuota;
   const reaping = useRef(false);
   const prs = useMemo(() => givenPrs ?? pullRequests(loadSessions ? { gh: false } : {}), [givenPrs, loadSessions]);
   const [pulls, setPulls] = useState<ReadonlyMap<string, PullRequest[]>>(new Map());
@@ -270,7 +273,8 @@ export function App({
       // a refresh is not started again beside itself; the next refresh after it ends reads afresh.
       if (!readingQuota.current) {
         readingQuota.current = true;
-        void loadQuota(routing.accounts, routing.agents.agy)
+        void quotaReader
+          .current(routing.accounts, routing.agents.agy)
           .then(
             (read) => {
               const usable = read.filter((account) => !accountDisabled(routing, account.agent, account.name));
@@ -342,7 +346,6 @@ export function App({
     }
   }, [
     discover,
-    loadQuota,
     view,
     getSettings,
     getSelection,
