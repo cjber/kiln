@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { githubBytes, githubFile, sentFiles, serveFile, sharedFile, textFiles } from "./session-files";
+import { githubBytes, githubFile, present, sentFiles, serveFile, sharedFile, textFiles } from "./session-files";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -114,11 +114,14 @@ test("images are downscaled to webp, a fake image is refused, and only a sent fi
   ).toMatchObject({ status: 404 });
   const report = join(directory, "report.md");
   writeFileSync(report, "# report");
-  expect(await serveFile({ ref: report, name: "report.md", image: false, via: "host" })).toEqual({
-    kind: "download",
-    path: report,
-    name: "report.md",
-  });
+  const download = await serveFile({ ref: report, name: "report.md", image: false, via: "host" });
+  if (download.kind !== "download") throw new Error(`not served: ${JSON.stringify(download)}`);
+  expect(await new Response(download.body).text()).toBe("# report");
+  // A link at a named path is refused, so swapping the file for a link cannot serve some other file.
+  const link = join(directory, "link.md");
+  symlinkSync(report, link);
+  expect(await serveFile({ ref: link, name: "link.md", image: false, via: "host" })).toMatchObject({ status: 404 });
+  expect(present([{ ref: report, name: "report.md", image: false, via: "host" }])[0]?.version).toMatch(/^[\d.]+:8$/);
   expect(await serveFile({ ref: "https://x.dev/a.png", name: "a.png", image: true, via: "web" })).toMatchObject({
     status: 400,
   });

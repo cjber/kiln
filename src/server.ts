@@ -500,16 +500,17 @@ export function startServer({
   const sessionFile = async (id: string, ref: string | null) => {
     const session = listedSession(id);
     if (!ref) throw new Refusal(400, "Name the file");
-    const file = namedFiles(session).get(ref);
+    const file = (await namedFiles(session)).get(ref);
     if (!file) throw new Refusal(404, "That file is not part of this session");
     const served = await serveFile(file);
     if (served.kind === "refused") throw new Refusal(served.status, served.error);
     const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
     if (served.kind === "image")
       return new Response(served.bytes, { headers: { ...headers, "Content-Type": "image/webp" } });
-    return new Response(Bun.file(served.path), {
+    return new Response(served.body, {
       headers: {
         ...headers,
+        "Content-Length": String(served.size),
         "Content-Type": "application/octet-stream",
         "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(served.name)}`,
       },

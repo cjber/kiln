@@ -81,7 +81,7 @@ private fun decode(bytes: ByteArray): Bitmap {
 }
 
 private fun cacheKey(file: SharedFile, client: SessionClient) =
-    if (file.via == "web") file.ref else client.fileKey(file.ref)
+    if (file.via == "web") file.ref else client.fileKey(file)
 
 private fun loadImage(file: SharedFile, client: SessionClient): Bitmap {
     cache.get(cacheKey(file, client))?.let {
@@ -119,12 +119,12 @@ fun SharedFiles(files: List<SharedFile>, client: SessionClient) {
 
 @Composable
 private fun Thumbnail(file: SharedFile, client: SessionClient, open: (Bitmap) -> Unit) {
-    var bitmap by remember(file.ref) { mutableStateOf(cache.get(cacheKey(file, client))) }
-    var failed by remember(file.ref) { mutableStateOf<String?>(null) }
+    var bitmap by remember(file) { mutableStateOf(cache.get(cacheKey(file, client))) }
+    var failed by remember(file) { mutableStateOf<String?>(null) }
     // A web image waits for a tap: loading it unasked would tell any site the agent names that
     // the line was read, and whatever the agent put in its URL.
     var asked by remember(file.ref) { mutableStateOf(file.via != "web") }
-    LaunchedEffect(file.ref, asked) {
+    LaunchedEffect(file, asked) {
         if (bitmap != null || !asked) return@LaunchedEffect
         try {
             bitmap = withContext(Dispatchers.IO) { loadImage(file, client) }

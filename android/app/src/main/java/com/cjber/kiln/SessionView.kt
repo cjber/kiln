@@ -71,7 +71,13 @@ data class Line(
 )
 
 /** A file or image the agent shared; `via` is "host" (fetch through the phone server) or "web". */
-data class SharedFile(val ref: String, val name: String, val image: Boolean, val via: String)
+data class SharedFile(
+    val ref: String,
+    val name: String,
+    val image: Boolean,
+    val via: String,
+    val version: String = "",
+)
 
 /**
  * What the session view can do: `reply` refuses an unreachable session, while `inbox` explains a
@@ -186,6 +192,7 @@ private fun parseFiles(item: JSONObject): List<SharedFile> =
             it.optString("name"),
             it.optBoolean("image"),
             it.optString("via"),
+            it.optString("version"),
         )
     } ?: emptyList()
 
@@ -291,8 +298,11 @@ class SessionClient(
     private fun call(request: Request.Builder, through: OkHttpClient = client) =
         fetch(request, through).let { (code, body) -> code to body.decodeToString() }
 
-    /** A cache key for a host file: two paired computers can each have a file at the same path. */
-    fun fileKey(ref: String) = "${host.origin}\n$ref"
+    /**
+     * A cache key for a host file: two paired computers can each have a file at the same path, and
+     * an agent can overwrite one.
+     */
+    fun fileKey(file: SharedFile) = "${host.origin}\n${file.ref}\n${file.version}"
 
     private fun fileRequest(ref: String) =
         Request.Builder()

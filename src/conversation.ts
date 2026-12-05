@@ -503,27 +503,36 @@ export function conversationReader(session: Session): ((cursor?: string) => Page
 }
 
 const scans = new Map<string, { cursor: string; files: Map<string, SharedFile> }>();
+const scanning = new Map<string, Promise<ReadonlyMap<string, SharedFile>>>();
 
 /**
  * Every file a session's conversation names, from its first record, by ref: the only files the phone server sends
  * for it. Each call reads only what was appended since the last; a replaced or truncated transcript is read again.
+ * A long transcript is read a page at a time, yielding between pages so other requests are answered meanwhile.
  */
-export function namedFiles(session: Session): ReadonlyMap<string, SharedFile> {
+export function namedFiles(session: Session): Promise<ReadonlyMap<string, SharedFile>> {
   const source = conversationSource(session);
-  if (!source) return new Map();
-  let scan = scans.get(source.key) ?? { cursor: source.start(), files: new Map() };
-  for (let pages = 0; pages < 1_000; pages++) {
-    const page = source.read(scan.cursor);
-    if (page.reset) {
-      scan = { cursor: source.start(), files: new Map() };
-      continue;
+  if (!source) return Promise.resolve(new Map());
+  const running = scanning.get(source.key);
+  if (running) return running;
+  const scan = (async () => {
+    let state = scans.get(source.key) ?? { cursor: source.start(), files: new Map() };
+    for (let pages = 0; pages < 1_000; pages++) {
+      if (pages) await Bun.sleep(0);
+      const page = source.read(state.cursor);
+      if (page.reset) {
+        state = { cursor: source.start(), files: new Map() };
+        continue;
+      }
+      for (const item of page.items) for (const file of item.files ?? []) state.files.set(file.ref, file);
+      if (page.cursor === state.cursor) break;
+      state.cursor = page.cursor;
     }
-    for (const item of page.items) for (const file of item.files ?? []) scan.files.set(file.ref, file);
-    if (page.cursor === scan.cursor) break;
-    scan.cursor = page.cursor;
-  }
-  scans.set(source.key, scan);
-  return scan.files;
+    scans.set(source.key, state);
+    return state.files;
+  })().finally(() => scanning.delete(source.key));
+  scanning.set(source.key, scan);
+  return scan;
 }
 
 /**

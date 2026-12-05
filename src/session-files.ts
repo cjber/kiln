@@ -1,11 +1,12 @@
-import { statSync } from "node:fs";
+import { closeSync, constants, createReadStream, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { basename, normalize } from "node:path";
+import { Readable } from "node:stream";
 
 /**
  * A file a conversation names, as the phone shows it. `host` files come through the phone server: a path on this
  * computer, or a GitHub file fetched with this computer's own `gh` login. `web` images the phone loads itself.
  */
-export type SharedFile = { ref: string; name: string; image: boolean; via: "host" | "web" };
+export type SharedFile = { ref: string; name: string; image: boolean; via: "host" | "web"; version?: string };
 
 const imageName = /\.(?:png|jpe?g|webp|gif)$/i;
 /** An absolute image path written in text; the character before it keeps a URL's path from matching. */
@@ -83,28 +84,32 @@ function unique(files: SharedFile[]): SharedFile[] {
   return files.filter((file) => !seen.has(file.ref) && seen.add(file.ref));
 }
 
-const isFile = (path: string) => {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
-/** What the phone is shown: a path that is not on this computer now is left out. */
-export const present = (files: readonly SharedFile[]) =>
-  files.filter((file) => !file.ref.startsWith("/") || isFile(file.ref));
+/** What the phone is shown: a path that is not a file on this computer now is left out, and one that is carries its
+ * version, so the phone does not keep showing an image the agent has since overwritten. */
+export function present(files: readonly SharedFile[]): SharedFile[] {
+  return files.flatMap((file) => {
+    if (!file.ref.startsWith("/")) return [file];
+    try {
+      const info = statSync(file.ref);
+      return info.isFile() ? [{ ...file, version: `${info.mtimeMs}:${info.size}` }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
 
 /** The longest side of an image the phone is sent. */
 const imageSide = 2048;
 /** A download the phone may take. */
-export const downloadLimit = 100 * 1024 * 1024;
-/** What a GitHub file may weigh before it is downscaled. */
-const fetchLimit = 25 * 1024 * 1024;
+const downloadLimit = 100 * 1024 * 1024;
+/** What an image may weigh, read from disk or fetched from GitHub, before it is downscaled. */
+const imageLimit = 25 * 1024 * 1024;
+/** Pixels an image may decode to: 40 million is a 8000 by 5000 screenshot, about 160 MB decoded. */
+const pixelLimit = 40_000_000;
 
 export type Served =
   | { kind: "image"; bytes: Uint8Array }
-  | { kind: "download"; path: string; name: string }
+  | { kind: "download"; body: ReadableStream<Uint8Array>; size: number; name: string }
   | { kind: "refused"; status: number; error: string };
 
 /** Images already downscaled, newest last, so a phone scrolling back does not decode them again. */
@@ -122,16 +127,35 @@ function remember(key: string, bytes: Uint8Array) {
   }
 }
 
+/** Decodes run one at a time, so phones scrolling past many large images hold one decoded image in memory. */
+let decoding: Promise<unknown> = Promise.resolve();
+
 /** Downscaled and re-encoded, which also refuses anything that does not decode as an image. */
-async function downscale(input: string | Uint8Array): Promise<Uint8Array | undefined> {
-  try {
-    return await new Bun.Image(input, { maxPixels: 100_000_000 })
-      .resize(imageSide, imageSide, { fit: "inside", withoutEnlargement: true })
-      .webp({ quality: 85 })
-      .bytes();
-  } catch {
-    return undefined;
+function downscale(input: Uint8Array): Promise<Uint8Array | undefined> {
+  const next = decoding.then(async () => {
+    try {
+      return await new Bun.Image(input, { maxPixels: pixelLimit })
+        .resize(imageSide, imageSide, { fit: "inside", withoutEnlargement: true })
+        .webp({ quality: 85 })
+        .bytes();
+    } catch {
+      return undefined;
+    }
+  });
+  decoding = next;
+  return next;
+}
+
+/** At most `limit` bytes of a stream, or undefined once it holds more. */
+async function readAtMost(stream: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array | undefined> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > limit) return undefined;
+    chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
 }
 
 type Run = (args: string[]) => Promise<Uint8Array | undefined>;
@@ -140,8 +164,9 @@ const gh: Run = async (args) => {
   const child = Bun.spawn(["gh", ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
   const timer = setTimeout(() => child.kill(), 20_000);
   try {
-    const bytes = await new Response(child.stdout).bytes();
-    return (await child.exited) === 0 && bytes.length <= fetchLimit ? bytes : undefined;
+    const bytes = await readAtMost(child.stdout, imageLimit);
+    if (!bytes) child.kill();
+    return (await child.exited) === 0 ? bytes : undefined;
   } finally {
     clearTimeout(timer);
   }
@@ -173,6 +198,9 @@ export async function githubBytes(url: string, run: Run = gh): Promise<Uint8Arra
   return undefined;
 }
 
+const gone = { kind: "refused", status: 404, error: "That file is no longer on this computer" } as const;
+const notImage = { kind: "refused", status: 415, error: "That is not an image kiln can show" } as const;
+
 /** The body for one file a session named; the caller has already checked that it did. */
 export async function serveFile(file: SharedFile, run: Run = gh): Promise<Served> {
   if (file.via !== "host") return { kind: "refused", status: 400, error: "The phone loads that image itself" };
@@ -182,27 +210,48 @@ export async function serveFile(file: SharedFile, run: Run = gh): Promise<Served
     const fetched = await githubBytes(file.ref, run);
     if (!fetched) return { kind: "refused", status: 502, error: "GitHub did not return that image" };
     const bytes = await downscale(fetched);
-    if (!bytes) return { kind: "refused", status: 415, error: "That is not an image kiln can show" };
+    if (!bytes) return notImage;
     remember(file.ref, bytes);
     return { kind: "image", bytes };
   }
-  let info: ReturnType<typeof statSync>;
+  // One descriptor, opened without following a link at the path, is checked and read: the path cannot be swapped
+  // for a link to some other file between the check and the read.
+  let fd: number;
   try {
-    info = statSync(file.ref);
+    fd = openSync(file.ref, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch {
-    return { kind: "refused", status: 404, error: "That file is no longer on this computer" };
+    return gone;
   }
-  if (!info.isFile()) return { kind: "refused", status: 404, error: "That file is no longer on this computer" };
-  if (!file.image) {
-    if (info.size > downloadLimit)
-      return { kind: "refused", status: 413, error: "Files over 100 MB stay on the computer" };
-    return { kind: "download", path: file.ref, name: file.name };
+  let handed = false;
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) return gone;
+    if (!file.image) {
+      if (info.size > downloadLimit)
+        return { kind: "refused", status: 413, error: "Files over 100 MB stay on the computer" };
+      handed = true;
+      const body = Readable.toWeb(
+        createReadStream("", { fd, end: Math.max(0, info.size - 1) }),
+      ) as ReadableStream<Uint8Array>;
+      return { kind: "download", body, size: info.size, name: file.name };
+    }
+    const key = `${file.ref}:${info.mtimeMs}:${info.size}`;
+    const cached = scaled.get(key);
+    if (cached) return { kind: "image", bytes: cached };
+    if (info.size > imageLimit)
+      return { kind: "refused", status: 413, error: "Images over 25 MB stay on the computer" };
+    const raw = Buffer.alloc(info.size);
+    let read = 0;
+    while (read < raw.length) {
+      const count = readSync(fd, raw, read, raw.length - read, read);
+      if (!count) break;
+      read += count;
+    }
+    const bytes = await downscale(raw.subarray(0, read));
+    if (!bytes) return notImage;
+    remember(key, bytes);
+    return { kind: "image", bytes };
+  } finally {
+    if (!handed) closeSync(fd);
   }
-  const key = `${file.ref}:${info.mtimeMs}:${info.size}`;
-  const cached = scaled.get(key);
-  if (cached) return { kind: "image", bytes: cached };
-  const bytes = await downscale(file.ref);
-  if (!bytes) return { kind: "refused", status: 415, error: "That is not an image kiln can show" };
-  remember(key, bytes);
-  return { kind: "image", bytes };
 }
