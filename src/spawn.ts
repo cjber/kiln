@@ -59,6 +59,7 @@ import {
   hasExited,
   kill,
   kiln,
+  paneOutput,
   panePid,
   paneState,
   reapEnded,
@@ -69,6 +70,7 @@ import {
   survives,
   tmuxFailure,
   tmuxServer,
+  zombieStatus,
 } from "./tmux";
 import { readTranscript } from "./transcript";
 
@@ -731,7 +733,8 @@ const exitReadWaitMs = 1_000;
  * The exit of a pane whose command `pid` has ended, or undefined while it runs or once its session is gone. tmux learns of
  * an exit after the kernel does, so a command that has exited can still read as running, or as dead without a status (see
  * {@link paneState}); its exit is on a later read, so that is waited for. tmux clears the pid of a command it has reaped,
- * so an undefined one has ended too.
+ * so an undefined one has ended too. A command that has exited without tmux reading it by the deadline has the status
+ * the kernel still holds, or -1 as kiln reports any exit it cannot read, with what it printed.
  */
 async function settledExit(
   name: string,
@@ -741,7 +744,9 @@ async function settledExit(
     const seen = paneState(name);
     if (seen === "gone") return undefined;
     if (!("waiting" in seen)) return seen;
-    if ((pid !== undefined && hasExited(pid) === false) || Date.now() >= deadline) return undefined;
+    if (pid !== undefined && hasExited(pid) === false) return undefined;
+    if (Date.now() >= deadline)
+      return { status: (pid === undefined ? undefined : zombieStatus(pid)) ?? -1, output: paneOutput(`=${name}:`) };
   }
 }
 
