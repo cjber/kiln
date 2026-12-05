@@ -65,6 +65,7 @@ test("HTTP and streams require credentials, refresh and reject revoked phones", 
     pairing,
     seen: async () => new Map(),
     interval: 20,
+    idleInterval: 20,
     discover: keepLast(async () => {
       if (fail) throw new Error("private provider response");
       return [
@@ -153,6 +154,44 @@ test("a phone registered for pushes keeps discovery checking between idle refres
     // Nothing works and no phone watches, yet a short turn between idle refreshes would still be seen.
     expect(calls).toBeGreaterThan(2);
     expect(calls).toBeLessThan(10);
+  } finally {
+    server.stop();
+    pairing.close();
+  }
+});
+
+test("remote staleness does not freeze fresh native snapshot time", async () => {
+  const { pairing } = fixture();
+  const paired = pairing.exchange(pairing.invite(), "test");
+  if (!paired) throw new Error("pairing failed");
+  let calls = 0;
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    idleInterval: 20,
+    discover: async () => {
+      calls++;
+      return {
+        sessions: [],
+        problem: "remote unavailable",
+        stale: true,
+        native: { problem: "", stale: false },
+      };
+    },
+  });
+  try {
+    const headers = { Authorization: `Bearer ${paired.token}` };
+    const first = (await (await fetch(`http://127.0.0.1:${server.port}/v1/sessions`, { headers })).json()) as {
+      updatedAt: number;
+    };
+    await Bun.sleep(80);
+    const second = (await (await fetch(`http://127.0.0.1:${server.port}/v1/sessions`, { headers })).json()) as {
+      updatedAt: number;
+    };
+    expect(calls).toBeGreaterThan(0);
+    expect(second.updatedAt).toBeGreaterThan(first.updatedAt);
   } finally {
     server.stop();
     pairing.close();
@@ -254,7 +293,9 @@ test("discovery runs every interval only while a phone is connected", async () =
   try {
     await Bun.sleep(200);
     expect(calls).toBe(1);
-    const { token } = pairing.exchange(pairing.invite(), "test")!;
+    const paired = pairing.exchange(pairing.invite(), "test");
+    if (!paired) throw new Error("pairing failed");
+    const { token } = paired;
     const socket = new WebSocket(`${origin.replace("http:", "ws:")}/v1/events`, {
       headers: { Authorization: `Bearer ${token}` },
     });

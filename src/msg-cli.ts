@@ -42,12 +42,15 @@ const usage = `usage: kiln msg list [--json]          the sessions you can messa
        ${spawnUsage.slice("usage: ".length)}`;
 
 /** The sessions that can be written to, and why a running one may be absent from them. */
-async function observe(): Promise<Pick<Discovered, "sessions" | "missing">> {
+async function observe(name?: string): Promise<Pick<Discovered, "sessions" | "missing">> {
   // A process that cannot see the sessions would list none and call each one gone, so it says why instead.
   const hidden = await sessionsHidden();
   if (hidden) throw new Error(hidden);
   // Kitty windows are only for focusing; a message never goes through one.
-  const found = await discovery()({ kitty: false, remotes: loadSettings().remotes });
+  const settings = loadSettings();
+  const remotes =
+    name && isRemoteName(name) ? settings.remotes.filter((remote) => name.startsWith(`${remote.name}/`)) : [];
+  const found = await discovery()({ kitty: false, remotes });
   return { sessions: found.sessions.filter(reachable), missing: found.missing };
 }
 
@@ -55,7 +58,7 @@ const sessions = async () => (await observe()).sessions;
 
 /** A session by name. One a failed listing may have left out is not called exited or unknown. */
 async function recipient(name: string): Promise<Session> {
-  const found = await observe();
+  const found = await observe(name);
   return findRecipient(found.sessions, name, undefined, found.missing);
 }
 

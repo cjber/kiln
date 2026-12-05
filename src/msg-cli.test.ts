@@ -6,6 +6,7 @@ import * as mailbox from "./mailbox";
 import { isPeer, peekUnread, peerName } from "./mailbox";
 import { runMsgCli } from "./msg-cli";
 import * as sessions from "./sessions";
+import * as settings from "./settings";
 import * as tmux from "./tmux";
 
 describe("peer identities", () => {
@@ -222,5 +223,39 @@ test("msg send forwards the original text to the remote mailbox once", async () 
     if (state === undefined) delete Bun.env.XDG_STATE_HOME;
     else Bun.env.XDG_STATE_HOME = state;
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a local typo does not discover configured remotes", async () => {
+  const run = {
+    agent: "codex",
+    id: "local",
+    activity: "idle",
+    place: { kind: "job" },
+  } as unknown as sessions.Session;
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
+  const configured = {
+    name: "phone",
+    device: "phone",
+    paths: [],
+    remoteRoot: "/",
+    transport: [],
+  } as never;
+  const loaded = spyOn(settings, "loadSettings").mockReturnValue({
+    ...settings.defaults,
+    remotes: [configured],
+  });
+  const requested: unknown[] = [];
+  const discovery = spyOn(sessions, "discovery").mockImplementation(() => async (options) => {
+    requested.push(options);
+    return { sessions: [run], missing: undefined } as never;
+  });
+  try {
+    await expect(runMsgCli(["send", "codex:missing", "status?"])).rejects.toThrow("no running session");
+    expect((requested[0] as { remotes: unknown[] }).remotes).toEqual([]);
+  } finally {
+    hidden.mockRestore();
+    loaded.mockRestore();
+    discovery.mockRestore();
   }
 });

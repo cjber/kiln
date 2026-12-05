@@ -812,7 +812,7 @@ export function startServer({
         ...snapshot,
         sequence: snapshot.sequence + 1,
         // Phones time freshness from this, so it moves only on a full successful load.
-        updatedAt: stale ? snapshot.updatedAt : Date.now(),
+        updatedAt: nativeStale ? snapshot.updatedAt : Date.now(),
         sessions: sessions.map((session) =>
           phoneSession(
             session,
@@ -852,7 +852,7 @@ export function startServer({
         }
       try {
         transitions(sessions, alerting);
-        if (!stale) {
+        if (!nativeStale) {
           clearRead();
           pushMoved();
           for (const alert of failing(snapshot.sessions, snapshot.host, snapshot.updatedAt, alerting)) pushAll(alert);

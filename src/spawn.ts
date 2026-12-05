@@ -583,7 +583,12 @@ async function relayOutbox(boxes: readonly string[], from: string): Promise<bool
   let sessions: Session[] | undefined;
   try {
     // Only a whole list: a name that a failed listing left out would be called unknown to the child that sent to it.
-    sessions = await listSessions({ kitty: false, remotes: loadSettings().remotes }, false, true);
+    const settings = loadSettings();
+    const pendingNames = pending().map((message) => message.to);
+    const remotes = settings.remotes.filter((remote) =>
+      pendingNames.some((name) => isRemoteName(name) && name.startsWith(`${remote.name}/`)),
+    );
+    sessions = await listSessions({ kitty: false, remotes }, false, true);
   } catch {
     // The messages stay in the outbox for the next pass.
   }
@@ -1126,7 +1131,11 @@ export async function reportSpawnExit(name: string, _child: string, parent: stri
   const boxes = paneOutboxes(name, run);
   if (parent || reported.parent || boxes.some((box) => outboxFiles(box).length > 0)) {
     try {
-      recipients = await listSessions({ kitty: false, remotes: loadSettings().remotes });
+      const settings = loadSettings();
+      const to = parent || reported.parent;
+      const remotes =
+        to && isRemoteName(to) ? settings.remotes.filter((remote) => to.startsWith(`${remote.name}/`)) : [];
+      recipients = await listSessions({ kitty: false, remotes });
     } catch {
       // An unavailable discovery source must not prevent an offline mailbox report.
       recipients = undefined;
