@@ -523,7 +523,8 @@ function readExit(name: string): PaneExit | Watched | "gone" {
   return { status: status ? Number(status) : 128 + signalNumber(signal), output: paneOutput(target), pane, generation };
 }
 
-function paneOutput(target: string): string {
+/** The last lines a pane printed, `target` naming it as tmux does. */
+export function paneOutput(target: string): string {
   const captured = Bun.spawnSync([...tmux(), "capture-pane", "-p", "-J", "-S", "-", "-t", target], {
     stdout: "pipe",
     stderr: "pipe",

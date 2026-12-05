@@ -59,6 +59,7 @@ import {
   hasExited,
   kill,
   kiln,
+  paneOutput,
   panePid,
   paneState,
   reapEnded,
@@ -69,6 +70,7 @@ import {
   survives,
   tmuxFailure,
   tmuxServer,
+  zombieStatus,
 } from "./tmux";
 import { readTranscript } from "./transcript";
 
@@ -728,15 +730,23 @@ export async function spawnedConversation(
 const exitReadWaitMs = 1_000;
 
 /**
- * The exit of a pane whose command has ended, or undefined while it runs or once its session is gone. A command that has
- * exited before tmux read its status (`exiting`, see {@link paneState}) has it on a later read, so that is waited for.
+ * The exit of a pane whose command `pid` has ended, or undefined while it runs or once its session is gone. tmux learns of
+ * an exit after the kernel does, so a command that has exited can still read as running, or as dead without a status (see
+ * {@link paneState}); its exit is on a later read, so that is waited for. tmux clears the pid of a command it has reaped,
+ * so an undefined one has ended too. A command that has exited without tmux reading it by the deadline has the status
+ * the kernel still holds, or -1 as kiln reports any exit it cannot read, with what it printed.
  */
-async function settledExit(name: string): Promise<{ status: number; output: string } | undefined> {
+async function settledExit(
+  name: string,
+  pid: number | undefined,
+): Promise<{ status: number; output: string } | undefined> {
   for (const deadline = Date.now() + exitReadWaitMs; ; await Bun.sleep(25)) {
     const seen = paneState(name);
     if (seen === "gone") return undefined;
     if (!("waiting" in seen)) return seen;
-    if (seen.waiting !== "exiting" || Date.now() >= deadline) return undefined;
+    if (pid !== undefined && hasExited(pid) === false) return undefined;
+    if (Date.now() >= deadline)
+      return { status: (pid === undefined ? undefined : zombieStatus(pid)) ?? -1, output: paneOutput(`=${name}:`) };
   }
 }
 
@@ -963,7 +973,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
       : undefined;
     // A run that failed before starting its thread never read the prompt, so the spawn fails with its reason rather than
     // printing an id for a child that is already gone. Nothing is recorded yet, so its exit hook reports nothing.
-    const failed = thread ? undefined : await settledExit(name);
+    const failed = thread ? undefined : await settledExit(name, pid);
     // A finished agy run that exited cleanly before its conversation was seen still answered; its exit report says so.
     if (failed && (agent === "codex" || failed.status !== 0)) {
       kill(name);
