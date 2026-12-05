@@ -116,7 +116,7 @@ if (existsSync(${JSON.stringify(broken)})) {
 }
 if (args[3] === "start" || args[3] === "resume") console.log(JSON.stringify({ terminal: "pi-child" }));
 if (args[3] === "msg") console.log(JSON.stringify({ name: "pi:child" }));
-if (args[3] === "attach") await Bun.sleep(30_000);
+if (args[0] === "--tty" && args[4] === "attach") await Bun.sleep(30_000);
 `,
     );
     const remote = {
@@ -153,6 +153,7 @@ transport = ${JSON.stringify(remote.transport)}
         .split("\n")
         .map((line) => JSON.parse(line));
     const command = (...args: string[]) => [remote.device, "--", "kiln", ...args];
+    const attachCommand = (...args: string[]) => ["--tty", ...command("attach", ...args)];
     const waitFor = async (args: string[]) => {
       for (let i = 0; i < 100; i++) {
         if (logged().some((entry) => JSON.stringify(entry) === JSON.stringify(args))) return;
@@ -164,13 +165,13 @@ transport = ${JSON.stringify(remote.transport)}
       kind: "attach",
       name: expect.stringMatching(/^remote-/),
     });
-    await waitFor(command("attach", "--pane", "pi-child"));
+    await waitFor(attachCommand("--pane", "pi-child"));
     expect(await startFromPhone("pi", cwd, prompt, settings, "team")).toMatchObject({
       kind: "attach",
       name: expect.stringMatching(/^remote-/),
     });
     expect(await openSession(row, settings)).toMatchObject({ kind: "attach", name: expect.stringMatching(/^remote-/) });
-    await waitFor(command("attach", "pi:older"));
+    await waitFor(attachCommand("pi:older"));
     expect(await closeSession(row)).toBe(true);
     expect(await resumeStopped({ ...row, lifecycle: "stopped" }, settings, prompt)).toMatchObject({
       name: expect.stringMatching(/^remote-/),
@@ -187,9 +188,9 @@ transport = ${JSON.stringify(remote.transport)}
     expect(await child.stdout.json()).toEqual({ name: "compute/pi:child", directory: cwd, parent: "@tester" });
     expect(logged()).toEqual([
       command(...startArgs),
-      command("attach", "--pane", "pi-child"),
+      attachCommand("--pane", "pi-child"),
       command(...startArgs, "--account=team", `--prompt=${prompt}`, "--phone"),
-      command("attach", "pi:older"),
+      attachCommand("pi:older"),
       command("close", "pi:older"),
       command("resume", "--json", `--prompt=${prompt}`, "--", "pi:older"),
       command("msg", "spawn", "pi", "--json", "--dir=/root/cloud work/repo's checkout", "--as=@tester", "--", prompt),

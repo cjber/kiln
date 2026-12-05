@@ -30,8 +30,8 @@ export function remoteDirectory(settings: Settings, directory: string): { remote
   if (match) return { remote: match.remote, cwd: join(match.remote.remoteRoot, match.suffix) };
 }
 
-export function remoteCommand(remote: Remote, args: readonly string[]): string[] {
-  return [...remote.transport, remote.device, "--", "kiln", ...args];
+export function remoteCommand(remote: Remote, args: readonly string[], tty = false): string[] {
+  return [...remote.transport, ...(tty ? ["--tty"] : []), remote.device, "--", "kiln", ...args];
 }
 
 export async function runRemote(

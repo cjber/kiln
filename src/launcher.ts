@@ -69,7 +69,11 @@ export function remoteTerminal(remote: Remote, terminal: string): string {
 
 function attachRemote(remote: Remote, args: string[], reference: string, title: string): Outcome {
   const name = remoteTerminal(remote, reference);
-  if (!exists(name) && !start(name, homedir(), remoteCommand(remote, ["attach", ...args]), title) && !exists(name))
+  if (
+    !exists(name) &&
+    !start(name, homedir(), remoteCommand(remote, ["attach", ...args], true), title) &&
+    !exists(name)
+  )
     return notice(`could not open a terminal for ${remote.name}: ${tmuxFailure()}`);
   return { kind: "attach", name };
 }

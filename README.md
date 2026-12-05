@@ -315,7 +315,8 @@ name = "work"
 device = "my-nebula-device"
 paths = ["~/projects"]
 remote_root = "/root/projects"
-# Optional command prefix. Kiln appends the device name, --, kiln and its arguments.
+# Optional command prefix. Kiln appends [--tty] DEVICE -- kiln ARG...
+# Attach requests --tty. Machine commands keep plain stdin and stdout.
 # transport = ["nebula-ai", "devices", "ssh"]
 ```
 
