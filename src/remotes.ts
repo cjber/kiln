@@ -1,0 +1,55 @@
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isFullName } from "./sessions";
+import type { Settings } from "./settings";
+
+export type Remote = {
+  name: string;
+  device: string;
+  paths: string[];
+  remoteRoot: string;
+  transport: string[];
+};
+
+export const nebulaTransport = ["nebula-ai", "devices", "ssh"];
+
+export function isRemoteName(name: string): boolean {
+  const slash = name.indexOf("/");
+  return slash > 0 && /^[\w.-]+$/.test(name.slice(0, slash)) && isFullName(name.slice(slash + 1));
+}
+
+export function remoteDirectory(settings: Settings, directory: string): { remote: Remote; cwd: string } | undefined {
+  const cwd = resolve(directory);
+  let match: { remote: Remote; prefix: string; suffix: string } | undefined;
+  for (const remote of settings.remotes) {
+    for (const prefix of remote.paths) {
+      const suffix = relative(prefix, cwd);
+      if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`)) continue;
+      if (!match || prefix.length > match.prefix.length) match = { remote, prefix, suffix };
+    }
+  }
+  if (match) return { remote: match.remote, cwd: join(match.remote.remoteRoot, match.suffix) };
+}
+
+export function remoteCommand(remote: Remote, args: readonly string[], tty = false): string[] {
+  return [...remote.transport, ...(tty ? ["--tty"] : []), remote.device, "--", "kiln", ...args];
+}
+
+export async function runRemote(
+  remote: Remote,
+  args: readonly string[],
+  { timeout = 60_000, input }: { timeout?: number; input?: string } = {},
+): Promise<string> {
+  const child = Bun.spawn(remoteCommand(remote, args), {
+    stdin: input === undefined ? "ignore" : new Blob([input]),
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout,
+  });
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  if (code !== 0) throw new Error(`${remote.name}: ${stderr.trim() || `transport exited ${code ?? child.signalCode}`}`);
+  return stdout;
+}

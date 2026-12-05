@@ -10,6 +10,7 @@ import {
   isAccountAgent,
   type Pin,
 } from "./accounts";
+import { nebulaTransport, type Remote } from "./remotes";
 import { type SessionSort, sessionSorts } from "./session-sort";
 import { type Agent, agents } from "./sessions";
 
@@ -46,6 +47,7 @@ export type Settings = {
   defaultsOff: AccountAgent[];
   /** Directories whose sessions always start on one account. */
   pins: Pin[];
+  remotes: Remote[];
 };
 
 export const defaults: Settings = {
@@ -65,6 +67,7 @@ export const defaults: Settings = {
   accounts: [],
   defaultsOff: [],
   pins: [],
+  remotes: [],
 };
 
 const template = `# kiln settings. Delete a line to use its default.
@@ -130,6 +133,14 @@ agy = ["agy"]
 # dir = "~/work"
 # agent = "codex"
 # account = "work"
+
+# Run sessions from these directories on a Nebula device.
+# [[remotes]]
+# name = "work"
+# device = "my-device"
+# paths = ["~/projects"]
+# remote_root = "/root/projects"
+# transport = ["nebula-ai", "devices", "ssh"]
 
 # Let paired phones start sessions in your directories and send prompts to running ones.
 # A phone that can do this can run code on this computer.
@@ -199,6 +210,33 @@ function parsePin(path: string, entry: unknown): Pin {
   return { dir: resolve(expandHome(dir)), agent, account };
 }
 
+function parseRemote(path: string, entry: unknown): Remote {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail(path, "each [[remotes]] must be a table");
+  for (const key of Object.keys(entry))
+    if (!["name", "device", "paths", "remote_root", "transport"].includes(key))
+      fail(path, `unknown setting "remotes.${key}"`);
+  const { name, device, paths, remote_root, transport } = entry as Record<string, unknown>;
+  if (typeof name !== "string" || !/^[\w.-]+$/.test(name))
+    fail(path, 'remotes.name must be letters, digits, ".", "_" or "-"');
+  if (typeof device !== "string" || !device.trim() || device.startsWith("-") || device.includes("\0"))
+    fail(path, "remotes.device must name a device");
+  const directories = stringList(path, "remotes.paths", paths).map(expandHome);
+  if (!directories.length || directories.some((dir) => !isAbsolute(dir) || dir.includes("\0")))
+    fail(path, 'remotes.paths must contain absolute directories, or ones under "~"');
+  if (typeof remote_root !== "string" || !isAbsolute(remote_root) || remote_root.includes("\0"))
+    fail(path, "remotes.remote_root must be an absolute directory on the device");
+  const command = transport === undefined ? nebulaTransport : stringList(path, "remotes.transport", transport);
+  if (!command[0]?.trim() || command.some((arg) => arg.includes("\0")))
+    fail(path, "remotes.transport must start with an executable");
+  return {
+    name,
+    device,
+    paths: directories.map((dir) => resolve(dir)),
+    remoteRoot: resolve(remote_root),
+    transport: command,
+  };
+}
+
 /** A typo in the file is an error, not a silent default: a setting that does nothing is worse than a message. */
 export function parseSettings(source: string, path = settingsPath()): Settings {
   const raw = Bun.TOML.parse(source) as Record<string, unknown>;
@@ -263,6 +301,10 @@ export function parseSettings(source: string, path = settingsPath()): Settings {
         if (!Array.isArray(value)) fail(path, "pins must be [[pins]] tables");
         settings.pins = value.map((entry) => parsePin(path, entry));
         break;
+      case "remotes":
+        if (!Array.isArray(value)) fail(path, "remotes must be [[remotes]] tables");
+        settings.remotes = value.map((entry) => parseRemote(path, entry));
+        break;
       case "phone":
         if (!value || typeof value !== "object" || Array.isArray(value)) fail(path, "[phone] must be a table");
         for (const [name, setting] of Object.entries(value)) {
@@ -292,6 +334,16 @@ export function parseSettings(source: string, path = settingsPath()): Settings {
     const key = `${pin.agent}:${pin.dir}`;
     if (pinned.has(key)) fail(path, `pins: ${pin.dir} is pinned twice for ${pin.agent}`);
     pinned.add(key);
+  }
+  const remoteNames = new Set<string>();
+  const remotePaths = new Set<string>();
+  for (const remote of settings.remotes) {
+    if (remoteNames.has(remote.name)) fail(path, `remote "${remote.name}" is listed twice`);
+    remoteNames.add(remote.name);
+    for (const directory of remote.paths) {
+      if (remotePaths.has(directory)) fail(path, `remotes: ${directory} is listed twice`);
+      remotePaths.add(directory);
+    }
   }
   return settings;
 }

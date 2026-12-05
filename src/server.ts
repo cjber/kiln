@@ -10,7 +10,7 @@ import { collisionWatch, warn } from "./collisions";
 import { conversationReader } from "./conversation";
 import { type PullRequest, pullRequests, stageOf } from "./dashboard";
 import { ledgers, turnSummaries } from "./edits";
-import { closeSession, resumeStopped, startFromPhone } from "./launcher";
+import { closeSession, isStopped, remoteTerminal, resumeStopped, startFromPhone } from "./launcher";
 import { pending, post } from "./mailbox";
 import {
   flush,
@@ -31,6 +31,7 @@ import { phoneHandoff } from "./phone-links";
 import { moves, parsePrompt } from "./prompt";
 import { failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
+import { remoteDirectory } from "./remotes";
 import { reparent } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
 import {
@@ -107,7 +108,7 @@ export function offeredDirectories(
   exists: (path: string) => boolean = isDirectory,
 ): string[] {
   const recent = sessions
-    .filter((session) => session.place.kind !== "cloud")
+    .filter((session) => !session.remote && session.place.kind !== "cloud")
     .toSorted((a, b) => (b.lastActiveAt ?? b.startedAt) - (a.lastActiveAt ?? a.startedAt))
     .map(sessionDirectory);
   return [...new Set([...recent, ...ranked])].filter(exists).slice(0, 500);
@@ -142,6 +143,7 @@ function wireKind(place: Place): "kiln" | "kitty" | "background" | "elsewhere" |
     case "job":
     case "thread":
     case "saved":
+    case "remote":
       return "background";
     case "kiln":
     case "kitty":
@@ -176,9 +178,14 @@ export function phoneSession(
     lastActiveAt: session.lastActiveAt,
     where: wireKind(session.place),
     /** Kiln's tmux name, which a phone matches against the session it just started. */
-    terminal: session.place.kind === "kiln" ? session.place.name : undefined,
+    terminal:
+      session.place.kind === "kiln"
+        ? session.place.name
+        : session.remote?.terminal
+          ? remoteTerminal(session.remote.device, session.remote.terminal)
+          : undefined,
     /** A restart stopped it, and resuming starts its conversation again in kiln's tmux. */
-    resumable: session.place.kind === "saved" && Boolean(session.id),
+    resumable: isStopped(session) && Boolean(session.id),
     /** When the person last attached to or typed in its terminal here, so a phone clears what they have read. */
     seenAt,
     handoff: phoneHandoff(session, codexHost, opencodeLink),
@@ -213,7 +220,12 @@ export function startServer({
   resume = resumeStopped,
   deliver = flush,
   seen = lastSeen,
-  offer = (sessions, current) => offeredDirectories(sessions, current.zoxide ? rankedDirectories() : []),
+  offer = (sessions, current) =>
+    offeredDirectories(
+      sessions,
+      [...current.remotes.flatMap((remote) => remote.paths), ...(current.zoxide ? rankedDirectories() : [])],
+      (directory) => Boolean(remoteDirectory(current, directory)) || isDirectory(directory),
+    ),
   prs = pullRequests(),
   tell = autopilot(),
   edits = ledgers(),
@@ -342,7 +354,7 @@ export function startServer({
     if (account !== undefined && (typeof account !== "string" || !account || account.length > 64))
       throw new Refusal(400, "Invalid account");
     // Refused before the start is counted, with the reason the sheet shows for that account.
-    if (account !== undefined) {
+    if (account !== undefined && !remoteDirectory(current, body.directory)) {
       const found = (await offeredAccounts(current)).find((row) => row.agent === agent && row.name === account);
       if (found?.state !== "ok")
         throw new Refusal(
@@ -405,7 +417,7 @@ export function startServer({
   const resumeSession = async (id: string) => {
     const current = writeSettings();
     const session = listed.find((row) => answersTo(row, id));
-    if (session?.place.kind !== "saved") throw new Refusal(404, "That session is not stopped");
+    if (!session || !isStopped(session)) throw new Refusal(404, "That session is not stopped");
     // As with a session the phone starts, remote control is on, since the phone follows it there.
     const result = await resume(session, { ...current, remoteControl: true });
     if ("problem" in result) throw new Refusal(500, result.problem);
@@ -470,7 +482,7 @@ export function startServer({
     return { answered: true };
   };
   const uploadFile = async (id: string, request: Request) => {
-    listedSession(id);
+    if (listedSession(id).remote) throw new Refusal(409, "Upload files on the device running this session");
     const name = new URL(request.url).searchParams.get("name");
     if (!name) throw new Refusal(400, "Name the file");
     const bytes = await request.arrayBuffer();
@@ -751,9 +763,10 @@ export function startServer({
     refreshing = true;
     refreshedAt = Date.now();
     try {
-      const { sessions, problem, stale } = await discover();
+      const { sessions, problem, stale, native } = await discover();
+      const nativeStale = native?.stale ?? stale;
       listed = sessions;
-      if (!stale) {
+      if (!nativeStale) {
         flushInBackground(sessions);
         const current = settings();
         void failOverLimited(sessions, current).then(
@@ -778,9 +791,9 @@ export function startServer({
             .catch(() => {});
         }
         // A list that failed to load keeps the last decision rather than letting the computer sleep mid-turn.
-        awake(keepingAwake() && sessions.some((session) => session.activity === "working"));
+        awake(keepingAwake() && sessions.some((session) => !session.remote && session.activity === "working"));
       }
-      const codexHost = sessions.some((row) => row.agent === "codex" && row.place.kind !== "cloud")
+      const codexHost = sessions.some((row) => !row.remote && row.agent === "codex" && row.place.kind !== "cloud")
         ? await codexRemoteHost()
         : {};
       const opencodeLink =
@@ -799,7 +812,7 @@ export function startServer({
         ...snapshot,
         sequence: snapshot.sequence + 1,
         // Phones time freshness from this, so it moves only on a full successful load.
-        updatedAt: stale ? snapshot.updatedAt : Date.now(),
+        updatedAt: nativeStale ? snapshot.updatedAt : Date.now(),
         sessions: sessions.map((session) =>
           phoneSession(
             session,
@@ -817,21 +830,21 @@ export function startServer({
       // Unwatched refreshes only read the cache, so they keep what a phone will want next time.
       if (lookUp) prs.sweep();
       // Posted messages wait in the mailbox until their agent can take them; the next flush delivers them.
-      if (messaging && !stale)
+      if (messaging && !nativeStale)
         try {
           if (tell(found)) flushInBackground(sessions);
         } catch {
           // A broken mailbox never fails a refresh.
         }
       // Running agents editing one file hear about it once per file and pair of prompts.
-      if (!stale)
+      if (!nativeStale)
         try {
           if (editMessages() && warnEdits(collide(sessions, edits.of))) flushInBackground(sessions);
           edits.sweep(sessions);
         } catch {
           // A broken mailbox or an unreadable transcript never fails a refresh.
         }
-      if (!stale)
+      if (!nativeStale)
         try {
           orphans(sessions);
         } catch {
@@ -839,7 +852,7 @@ export function startServer({
         }
       try {
         transitions(sessions, alerting);
-        if (!stale) {
+        if (!nativeStale) {
           clearRead();
           pushMoved();
           for (const alert of failing(snapshot.sessions, snapshot.host, snapshot.updatedAt, alerting)) pushAll(alert);

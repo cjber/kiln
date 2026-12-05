@@ -1542,6 +1542,7 @@ test("an exit without discovery relays full names, and the resumed run relays th
     recordSpawn({ ...first, startedAt: 1_000 });
     mkdirSync(box(1_000), { recursive: true });
     writeOutbox(box(1_000), "claude:offline-parent", "done");
+    writeOutbox(box(1_000), "compute/pi:remote-child", "from the sandbox");
     writeOutbox(box(1_000), "reviewer", "later");
     writeOutbox(box(1_000), "@nebula", "peer");
     kill(name);
@@ -1552,6 +1553,9 @@ test("an exit without discovery relays full names, and the resumed run relays th
     });
     // A peer needs no discovery, so it is relayed too.
     expect(peekUnread("@nebula").map(({ body }) => body)).toEqual(["peer"]);
+    expect(peekUnread("compute/pi:remote-child").map(({ from, body }) => ({ from, body }))).toEqual([
+      { from: child, body: "from the sandbox" },
+    ]);
     expect(readdirSync(box(1_000)).filter((file) => file.endsWith(".json"))).toHaveLength(1);
 
     // The resumed run has its own outbox, and relays what the first one left once discovery is back.

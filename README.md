@@ -303,6 +303,41 @@ Set an agent command to `[]` to hide it from the new-session picker. `detach_key
 
 Claude cloud listing is opt-in because it uses Claude's internal API. It reads an existing OAuth login and never accepts arbitrary API origins. Cloud reads are cached and refreshed asynchronously at most once per minute; provider failures retain the last successful list and show an error.
 
+## Remote devices
+
+Install kiln, tmux and your agent CLIs on the Nebula device, and sign in to the agents there.
+Install a version of `nebula-ai` with `devices ssh` on your computer. Put your projects on the
+device before starting sessions. Add a route to your computer's kiln settings:
+
+```toml
+[[remotes]]
+name = "work"
+device = "my-nebula-device"
+paths = ["~/projects"]
+remote_root = "/root/projects"
+# Optional command prefix. Kiln appends [--tty] DEVICE -- kiln ARG...
+# Attach requests --tty. Machine commands keep plain stdin and stdout.
+# transport = ["nebula-ai", "devices", "ssh"]
+```
+
+With this route, a session started from `~/projects/app` runs in `/root/projects/app` on the device.
+Matching uses complete directory components and picks the longest matching prefix. Each prefix
+maps to the root, and kiln appends the path below it. A local directory outside the configured
+prefixes starts locally.
+
+The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
+rows show the configured name and use names such as `work/claude:abc123` for `kiln attach`,
+`kiln close`, `kiln resume` and `kiln msg send`. The device supplies activity and account
+information. Kiln keeps the last rows if a device is unreachable, with activity unknown until
+the next successful read. Disconnecting leaves the device's sessions running.
+
+A spawn that crosses machines starts a top-level session on the device. Its parent links
+and exit reports stay on the machine that owns the run. Attach to read the device's native
+session. The local client does not mirror transcripts, edit history, phone file uploads or
+provider handoff links for remote rows. Keep a kiln list or `kiln serve` running on the device if
+you rely on automatic account failover or want kiln to deliver queued messages between
+connections.
+
 ## Web client
 
 <img src="assets/web-list.png" width="820" alt="kiln web client with the session list and a live conversation" />

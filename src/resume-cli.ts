@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
-import { resumeStopped } from "./launcher";
+import { isStopped, resumeStopped } from "./launcher";
 import { sessionTitle } from "./session-list";
-import { listSessions, type Session, sessionIdentity } from "./sessions";
+import { answersTo, listSessions, type Session, sessionIdentity } from "./sessions";
 import { loadSettings } from "./settings";
 
 const resumeUsage = `usage: kiln resume <name...|--all> [--prompt TEXT]
@@ -10,9 +10,11 @@ const resumeUsage = `usage: kiln resume <name...|--all> [--prompt TEXT]
 /** The sessions a name picks: its whole `agent:id` name, or a unique prefix of it or of the id. */
 export function pickSessions(sessions: readonly Session[], names: readonly string[], kind: string): Session[] {
   return names.map((name) => {
+    const exact = sessions.find((session) => answersTo(session, name));
+    if (exact) return exact;
     const found = sessions.filter((session) => {
       const identity = sessionIdentity(session);
-      return identity === name || identity.startsWith(name) || session.id?.startsWith(name);
+      return identity.startsWith(name) || session.id?.startsWith(name);
     });
     if (found.length === 1 && found[0]) return found[0];
     throw new Error(found.length ? `"${name}" names more than one ${kind} session` : `no ${kind} session "${name}"`);
@@ -24,10 +26,12 @@ export async function runResumeCli(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { all: { type: "boolean" }, prompt: { type: "string" } },
+    options: { all: { type: "boolean" }, prompt: { type: "string" }, json: { type: "boolean" } },
   });
   const settings = loadSettings();
-  const stopped = (await listSessions({ kitty: false }, true)).filter((session) => session.place.kind === "saved");
+  const stopped = (await listSessions({ kitty: false, remotes: settings.remotes }, true)).filter(isStopped);
+  if (values.json && (values.all || positionals.length !== 1))
+    throw new Error("usage: kiln resume --json [--prompt TEXT] <name>");
   if (!values.all && !positionals.length) {
     for (const session of stopped) console.log(`${sessionIdentity(session)}  ${sessionTitle(session)}`);
     if (!stopped.length) console.log("no stopped sessions");
@@ -39,7 +43,12 @@ export async function runResumeCli(args: string[]): Promise<number> {
   // One at a time: each must be seen running in its pane before the next starts.
   for (const session of chosen) {
     const result = await resumeStopped(session, settings, values.prompt || undefined);
-    if ("name" in result) console.log(`resumed ${sessionIdentity(session)} in ${result.name}`);
+    if ("name" in result)
+      console.log(
+        values.json
+          ? JSON.stringify({ terminal: result.name })
+          : `resumed ${sessionIdentity(session)} in ${result.name}`,
+      );
     else {
       failed++;
       console.error(`kiln: could not resume ${sessionIdentity(session)}: ${result.problem}`);

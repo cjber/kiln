@@ -11,11 +11,11 @@ import {
 
 export function sessionTitle(session: Session): string {
   const title = session.place.kind === "cloud" ? session.place.title : session.title;
-  return (
+  const task =
     title?.replace(/\s+/g, " ").trim() ||
     session.id ||
-    `${agentName(session.agent)}${session.pid ? ` · pid ${session.pid}` : ""}`
-  );
+    `${agentName(session.agent)}${session.pid ? ` · pid ${session.pid}` : ""}`;
+  return session.remote ? `[${session.remote.device.name}] ${task}` : task;
 }
 
 export type Tone = "active" | "attention" | "done" | "muted";
@@ -91,7 +91,7 @@ export function sessionRows(
     const key = grouped
       ? root.place.kind === "cloud"
         ? `task:${root.agent}:${root.place.id}`
-        : `dir:${groupDirectory(root)}`
+        : `dir:${root.remote ? `remote:${root.remote.device.name}:` : ""}${groupDirectory(root)}`
       : "all";
     const group = groups.get(key) ?? [];
     group.push(root);

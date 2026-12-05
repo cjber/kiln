@@ -4,6 +4,8 @@ import type { Routing } from "./accounts";
 import { claudeCloudSnapshot } from "./claude-cloud";
 import { cloudSnapshot } from "./cloud";
 import type { Question } from "./opencode";
+import { type RemoteSession, remoteSources } from "./remote-sessions";
+import type { Remote } from "./remotes";
 import type { Limited } from "./transcript";
 
 export type Agent = "claude" | "codex" | "opencode" | "pi" | "muse" | "agy";
@@ -34,6 +36,7 @@ export type Place =
   | { kind: "elsewhere"; source?: string }
   /** A terminal session a restart stopped; opening it resumes the conversation in a new kiln session. */
   | { kind: "saved" }
+  | { kind: "remote" }
   | { kind: "cloud"; id: string; title: string; url?: string };
 
 export type Session = {
@@ -51,6 +54,7 @@ export type Session = {
   /** The kiln id `kiln msg spawn` recorded for the session that started this one; it outranks process ancestry. */
   spawnParent?: string;
   agent: Agent;
+  remote?: RemoteSession;
   /** Where the agent started; resuming a conversation needs it. */
   cwd: string;
   /** The checkout the agent last edited or `cd`'d into, which is often a worktree rather than `cwd`. */
@@ -91,12 +95,15 @@ export type Session = {
  * outlives the process; a session without one is known by its process and start time.
  */
 export function sessionIdentity(session: Session): string {
+  if (session.remote) return remoteIdentity(session.remote.device.name, session.remote.name);
   return session.place.kind === "cloud"
     ? `${session.agent}:${session.place.id}`
     : session.id !== undefined
       ? `${session.agent}:${session.id}`
       : processIdentity(session);
 }
+
+export const remoteIdentity = (remote: string, name: string) => `${remote}/${name}`;
 
 /**
  * A session named by its process. It is the only name a session has before its provider gives it an id, and the
@@ -142,13 +149,17 @@ export function processStartedAt(pid: number): number | undefined {
 
 /** Alternate names that remain valid after a provider assigns its own session id. */
 export function sessionAliases(session: Session): string[] {
+  if (session.remote) {
+    const { aliases, device } = session.remote;
+    return aliases?.map((alias) => remoteIdentity(device.name, alias)) ?? [];
+  }
   const process = session.pid === undefined ? undefined : processIdentity(session);
   return process && process !== sessionIdentity(session) ? [process] : [];
 }
 
 /** Whether `name` names this session: its identity, or the process name it went by before its id was known. */
 export function answersTo(session: Session, name: string): boolean {
-  return sessionIdentity(session) === name || (session.pid !== undefined && processIdentity(session) === name);
+  return sessionIdentity(session) === name || sessionAliases(session).includes(name);
 }
 
 /** Where the agent works, for display and grouping; opening and resuming use `cwd`. */
@@ -166,6 +177,7 @@ const repositoryTtlMs = 30_000;
  * that owns it. A directory outside git is its own project.
  */
 export function sessionRepository(session: Session): string {
+  if (session.remote) return session.remote.repository;
   const now = Date.now();
   const directory = sessionDirectory(session);
   const cached = repositories.get(directory);
@@ -271,6 +283,8 @@ export type Discovered = {
   stale: boolean;
   /** Set when a running session may be absent from the list, so absence proves nothing. */
   missing?: Missing;
+  /** Local observation state when remote devices also contribute to the list. */
+  native?: { problem: string; stale: boolean; missing?: Missing };
 };
 
 /** Why a running session may be absent from a list, and the one agent whose sessions those are, when it is one. */
@@ -316,24 +330,31 @@ export function openable(session: Session): boolean {
  * Every source of sessions, merged into one list. Each source fails on its own: the others stay
  * live, and the failed one keeps its last rows. The TUI and the phone server each hold one.
  */
-export function discovery() {
+export function discovery(remoteRefreshMs = 5_000) {
   const observed = keepLast(async (kitty: boolean) => {
     const { listNativeSessions } = await import("./native-sessions");
     return listNativeSessions({ kitty });
   }, "Native session discovery");
+  const remote = remoteSources(remoteRefreshMs);
   return async ({
+    remotes = [],
     cloud = false,
     claudeCloud = false,
     kitty = true,
     accounts = [],
     defaultsOff,
-  }: { cloud?: boolean; claudeCloud?: boolean; kitty?: boolean } & Partial<Routing> = {}): Promise<Discovered> => {
-    const seen = await observed(kitty);
+  }: {
+    cloud?: boolean;
+    claudeCloud?: boolean;
+    kitty?: boolean;
+    remotes?: readonly Remote[];
+  } & Partial<Routing> = {}): Promise<Discovered> => {
+    const [seen, devices] = await Promise.all([observed(kitty), remote(remotes)]);
     const clouds = [
       ...(cloud ? [cloudSnapshot()] : []),
       ...(cloud && claudeCloud ? [claudeCloudSnapshot({ accounts, defaultsOff })] : []),
     ];
-    const merged = [...seen.sessions, ...clouds.flatMap((snapshot) => snapshot.sessions)]
+    const merged = [...seen.sessions, ...[...clouds, ...devices].flatMap((snapshot) => snapshot.sessions)]
       // Without the kitty lookup a kitty window reads as elsewhere, so only a full lookup can tell.
       .filter((session) => !kitty || openable(session))
       .sort((left, right) => left.cwd.localeCompare(right.cwd) || left.startedAt - right.startedAt);
@@ -341,9 +362,12 @@ export function discovery() {
       sessions: withSubagentActivity(
         nestSessions([...new Map(merged.map((session) => [sessionIdentity(session), session])).values()]),
       ),
-      problem: [seen.problem, ...clouds.map((snapshot) => snapshot.problem)].filter(Boolean).join(" · "),
-      stale: seen.stale,
-      missing: seen.missing,
+      problem: [seen.problem, ...[...clouds, ...devices].map((snapshot) => snapshot.problem)]
+        .filter(Boolean)
+        .join(" · "),
+      stale: seen.stale || devices.some((snapshot) => snapshot.stale),
+      missing: seen.missing ?? devices.find((snapshot) => snapshot.missing)?.missing,
+      native: devices.length ? { problem: seen.problem, stale: seen.stale, missing: seen.missing } : undefined,
     };
   };
 }
@@ -359,8 +383,9 @@ export async function listSessions(
   whole = false,
 ): Promise<Session[]> {
   const found = await discovery()(options);
-  if (whole && found.missing) throw new Error(found.missing.reason);
-  if (found.stale || (withStopped && found.problem)) throw new Error(found.problem);
+  const local = found.native ?? found;
+  if (whole && local.missing) throw new Error(local.missing.reason);
+  if (local.stale || (withStopped && local.problem)) throw new Error(local.problem);
   return found.sessions;
 }
 
@@ -370,7 +395,7 @@ export function sessionParents(sessions: readonly Session[]): Map<Session, Sessi
   const pids = new Map<number, Session[]>();
   const identities = new Map<string, Session[]>();
   for (const session of sessions) {
-    if (session.id !== undefined) {
+    if (!session.remote && session.id !== undefined) {
       const key = `${session.agent}:${session.id}`;
       const group = ids.get(key) ?? [];
       group.push(session);
@@ -456,7 +481,7 @@ export function withSubagentActivity(sessions: readonly Session[]): Session[] {
   const parents = sessionParents(sessions);
   const busy = new Set<Session>();
   for (const session of sessions) {
-    if (session.lifecycle || session.activity !== "working") continue;
+    if (session.remote || session.lifecycle || session.activity !== "working") continue;
     for (let parent = parents.get(session); parent && !busy.has(parent); parent = parents.get(parent)) busy.add(parent);
   }
   return sessions.map((session) =>

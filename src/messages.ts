@@ -8,6 +8,7 @@ import { MuseNotReady, messageMuseSession } from "./muse";
 import { interruptOpencodeSession, messageOpencodeSession } from "./opencode";
 import { piInbox } from "./pi-status";
 import { emptyInput } from "./prompt";
+import { runRemote } from "./remotes";
 import { savedRow, spawnRecord } from "./saved-sessions";
 import {
   type Agent,
@@ -152,7 +153,7 @@ export function findRecipient(
 
 export type Route =
   /** Kiln can put the message in front of the agent now. */
-  | { push: "claude" | "codex" | "opencode" | "pi" | "muse" | "tmux" }
+  | { push: "claude" | "codex" | "opencode" | "pi" | "muse" | "tmux" | "remote" }
   /** It can, once the agent stops working or asking. */
   | { wait: string }
   /** The agent has to read it with `kiln msg inbox`. */
@@ -163,6 +164,7 @@ export type Route =
 /** How a message reaches a session. Only an agent's own queue takes one while it works; typing waits until its turn ends. */
 export function route(session: Session, inboxExists: (pid: number) => boolean = isPiInbox, from?: string): Route {
   // A headless run reads nothing but its brief, stopped or not, so it is refused before a pause could make it wait.
+  if (session.remote) return { push: "remote" };
   const headless = headlessRun(session);
   if (headless) return { refused: headless };
   // Nothing a stopped process holds, its own queue included, is read until it continues.
@@ -230,6 +232,7 @@ export type Interruption = { via: "codex" | "opencode" | "tmux" } | { unsupporte
 
 /** How kiln stops a session's turn in progress, or why it cannot. */
 export function interruption(session: Session): Interruption {
+  if (session.remote) return { unsupported: "stop the turn in the attached terminal" };
   // An exec run has no terminal input, even in a kiln pane, and is not on the shared daemon.
   if (session.codexExec) return { unsupported: "a codex exec run takes no input" };
   if (session.museExec) return { unsupported: "a muse exec run takes no input" };
@@ -332,14 +335,24 @@ export function approvalShown(text: string): boolean {
 }
 
 export type Transports = Record<
-  "claude" | "codex" | "opencode" | "pi" | "muse" | "tmux",
-  (session: Session, text: string, message: Message) => Promise<void>
+  "claude" | "codex" | "opencode" | "pi" | "muse" | "tmux" | "remote",
+  (session: Session, text: string, message: Message) => Promise<void> | Promise<string | undefined>
 >;
 
 /** The mailbox id under which kiln asked a session's parent one of its questions. */
 const askId = (session: Session, question: string) => `ask:${sessionIdentity(session)}:${question}`;
 
 const transports: Transports = {
+  remote: async (session, _text, message) => {
+    if (!session.remote) throw new NotNow("no remote device for the session");
+    const { device, name } = session.remote;
+    // A single hyphen is the remote CLI's stdin marker. Supply stdin to preserve that message too.
+    const output = await runRemote(device, ["msg", "send", "--json", "--", name, "-"], { input: message.body });
+    const [result] = JSON.parse(output) as { to: string; delivered: boolean; reason?: string }[];
+    if (!result || result.to !== name || typeof result.delivered !== "boolean")
+      throw new Error(`${device.name}: invalid message response`);
+    if (!result.delivered) return `on ${device.name}: ${result.reason ?? "queued"}`;
+  },
   claude: async (session, text) => {
     const inbox = session.pid === undefined ? undefined : claudeInbox(session.pid);
     const transcript = claudeTranscript(session.cwd, session.id);
@@ -476,8 +489,8 @@ export async function flush(
             way.push === "tmux"
               ? typedText(message, byName.get(message.from))
               : frame(message, byName.get(message.from));
-          await (options.send ?? transports)[way.push](session, text, message);
-          outcomes.set(message.id, { message, delivered: true });
+          const reason = await (options.send ?? transports)[way.push](session, text, message);
+          outcomes.set(message.id, reason ? { message, delivered: false, reason } : { message, delivered: true });
         } catch (error) {
           const refused = error instanceof NotNow;
           release(message.id, !refused, path);

@@ -1,0 +1,79 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Remote } from "./remotes";
+import { sessionRows, sessionTitle } from "./session-list";
+import { answersTo, discovery, sessionIdentity, sessionParents } from "./sessions";
+
+test("device discovery scopes identities and retains only the failing device's last rows", async () => {
+  const fixture = mkdtempSync(join(tmpdir(), "kiln-remote-sessions-"));
+  try {
+    const transport = join(fixture, "transport.ts");
+    writeFileSync(
+      transport,
+      `const [device, separator, command, subcommand, flag] = Bun.argv.slice(2);
+if (separator !== "--" || command !== "kiln" || subcommand !== "sessions" || flag !== "--json") process.exit(2);
+process.stdout.write(await Bun.file(new URL(device + ".json", import.meta.url)).text());
+`,
+    );
+    const device = (name: string): Remote => ({
+      name,
+      device: name,
+      paths: ["/local"],
+      remoteRoot: "/device",
+      transport: [process.execPath, transport],
+    });
+    const parent = {
+      name: "codex:shared",
+      id: "shared",
+      agent: "codex",
+      title: "Read logs",
+      cwd: "/device/project",
+      repository: "/device/project",
+      startedAt: 1,
+      activity: "idle",
+      pid: 123,
+      aliases: ["codex:123:1"],
+    };
+    const child = { ...parent, name: "codex:child", id: "child", parent: parent.name, activity: "working" };
+    const first = join(fixture, "first.json");
+    const second = join(fixture, "second.json");
+    writeFileSync(first, JSON.stringify([parent, child]));
+    writeFileSync(second, JSON.stringify([{ ...parent, activity: "unrecognized" }]));
+
+    const discover = discovery(0);
+    const options = { kitty: false, remotes: [device("first"), device("second")] };
+    const remoteRows = (sessions: Awaited<ReturnType<typeof discover>>["sessions"]) =>
+      sessions.filter((row) => row.remote);
+    const initial = await discover(options);
+    const rows = remoteRows(initial.sessions);
+    expect(rows.map(sessionIdentity)).toEqual(["first/codex:shared", "first/codex:child", "second/codex:shared"]);
+    const [parentRow, childRow] = rows;
+    if (!parentRow || !childRow) throw new Error("expected a parent and child session");
+    expect(sessionParents(rows).get(childRow)).toBe(parentRow);
+    expect(answersTo(parentRow, "first/codex:123:1")).toBe(true);
+    expect(answersTo(parentRow, "second/codex:123:1")).toBe(false);
+    expect(rows.map((row) => [row.activity, row.pid])).toEqual([
+      ["idle", undefined],
+      ["working", undefined],
+      [undefined, undefined],
+    ]);
+    expect(sessionTitle(parentRow)).toBe("[first] Read logs");
+    const groups = sessionRows(rows, "project", "", new Set()).filter((row) => row.kind === "header");
+    expect(groups).toHaveLength(2);
+
+    writeFileSync(first, "transport failure");
+    writeFileSync(second, JSON.stringify([{ ...parent, activity: "waiting" }]));
+    const refreshed = await discover(options);
+    expect(refreshed.stale).toBe(true);
+    expect(refreshed.problem).toContain("first unavailable");
+    expect(remoteRows(refreshed.sessions).map((row) => [sessionIdentity(row), row.activity])).toEqual([
+      ["first/codex:shared", undefined],
+      ["first/codex:child", undefined],
+      ["second/codex:shared", "waiting"],
+    ]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});

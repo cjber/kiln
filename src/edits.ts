@@ -470,7 +470,7 @@ export function ledgers() {
   const opencode = new Map<string, { seq: number; ledger: Ledger }>();
   return {
     of(session: Session): Ledger {
-      if (!session.id || session.place.kind === "cloud") return empty;
+      if (!session.id || session.remote || session.place.kind === "cloud") return empty;
       if (session.agent === "opencode") {
         const path = opencodeDatabase();
         if (!/^[A-Za-z0-9_-]+$/.test(session.id) || !existsSync(path)) return empty;

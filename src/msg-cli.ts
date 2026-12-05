@@ -3,6 +3,7 @@ import { conversationReader, endedConversationReader, type Page } from "./conver
 import { acknowledge, isPeer, peekUnread, peerName, post, takeUnread, writeOutbox } from "./mailbox";
 import { callerIdentity, findRecipient, flush, frame, interrupt, reachable, route, terminal } from "./messages";
 import { archiveOpencodeSession } from "./opencode";
+import { isRemoteName, remoteDirectory } from "./remotes";
 import {
   agentName,
   type Discovered,
@@ -14,7 +15,16 @@ import {
   sessionIdentity,
   sessionParents,
 } from "./sessions";
-import { reapUnclaimed, reportSpawnExit, spawnAgent, spawnOptions, spawnUsage, watchSpawnExit } from "./spawn";
+import { loadSettings } from "./settings";
+import {
+  reapUnclaimed,
+  reportSpawnExit,
+  spawnAgent,
+  spawnOptions,
+  spawnRemoteAgent,
+  spawnUsage,
+  watchSpawnExit,
+} from "./spawn";
 import { sessionsHidden } from "./tmux";
 import { tilde } from "./tui";
 
@@ -32,12 +42,15 @@ const usage = `usage: kiln msg list [--json]          the sessions you can messa
        ${spawnUsage.slice("usage: ".length)}`;
 
 /** The sessions that can be written to, and why a running one may be absent from them. */
-async function observe(): Promise<Pick<Discovered, "sessions" | "missing">> {
+async function observe(name?: string): Promise<Pick<Discovered, "sessions" | "missing">> {
   // A process that cannot see the sessions would list none and call each one gone, so it says why instead.
   const hidden = await sessionsHidden();
   if (hidden) throw new Error(hidden);
   // Kitty windows are only for focusing; a message never goes through one.
-  const found = await discovery()({ kitty: false });
+  const settings = loadSettings();
+  const remotes =
+    name && isRemoteName(name) ? settings.remotes.filter((remote) => name.startsWith(`${remote.name}/`)) : [];
+  const found = await discovery()({ kitty: false, remotes });
   return { sessions: found.sessions.filter(reachable), missing: found.missing };
 }
 
@@ -45,7 +58,7 @@ const sessions = async () => (await observe()).sessions;
 
 /** A session by name. One a failed listing may have left out is not called exited or unknown. */
 async function recipient(name: string): Promise<Session> {
-  const found = await observe();
+  const found = await observe(name);
   return findRecipient(found.sessions, name, undefined, found.missing);
 }
 
@@ -65,8 +78,11 @@ function queueUnseen(
   if (name === undefined) throw new Error(`${hidden}; name the recipient, and kiln delivers it from outside`);
   if (name === me) throw new Error("you cannot message yourself");
   if (outbox) writeOutbox(outbox, name, body);
-  else if (isFullName(name) || isPeer(name)) post(me ?? terminal, name, body);
-  else throw new Error(`${hidden}; name the recipient in full, as agent:id, and kiln delivers it from outside`);
+  else if (isFullName(name) || isRemoteName(name) || isPeer(name)) post(me ?? terminal, name, body);
+  else
+    throw new Error(
+      `${hidden}; name the recipient in full, as agent:id or device/agent:id, and kiln delivers it from outside`,
+    );
   return { to: name, delivered: false, reason: "this sandbox hides the sessions, so kiln delivers it from outside" };
 }
 
@@ -96,9 +112,11 @@ export async function runMsgCli(args: string[]): Promise<void> {
   if (first === "spawn") {
     // A peer named with --as is the parent, so a program outside kiln hears the child's exit in its own mailbox.
     // Otherwise the calling session is; outside an agent session (a timer, a person's shell) the child has no parent.
-    const { as, json, ...options } = spawnOptions(args.slice(1));
-    const parent = as === undefined ? callerIdentity() : peerName(as);
-    const name = await spawnAgent(options, parent);
+    const settings = loadSettings();
+    const { as, json, ...options } = spawnOptions(args.slice(1), process.cwd(), settings);
+    const target = options.resume ? undefined : remoteDirectory(settings, options.dir);
+    const parent = as === undefined ? (target ? undefined : callerIdentity()) : peerName(as);
+    const name = target ? await spawnRemoteAgent(options, target, parent) : await spawnAgent(options, parent);
     console.log(json ? JSON.stringify({ name, directory: options.dir, parent: parent ?? null }, null, 2) : name);
     return;
   }
