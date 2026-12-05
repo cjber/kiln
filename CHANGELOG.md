@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Run sessions on a Nebula device.** Route directories to a device so new sessions run there and keep working when your computer turns off. The terminal list shows which device holds each session.
+
 ## [0.37.16] - 2026-12-05
 
 ### Fixed

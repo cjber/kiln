@@ -98,3 +98,24 @@ test("an account can be turned off, the agent's own included, and a directory pi
     'unknown setting "pins.model"',
   );
 });
+
+test("remote paths must be absolute and unique, and remote keys are checked", () => {
+  const config = `[[remotes]]
+name = "work"
+device = "my-device"
+paths = ["/work"]
+remote_root = "/root/work"
+`;
+  expect(parseSettings(config).remotes).toEqual([
+    {
+      name: "work",
+      device: "my-device",
+      paths: ["/work"],
+      remoteRoot: "/root/work",
+      transport: ["nebula-ai", "devices", "ssh"],
+    },
+  ]);
+  expect(() => parseSettings(config.replace('"/work"', '"work"'))).toThrow("remotes.paths");
+  expect(() => parseSettings(config.replace('["/work"]', '["/work", "/work/."]'))).toThrow("/work is listed twice");
+  expect(() => parseSettings(config + 'command = ["ssh"]')).toThrow('unknown setting "remotes.command"');
+});
