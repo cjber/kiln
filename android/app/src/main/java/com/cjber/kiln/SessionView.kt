@@ -308,18 +308,18 @@ class SessionClient(
         Request.Builder()
             .url("$base/file?ref=${URLEncoder.encode(ref, "UTF-8").replace("+", "%20")}")
 
+    /** Files take longer than a page: a GitHub image may need several fetches and a decode. */
+    private val slow by lazy { client.newBuilder().callTimeout(5, TimeUnit.MINUTES).build() }
+
     /** A host image, which the server has already downscaled. */
-    fun image(ref: String): Pair<Int, ByteArray> = fetch(fileRequest(ref))
+    fun image(ref: String): Pair<Int, ByteArray> = fetch(fileRequest(ref), slow)
 
     /**
      * Streams a sent file into [open]'s stream, so a large one never sits whole in memory: null
      * once saved, else why not.
      */
     fun save(ref: String, open: () -> OutputStream?): String? =
-        client
-            .newBuilder()
-            .callTimeout(5, TimeUnit.MINUTES)
-            .build()
+        slow
             .newCall(fileRequest(ref).header("Authorization", "Bearer ${host.token}").build())
             .execute()
             .use { response ->

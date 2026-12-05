@@ -1,4 +1,4 @@
-import { closeSync, constants, createReadStream, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { basename, normalize } from "node:path";
 import { Readable } from "node:stream";
 
@@ -90,7 +90,8 @@ export function present(files: readonly SharedFile[]): SharedFile[] {
   return files.flatMap((file) => {
     if (!file.ref.startsWith("/")) return [file];
     try {
-      const info = statSync(file.ref);
+      // Not following a link, as `serveFile` does not: a linked file would be listed but never open.
+      const info = lstatSync(file.ref);
       return info.isFile() ? [{ ...file, version: `${info.mtimeMs}:${info.size}` }] : [];
     } catch {
       return [];
