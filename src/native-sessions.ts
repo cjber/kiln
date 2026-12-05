@@ -754,7 +754,8 @@ export function withOpencodeSessions(
       workdir: workdirs.get(session.id),
       startedAt: session.createdAt,
       lastActiveAt: session.updatedAt,
-      activity: session.activity,
+      // A turn only the stored record holds is live only while a run's process is matched to it.
+      activity: session.recorded && !headlessPids.has(session.id) ? session.recorded.stopped : session.activity,
       question: session.question,
       opencodeService: true,
       branch: gitBranch(workdirs.get(session.id) ?? session.cwd),

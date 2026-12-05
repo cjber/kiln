@@ -13,6 +13,12 @@ export type OpencodeSession = {
   activity?: Activity;
   /** A turn is open for it, in the service or in a private server; a stopped one, even one that failed, is history. */
   running: boolean;
+  /**
+   * The turn is open only in the stored record, not in the service. A killed private server never writes its
+   * `idle`, so the record alone cannot say the turn lives: a process matched to the session must, and with none
+   * the session has the status `stopped` gives.
+   */
+  recorded?: { stopped: Activity | undefined };
   title?: string;
   parentId?: string;
   /** Its first open form, while the session waits on one. */
@@ -366,6 +372,10 @@ async function read(held: readonly string[]): Promise<OpencodeSession[]> {
         updatedAt: info.time.updated,
         activity: opencodeActivity(active.data[info.id], waiting.has(info.id), info.outcome, open),
         running,
+        recorded:
+          open && !(info.id in active.data)
+            ? { stopped: opencodeActivity(undefined, waiting.has(info.id), info.outcome) }
+            : undefined,
         title: info.title,
         parentId: info.parentID,
         question: waiting.get(info.id),

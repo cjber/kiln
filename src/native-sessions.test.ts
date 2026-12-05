@@ -434,6 +434,14 @@ describe("OpenCode pairing", () => {
     }
   });
 
+  test("a turn only the stored record holds is working while its run's process lives, idle once it is gone", () => {
+    const open = { ...stored, activity: "working" as const, running: true, recorded: { stopped: "idle" as const } };
+    const live = withOpencodeSessions([], { sessions: [open], live: true }, new Map(), new Map([[open.id, 77]]));
+    expect(live.headless[0]?.activity).toBe("working");
+    const dead = withOpencodeSessions([], { sessions: [open], live: true });
+    expect(dead.headless[0]?.activity).toBe("idle");
+  });
+
   test("a run the service already lists is one row, with the service's status", () => {
     const run = { pid: 77, id: "ses_a", cwd: "/repo", startedAt: 9 };
     const { headless } = withOpencodeSessions([], { sessions: [stored], live: true }, new Map(), new Map(), [run]);

@@ -280,6 +280,7 @@ test("a turn a private server holds is working, read from the stored session's o
   Bun.env.XDG_STATE_HOME = dir;
   try {
     const listing = await opencodeSessions();
+    expect(listing.sessions.find((session) => session.id === "ses_first")?.recorded).toEqual({ stopped: "idle" });
     expect(listing.sessions.map(({ id, activity, running }) => ({ id, activity, running }))).toEqual([
       { id: "ses_first", activity: "working", running: true },
       { id: "ses_again", activity: "working", running: true },
