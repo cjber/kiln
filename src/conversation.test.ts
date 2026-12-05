@@ -299,3 +299,46 @@ test("a message another session sent shows in the conversation, though Claude re
   expect(recordItems(peer)).toMatchObject([{ id: "p1", kind: "notice" }]);
   expect(recordItems({ ...peer, origin: undefined })).toEqual([]);
 });
+
+test("items carry the files they name: sent files, image paths in arguments and results, Markdown images", () => {
+  const sent = { ref: "/tmp/report.md", name: "report.md", image: false, via: "host" as const };
+  const shot = { ref: "/tmp/shot.png", name: "shot.png", image: true, via: "host" as const };
+  expect(
+    recordItems({
+      type: "assistant",
+      uuid: "a1",
+      message: {
+        content: [
+          { type: "text", text: "Here: ![shot](/tmp/shot.png)" },
+          { type: "tool_use", id: "t1", name: "SendUserFile", input: { files: ["/tmp/report.md"], caption: "c" } },
+          {
+            type: "tool_use",
+            id: "t2",
+            name: "Bash",
+            input: { command: "grim /tmp/shot.png", description: "Capture" },
+          },
+        ],
+      },
+    }).map((item) => item.files),
+  ).toEqual([[shot], [sent], [shot]]);
+  // Found in the whole output, though the phone is shown only its first lines.
+  const [result] = recordItems({
+    type: "user",
+    uuid: "r1",
+    message: {
+      content: [{ type: "tool_result", tool_use_id: "t2", content: `1\n2\n3\n4\n5\n6\n7\nwrote /tmp/shot.png` }],
+    },
+  });
+  expect(result?.files).toEqual([shot]);
+  expect(
+    codexItems({
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "assistant",
+        id: "m",
+        content: [{ type: "output_text", text: "see /tmp/shot.png" }],
+      },
+    })[0]?.files,
+  ).toEqual([shot]);
+});

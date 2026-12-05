@@ -7,7 +7,7 @@ import { accountRows } from "./accounts-cli";
 import { autopilot } from "./autopilot";
 import { codexRemoteHost } from "./codex";
 import { collisionWatch, warn } from "./collisions";
-import { conversationReader } from "./conversation";
+import { conversationReader, namedFiles } from "./conversation";
 import { type PullRequest, pullRequests, stageOf } from "./dashboard";
 import { ledgers, turnSummaries } from "./edits";
 import { closeSession, isStopped, remoteTerminal, resumeStopped, startFromPhone } from "./launcher";
@@ -33,6 +33,7 @@ import { failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { remoteDirectory } from "./remotes";
 import { reparent } from "./saved-sessions";
+import { serveFile } from "./session-files";
 import { sessionTitle } from "./session-list";
 import {
   type Agent,
@@ -495,6 +496,25 @@ export function startServer({
       throw error;
     }
   };
+  /** A file the session's own conversation names, and nothing else, whatever path or URL the phone asks for. */
+  const sessionFile = async (id: string, ref: string | null) => {
+    const session = listedSession(id);
+    if (!ref) throw new Refusal(400, "Name the file");
+    const file = namedFiles(session).get(ref);
+    if (!file) throw new Refusal(404, "That file is not part of this session");
+    const served = await serveFile(file);
+    if (served.kind === "refused") throw new Refusal(served.status, served.error);
+    const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+    if (served.kind === "image")
+      return new Response(served.bytes, { headers: { ...headers, "Content-Type": "image/webp" } });
+    return new Response(Bun.file(served.path), {
+      headers: {
+        ...headers,
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(served.name)}`,
+      },
+    });
+  };
   const stopTurn = async (id: string) => {
     const session = listedSession(id);
     if (!sessionAbilities(session).stop) throw new Refusal(409, "This session cannot be stopped from the phone");
@@ -616,13 +636,15 @@ export function startServer({
         const messages = path.match(/^\/v1\/sessions\/([^/]+)\/messages$/)?.[1];
         if (request.method === "POST" && messages)
           return response(await sendMessage(device, decodeURIComponent(messages), request));
-        const action = path.match(/^\/v1\/sessions\/([^/]+)\/(view|interrupt|prompt|files|resume|edits)$/);
+        const action = path.match(/^\/v1\/sessions\/([^/]+)\/(view|interrupt|prompt|files|file|resume|edits)$/);
         if (action?.[1] && action[2] === "edits" && request.method === "GET")
           return response(sessionEdits(decodeURIComponent(action[1])));
         if (action?.[1] && action[2] === "resume" && request.method === "POST")
           return response(await resumeSession(decodeURIComponent(action[1])));
         if (action?.[1] && action[2] === "view" && request.method === "GET")
           return response(viewSession(decodeURIComponent(action[1]), new URL(request.url).searchParams.get("cursor")));
+        if (action?.[1] && action[2] === "file" && request.method === "GET")
+          return await sessionFile(decodeURIComponent(action[1]), new URL(request.url).searchParams.get("ref"));
         if (action?.[1] && action[2] === "interrupt" && request.method === "POST")
           return response(await stopTurn(decodeURIComponent(action[1])));
         if (action?.[1] && action[2] === "prompt" && request.method === "POST")

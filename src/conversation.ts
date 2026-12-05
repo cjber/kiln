@@ -3,13 +3,18 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { claudeConfigDir, claudeTranscript } from "./claude-inbox";
+import { present, type SharedFile, sentFiles, textFiles } from "./session-files";
 import { type Agent, agents, type Session } from "./sessions";
 
-/** One line of a session as the phone draws it. `result` items attach to the `tool` item named by `of`. */
-export type Item =
+/**
+ * One line of a session as the phone draws it. `result` items attach to the `tool` item named by `of`. `files` are
+ * the images and sent files the line names, which the phone shows under it.
+ */
+export type Item = (
   | { id: string; at?: number; kind: "you" | "agent" | "notice"; text: string }
   | { id: string; at?: number; kind: "tool"; tool: string; text: string }
-  | { id: string; at?: number; kind: "result"; of: string; text: string; error: boolean };
+  | { id: string; at?: number; kind: "result"; of: string; text: string; error: boolean }
+) & { files?: SharedFile[] };
 
 export type Page = {
   items: Item[];
@@ -37,16 +42,33 @@ function summary(input: Record<string, unknown>): string {
   return "";
 }
 
-function resultText(content: unknown): string {
-  const text =
-    typeof content === "string"
-      ? content
-      : Array.isArray(content)
-        ? content.map((part) => (part?.type === "text" && typeof part.text === "string" ? part.text : "")).join("\n")
-        : "";
+const withFiles = <T extends Item>(item: T, files: SharedFile[]): T => (files.length ? { ...item, files } : item);
+
+/** The files a tool call names: what a `SendUserFile` call sends, else image paths in any of its arguments. */
+const callFiles = (tool: string, input: Record<string, unknown>) =>
+  tool === "SendUserFile"
+    ? sentFiles(input)
+    : textFiles(
+        Object.values(input)
+          .filter((value) => typeof value === "string")
+          .join("\n"),
+      );
+
+const contentText = (content: unknown): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((part) => (part?.type === "text" && typeof part.text === "string" ? part.text : "")).join("\n")
+      : "";
+
+/** A tool's output as the phone shows it, with the images it names, found before the text is cut short. */
+function resultOf(content: unknown): { text: string; files?: SharedFile[] } {
+  const raw = contentText(content);
   // Terminal colour codes would show as raw text on the phone.
-  const lines = Bun.stripANSI(text).trim().split("\n");
-  return clip(lines.slice(0, resultLines).join("\n") + (lines.length > resultLines ? "\n…" : ""), 1_000);
+  const lines = Bun.stripANSI(raw).trim().split("\n");
+  const text = clip(lines.slice(0, resultLines).join("\n") + (lines.length > resultLines ? "\n…" : ""), 1_000);
+  const files = textFiles(raw);
+  return files.length ? { text, files } : { text };
 }
 
 /** A prompt Claude itself wrote into the turn (a task notification, a command's output) reads as a notice. */
@@ -70,7 +92,9 @@ export function recordItems(record: Record<string, unknown>): Item[] {
   if (record.type === "user") {
     if (typeof content === "string") {
       const kind = promptKind(record, content);
-      return kind && content.trim() ? [{ id: uuid, at, kind, text: clip(content.trim()) }] : [];
+      return kind && content.trim()
+        ? [withFiles({ id: uuid, at, kind, text: clip(content.trim()) }, textFiles(content))]
+        : [];
     }
     if (!Array.isArray(content)) return [];
     return content.flatMap((part, index): Item[] => {
@@ -81,13 +105,15 @@ export function recordItems(record: Record<string, unknown>): Item[] {
             at,
             kind: "result",
             of: part.tool_use_id,
-            text: resultText(part.content),
+            ...resultOf(part.content),
             error: part.is_error === true,
           },
         ];
       if (part?.type === "text" && typeof part.text === "string" && part.text.trim()) {
         const kind = promptKind(record, part.text);
-        return kind ? [{ id: `${uuid}:${index}`, at, kind, text: clip(part.text.trim()) }] : [];
+        return kind
+          ? [withFiles({ id: `${uuid}:${index}`, at, kind, text: clip(part.text.trim()) }, textFiles(part.text))]
+          : [];
       }
       return [];
     });
@@ -95,9 +121,16 @@ export function recordItems(record: Record<string, unknown>): Item[] {
   if (record.type === "assistant" && Array.isArray(content))
     return content.flatMap((part, index): Item[] => {
       if (part?.type === "text" && typeof part.text === "string" && part.text.trim())
-        return [{ id: `${uuid}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }];
+        return [
+          withFiles({ id: `${uuid}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }, textFiles(part.text)),
+        ];
       if (part?.type === "tool_use" && typeof part.id === "string" && typeof part.name === "string")
-        return [{ id: part.id, at, kind: "tool", tool: part.name, text: summary(part.input ?? {}) }];
+        return [
+          withFiles(
+            { id: part.id, at, kind: "tool", tool: part.name, text: summary(part.input ?? {}) },
+            callFiles(part.name, part.input ?? {}),
+          ),
+        ];
       return [];
     });
   return [];
@@ -190,7 +223,7 @@ function codexScript(input: string): string {
   return clip(input.trim().split("\n")[0] ?? "", 300);
 }
 
-function codexOutput(output: unknown): { text: string; error: boolean } {
+function codexOutput(output: unknown): { text: string; files?: SharedFile[]; error: boolean } {
   let error = false;
   const parts = (typeof output === "string" ? [output] : texts(output, "input_text"))
     // Code mode wraps every result in a status header that says nothing about the command.
@@ -210,7 +243,7 @@ function codexOutput(output: unknown): { text: string; error: boolean } {
       return part;
     })
     .filter(Boolean);
-  return { text: resultText(parts.join("\n")), error };
+  return { ...resultOf(parts.join("\n")), error };
 }
 
 /** The items one Codex rollout record holds. */
@@ -225,11 +258,15 @@ export function codexItems(record: Record<string, unknown>): Item[] {
       if (payload.role === "user")
         return texts(payload.content, "input_text")
           .filter((text) => text.trim() && !codexContext(text))
-          .map((text, index) => ({ id: `${id}:${index}`, at, kind: "you", text: clip(text.trim()) }));
+          .map((text, index) =>
+            withFiles({ id: `${id}:${index}`, at, kind: "you", text: clip(text.trim()) }, textFiles(text)),
+          );
       if (payload.role === "assistant")
         return texts(payload.content, "output_text")
           .filter((text) => text.trim())
-          .map((text, index) => ({ id: `${id}:${index}`, at, kind: "agent", text: clip(text.trim()) }));
+          .map((text, index) =>
+            withFiles({ id: `${id}:${index}`, at, kind: "agent", text: clip(text.trim()) }, textFiles(text)),
+          );
       return [];
     case "function_call": {
       if (!call || typeof payload.name !== "string") return [];
@@ -239,11 +276,21 @@ export function codexItems(record: Record<string, unknown>): Item[] {
       } catch {
         // Arguments that are not JSON leave the tool name alone.
       }
-      return [{ id: call, at, kind: "tool", tool: payload.name, text: summary(input) }];
+      return [
+        withFiles(
+          { id: call, at, kind: "tool", tool: payload.name, text: summary(input) },
+          callFiles(payload.name, input),
+        ),
+      ];
     }
     case "custom_tool_call":
       if (!call || typeof payload.name !== "string") return [];
-      return [{ id: call, at, kind: "tool", tool: payload.name, text: codexScript(String(payload.input ?? "")) }];
+      return [
+        withFiles(
+          { id: call, at, kind: "tool", tool: payload.name, text: codexScript(String(payload.input ?? "")) },
+          textFiles(String(payload.input ?? "")),
+        ),
+      ];
     case "function_call_output":
     case "custom_tool_call_output":
       return call ? [{ id: `${id}:result`, at, kind: "result", of: call, ...codexOutput(payload.output) }] : [];
@@ -261,13 +308,22 @@ export function piItems(record: Record<string, unknown>): Item[] {
   if (message.role === "user")
     return texts(message.content, "text")
       .filter((text) => text.trim())
-      .map((text, index) => ({ id: `${id}:${index}`, at, kind: "you", text: clip(text.trim()) }));
+      .map((text, index) =>
+        withFiles({ id: `${id}:${index}`, at, kind: "you", text: clip(text.trim()) }, textFiles(text)),
+      );
   if (message.role === "assistant" && Array.isArray(message.content))
     return message.content.flatMap((part, index): Item[] => {
       if (part?.type === "text" && typeof part.text === "string" && part.text.trim())
-        return [{ id: `${id}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }];
+        return [
+          withFiles({ id: `${id}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }, textFiles(part.text)),
+        ];
       if (part?.type === "toolCall" && typeof part.id === "string" && typeof part.name === "string")
-        return [{ id: part.id, at, kind: "tool", tool: part.name, text: summary(part.arguments ?? {}) }];
+        return [
+          withFiles(
+            { id: part.id, at, kind: "tool", tool: part.name, text: summary(part.arguments ?? {}) },
+            callFiles(part.name, part.arguments ?? {}),
+          ),
+        ];
       return [];
     });
   if (message.role === "toolResult" && typeof message.toolCallId === "string")
@@ -277,7 +333,7 @@ export function piItems(record: Record<string, unknown>): Item[] {
         at,
         kind: "result",
         of: message.toolCallId,
-        text: resultText(message.content),
+        ...resultOf(message.content),
         error: message.isError === true,
       },
     ];
@@ -290,14 +346,16 @@ export function opencodeItems(id: string, type: string, data: Record<string, unk
   const at = timestamp(time.created);
   if (type === "user")
     return typeof data.text === "string" && data.text.trim()
-      ? [{ id, at, kind: "you", text: clip(data.text.trim()) }]
+      ? [withFiles({ id, at, kind: "you", text: clip(data.text.trim()) }, textFiles(data.text))]
       : [];
   if (type !== "assistant") return [];
   if (time.completed === undefined) return undefined;
   const content = Array.isArray(data.content) ? data.content : [];
   return content.flatMap((part, index): Item[] => {
     if (part?.type === "text" && typeof part.text === "string" && part.text.trim())
-      return [{ id: `${id}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }];
+      return [
+        withFiles({ id: `${id}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }, textFiles(part.text)),
+      ];
     if (part?.type !== "tool" || typeof part.id !== "string" || typeof part.name !== "string") return [];
     const state = (part.state ?? {}) as {
       status?: string;
@@ -305,16 +363,19 @@ export function opencodeItems(id: string, type: string, data: Record<string, unk
       content?: unknown;
       error?: unknown;
     };
-    const tool: Item = { id: part.id, at, kind: "tool", tool: part.name, text: summary(state.input ?? {}) };
+    const tool: Item = withFiles(
+      { id: part.id, at, kind: "tool", tool: part.name, text: summary(state.input ?? {}) },
+      callFiles(part.name, state.input ?? {}),
+    );
     if (state.status === "error") {
       const error = state.error as { message?: unknown } | string | undefined;
       const text = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : "Failed";
-      return [tool, { id: `${part.id}:result`, at, kind: "result", of: part.id, text: resultText(text), error: true }];
+      return [tool, { id: `${part.id}:result`, at, kind: "result", of: part.id, ...resultOf(text), error: true }];
     }
     if (state.status === "completed")
       return [
         tool,
-        { id: `${part.id}:result`, at, kind: "result", of: part.id, text: resultText(state.content), error: false },
+        { id: `${part.id}:result`, at, kind: "result", of: part.id, ...resultOf(state.content), error: false },
       ];
     return [tool];
   });
@@ -414,19 +475,67 @@ export function transcriptFile(session: Session): { path: string; agent: "claude
   return path ? { path, agent: session.agent } : undefined;
 }
 
-/** How to read a session's conversation from what its agent writes to disk, or undefined when kiln cannot. */
-export function conversationReader(session: Session): ((cursor?: string) => Page) | undefined {
+/** Where a session's conversation is read from, and the cursor that reads it from its first record. */
+type Source = { key: string; read: (cursor?: string) => Page; start: () => string };
+
+function conversationSource(session: Session): Source | undefined {
   if (session.remote) return undefined;
   if (session.agent === "opencode") {
     if (!session.id || session.place.kind === "cloud" || !/^[A-Za-z0-9_-]+$/.test(session.id)) return undefined;
     const path = opencodeDatabase();
     const id = session.id;
-    return existsSync(path) ? (cursor) => readOpencodeConversation(path, id, cursor) : undefined;
+    if (!existsSync(path)) return undefined;
+    return { key: `opencode:${id}`, read: (cursor) => readOpencodeConversation(path, id, cursor), start: () => "0" };
   }
   const file = transcriptFile(session);
   if (!file) return undefined;
   const toItems = { claude: recordItems, codex: codexItems, pi: piItems }[file.agent];
-  return (cursor) => readConversation(file.path, cursor, undefined, toItems);
+  return {
+    key: file.path,
+    read: (cursor) => readConversation(file.path, cursor, undefined, toItems),
+    start: () => `${statSync(file.path).ino}:0`,
+  };
+}
+
+/** A page as the phone gets it: only the files that are on this computer now. */
+function shown(page: Page): Page {
+  const items = page.items.map((item) => {
+    if (!item.files) return item;
+    const { files, ...rest } = item;
+    const here = present(files);
+    return here.length ? { ...rest, files: here } : rest;
+  });
+  return { ...page, items };
+}
+
+/** How to read a session's conversation from what its agent writes to disk, or undefined when kiln cannot. */
+export function conversationReader(session: Session): ((cursor?: string) => Page) | undefined {
+  const source = conversationSource(session);
+  return source && ((cursor) => shown(source.read(cursor)));
+}
+
+const scans = new Map<string, { cursor: string; files: Map<string, SharedFile> }>();
+
+/**
+ * Every file a session's conversation names, from its first record, by ref: the only files the phone server sends
+ * for it. Each call reads only what was appended since the last; a replaced or truncated transcript is read again.
+ */
+export function namedFiles(session: Session): ReadonlyMap<string, SharedFile> {
+  const source = conversationSource(session);
+  if (!source) return new Map();
+  let scan = scans.get(source.key) ?? { cursor: source.start(), files: new Map() };
+  for (let pages = 0; pages < 1_000; pages++) {
+    const page = source.read(scan.cursor);
+    if (page.reset) {
+      scan = { cursor: source.start(), files: new Map() };
+      continue;
+    }
+    for (const item of page.items) for (const file of item.files ?? []) scan.files.set(file.ref, file);
+    if (page.cursor === scan.cursor) break;
+    scan.cursor = page.cursor;
+  }
+  scans.set(source.key, scan);
+  return scan.files;
 }
 
 /**
