@@ -555,13 +555,11 @@ async function readOpencode() {
   });
   const running = found.some(({ args }) => isOpencodeService(args));
   // Every conversation a live process names in argv, even when the capped list leaves it out.
+  const runs = headless.flatMap((run) => (run.id ? [run.id] : []));
   const held = [
-    ...new Set([
-      ...processes.flatMap((process) => (process.shared && process.id ? [process.id] : [])),
-      ...headless.flatMap((run) => (run.id ? [run.id] : [])),
-    ]),
+    ...new Set([...processes.flatMap((process) => (process.shared && process.id ? [process.id] : [])), ...runs]),
   ];
-  const listing = running ? await opencodeSessions(held) : { sessions: [], live: false };
+  const listing = running ? await opencodeSessions(held, runs) : { sessions: [], live: false };
   // Only the sessions the list shows: a terminal's own, ones a run names, and ones the service is running.
   const shown = new Set(held);
   const workdirs = new Map<string, string>();

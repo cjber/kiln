@@ -245,6 +245,68 @@ test("a prompt outranks a running turn, and states kiln does not know stay unkno
   expect(opencodeActivity(undefined, false, "cancelled")).toBeUndefined();
 });
 
+test("a turn a private server holds is working while the run naming it lives, and idle once it is gone", async () => {
+  // What `opencode-arm` starts: a standalone run that names its session in argv.
+  const id = newOpencodeSessionId();
+  expect(opencodeInvocation(["opencode", "run", "--standalone", "--auto", "--session", id])).toEqual({
+    id,
+    shared: false,
+    headless: true,
+  });
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const url = new URL(request.url);
+      if (request.headers.get("Authorization") !== `Basic ${btoa("opencode:pw")}`)
+        return new Response("unauthorized", { status: 401 });
+      const session = (id: string, time: Record<string, number>, outcome?: string) => ({
+        id,
+        outcome,
+        time: { created: 1, updated: Date.now(), ...time },
+        location: { directory: "/repo" },
+      });
+      const routes: Record<string, unknown> = {
+        // `opencode run --standalone` runs its turn in its own server, so the background service holds none.
+        "/api/session/active": { data: {} },
+        "/api/session": {
+          data: [
+            session(id, { busy: 10 }),
+            session("ses_again", { busy: 30, idle: 20 }, "succeeded"),
+            // SIGTERM: the private server writes the turn's end before it exits.
+            session("ses_stopped", { busy: 10, idle: 20 }, "interrupted"),
+            // SIGKILL: the turn never ends in the record, and no run names the session any more.
+            session("ses_killed", { busy: 10 }),
+            session("ses_killed_long_ago", { busy: 10, updated: Date.now() - headlessIdleMs - 1000 }),
+            session("ses_new", {}),
+          ],
+        },
+      };
+      return url.pathname in routes ? Response.json(routes[url.pathname]) : new Response("missing", { status: 404 });
+    },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "kiln-opencode-"));
+  const state = Bun.env.XDG_STATE_HOME;
+  serviceFile(dir, { url: `http://127.0.0.1:${server.port}`, password: "pw" });
+  Bun.env.XDG_STATE_HOME = dir;
+  try {
+    const runs = [id, "ses_again", "ses_stopped"];
+    const listing = await opencodeSessions(runs, runs);
+    expect(listing.sessions.map(({ id, activity, running }) => ({ id, activity, running }))).toEqual([
+      { id, activity: "working", running: true },
+      { id: "ses_again", activity: "working", running: true },
+      { id: "ses_stopped", activity: "idle", running: false },
+      { id: "ses_killed", activity: "idle", running: false },
+      { id: "ses_new", activity: "idle", running: false },
+    ]);
+  } finally {
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    server.stop(true);
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test("a closed conversation is history, unless it is still running and spending", () => {
   expect(opencodeShown(undefined, false)).toBe(true);
   expect(opencodeShown(undefined, true)).toBe(true);

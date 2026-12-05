@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A headless OpenCode run on its own server shows working while it runs.** `opencode run --standalone` runs its turn in a private server, which OpenCode's background service does not list as active, so kiln showed the run `idle` mid-turn and a coordinator closing idle sessions closed a live worker. Kiln now also reads when the stored session's turn started and ended, so such a run is `working` until its turn ends while the `opencode run` that names the session with `--session` is alive; once that process is gone, by SIGTERM or SIGKILL, the session reads `idle` and leaves the list like any finished run. A run started with no `--session` cannot be matched exactly and keeps reading `idle`. Closes #410.
+
 ## [0.37.15] - 2026-12-04
 
 ### Fixed
