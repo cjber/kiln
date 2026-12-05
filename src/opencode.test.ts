@@ -245,7 +245,14 @@ test("a prompt outranks a running turn, and states kiln does not know stay unkno
   expect(opencodeActivity(undefined, false, "cancelled")).toBeUndefined();
 });
 
-test("a turn a private server holds is working, read from the stored session's own turn times", async () => {
+test("a turn a private server holds is working while the run naming it lives, and idle once it is gone", async () => {
+  // What `opencode-arm` starts: a standalone run that names its session in argv.
+  const id = newOpencodeSessionId();
+  expect(opencodeInvocation(["opencode", "run", "--standalone", "--auto", "--session", id])).toEqual({
+    id,
+    shared: false,
+    headless: true,
+  });
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -264,9 +271,13 @@ test("a turn a private server holds is working, read from the stored session's o
         "/api/session/active": { data: {} },
         "/api/session": {
           data: [
-            session("ses_first", { busy: 10 }),
+            session(id, { busy: 10 }),
             session("ses_again", { busy: 30, idle: 20 }, "succeeded"),
+            // SIGTERM: the private server writes the turn's end before it exits.
             session("ses_stopped", { busy: 10, idle: 20 }, "interrupted"),
+            // SIGKILL: the turn never ends in the record, and no run names the session any more.
+            session("ses_killed", { busy: 10 }),
+            session("ses_killed_long_ago", { busy: 10, updated: Date.now() - headlessIdleMs - 1000 }),
             session("ses_new", {}),
           ],
         },
@@ -279,12 +290,13 @@ test("a turn a private server holds is working, read from the stored session's o
   serviceFile(dir, { url: `http://127.0.0.1:${server.port}`, password: "pw" });
   Bun.env.XDG_STATE_HOME = dir;
   try {
-    const listing = await opencodeSessions();
-    expect(listing.sessions.find((session) => session.id === "ses_first")?.recorded).toEqual({ stopped: "idle" });
+    const runs = [id, "ses_again", "ses_stopped"];
+    const listing = await opencodeSessions(runs, runs);
     expect(listing.sessions.map(({ id, activity, running }) => ({ id, activity, running }))).toEqual([
-      { id: "ses_first", activity: "working", running: true },
+      { id, activity: "working", running: true },
       { id: "ses_again", activity: "working", running: true },
       { id: "ses_stopped", activity: "idle", running: false },
+      { id: "ses_killed", activity: "idle", running: false },
       { id: "ses_new", activity: "idle", running: false },
     ]);
   } finally {

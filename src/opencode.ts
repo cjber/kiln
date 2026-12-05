@@ -11,14 +11,8 @@ export type OpencodeSession = {
   createdAt: number;
   updatedAt: number;
   activity?: Activity;
-  /** A turn is open for it, in the service or in a private server; a stopped one, even one that failed, is history. */
+  /** A turn is open for it, in the service or in a live run's private server; a stopped one, even one that failed, is history. */
   running: boolean;
-  /**
-   * The turn is open only in the stored record, not in the service. A killed private server never writes its
-   * `idle`, so the record alone cannot say the turn lives: a process matched to the session must, and with none
-   * the session has the status `stopped` gives.
-   */
-  recorded?: { stopped: Activity | undefined };
   title?: string;
   parentId?: string;
   /** Its first open form, while the session waits on one. */
@@ -182,9 +176,10 @@ export function matchHeadlessProcesses(
 /**
  * Whether the stored session has a turn in progress: OpenCode records when each turn starts (`busy`) and ends
  * (`idle`). A turn held by a private server, such as `opencode run --standalone`, is not in the background
- * service's active list, so this record is the only place it shows.
+ * service's active list, so this record is the only place it shows. A killed private server never writes its
+ * `idle`, so the record counts only while the run that names the session in argv is alive.
  */
-export function turnOpen(time: Pick<Info["time"], "busy" | "idle">): boolean {
+function turnOpen(time: Pick<Info["time"], "busy" | "idle">): boolean {
   return time.busy !== undefined && (time.idle === undefined || time.busy > time.idle);
 }
 
@@ -334,9 +329,10 @@ async function infoById(id: string): Promise<Info | undefined> {
 
 /**
  * Prompts are read for active sessions only: a turn that stops to ask is still a running turn. `held` names the
- * conversations a live process holds, so one the page or the archive filter leaves out is still read.
+ * conversations a live process holds, so one the page or the archive filter leaves out is still read. `runs` are
+ * the ones a live `opencode run` names, whose stored open turn is the only sign of a turn in a private server.
  */
-async function read(held: readonly string[]): Promise<OpencodeSession[]> {
+async function read(held: readonly string[], runs: readonly string[]): Promise<OpencodeSession[]> {
   const [active, listed] = await Promise.all([
     get<{ data: Record<string, Active> }>("session.active"),
     get<{ data: Info[] }>("session.list", { limit: listLimit }),
@@ -346,6 +342,7 @@ async function read(held: readonly string[]): Promise<OpencodeSession[]> {
   const offPage = [...new Set([...Object.keys(active.data), ...held])].filter((id) => !onPage.has(id));
   const fetched = await Promise.all(offPage.map(infoById));
   const heldIds = new Set(held);
+  const runIds = new Set(runs);
   const waiting = new Map(
     (
       await Promise.all(
@@ -361,7 +358,7 @@ async function read(held: readonly string[]): Promise<OpencodeSession[]> {
     ).flat(),
   );
   return [...listed.data, ...fetched.filter((info): info is Info => info !== undefined)].flatMap((info) => {
-    const open = turnOpen(info.time);
+    const open = runIds.has(info.id) && turnOpen(info.time);
     const running = info.id in active.data || open;
     if (!opencodeShown(info.time.archived, running, info.time.updated) && !heldIds.has(info.id)) return [];
     return [
@@ -372,10 +369,6 @@ async function read(held: readonly string[]): Promise<OpencodeSession[]> {
         updatedAt: info.time.updated,
         activity: opencodeActivity(active.data[info.id], waiting.has(info.id), info.outcome, open),
         running,
-        recorded:
-          open && !(info.id in active.data)
-            ? { stopped: opencodeActivity(undefined, waiting.has(info.id), info.outcome) }
-            : undefined,
         title: info.title,
         parentId: info.parentID,
         question: waiting.get(info.id),
@@ -386,11 +379,14 @@ async function read(held: readonly string[]): Promise<OpencodeSession[]> {
 
 /**
  * A failed read keeps the last names with their status unknown. `held` is the exact session ids in live process
- * argv, which the capped list may not name.
+ * argv, which the capped list may not name; `runs` is the part of it named by `opencode run` processes.
  */
-export async function opencodeSessions(held: readonly string[] = []): Promise<OpencodeListing> {
+export async function opencodeSessions(
+  held: readonly string[] = [],
+  runs: readonly string[] = [],
+): Promise<OpencodeListing> {
   try {
-    last = await read(held);
+    last = await read(held, runs);
     return { sessions: last, live: true };
   } catch {
     last = last.map(({ activity, ...session }) => session);
