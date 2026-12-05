@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pullRequests } from "./dashboard";
@@ -839,4 +839,103 @@ test("the phone is told a headless exec run takes no reply, rather than offered 
     inbox: undefined,
   });
   expect(sessionAbilities({ ...run, codexExec: undefined, activity: undefined }).reply).toBeUndefined();
+});
+
+test("a session serves only the files its own conversation names, downscaled when they are images", async () => {
+  const { directory, pairing } = fixture();
+  const config = Bun.env.CLAUDE_CONFIG_DIR;
+  Bun.env.CLAUDE_CONFIG_DIR = join(directory, "claude");
+  const id = "00000000-0000-0000-0000-0000000000f1";
+  const projects = join(directory, "claude", "projects", "-project");
+  mkdirSync(projects, { recursive: true });
+  const shot = join(directory, "shot.png");
+  writeFileSync(
+    shot,
+    await new Bun.Image(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    )
+      .resize(4000, 100)
+      .png()
+      .bytes(),
+  );
+  const report = join(directory, "report.md");
+  writeFileSync(report, "# report");
+  const secret = join(directory, "secret.png");
+  writeFileSync(secret, readFileSync(shot));
+  const transcript = join(projects, `${id}.jsonl`);
+  writeFileSync(
+    transcript,
+    [
+      {
+        type: "assistant",
+        uuid: "a1",
+        message: {
+          content: [
+            { type: "text", text: `Saved ${shot} and ${join(directory, "missing.png")}` },
+            { type: "tool_use", id: "t1", name: "SendUserFile", input: { files: [report], caption: "the report" } },
+          ],
+        },
+      },
+    ]
+      .map((line) => `${JSON.stringify(line)}\n`)
+      .join(""),
+  );
+  const sessions: Session[] = [
+    {
+      agent: "claude",
+      id,
+      cwd: "/project",
+      startedAt: 1,
+      pid: 42,
+      activity: "idle",
+      place: { kind: "kiln", name: "c" },
+    },
+  ];
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    settings: () => ({ ...defaults, zoxide: false, phoneWrite: true }),
+    discover: async () => ({ sessions, problem: "", stale: false }),
+  });
+  try {
+    const paired = pairing.exchange(pairing.invite(), "test");
+    if (!paired) throw new Error("pairing failed");
+    const headers = { Authorization: `Bearer ${paired.token}` };
+    const base = `http://127.0.0.1:${server.port}/v1/sessions/${encodeURIComponent(`claude:${id}`)}`;
+    await Bun.sleep(40);
+    const view = (await (await fetch(`${base}/view`, { headers })).json()) as {
+      items: { files?: { ref: string }[] }[];
+    };
+    // A path that is not on this computer is not offered.
+    expect(view.items.map((item) => item.files?.map((file) => file.ref))).toEqual([[shot], [report]]);
+    const file = (ref: string, auth = headers) =>
+      fetch(`${base}/file?ref=${encodeURIComponent(ref)}`, { headers: auth });
+    expect((await file(shot, {} as typeof headers)).status).toBe(401);
+    const image = await file(shot);
+    expect(image.headers.get("Content-Type")).toBe("image/webp");
+    expect(await new Bun.Image(await image.bytes()).metadata()).toMatchObject({ width: 2048, format: "webp" });
+    const download = await file(report);
+    expect(download.headers.get("Content-Disposition")).toBe("attachment; filename*=UTF-8''report.md");
+    expect(await download.text()).toBe("# report");
+    // Whatever the phone asks for, only what the conversation named is sent.
+    for (const ref of [secret, transcript, `${directory}/./shot.png`, "/etc/passwd"])
+      expect((await file(ref)).status).toBe(404);
+    expect((await fetch(`${base}/file`, { headers })).status).toBe(400);
+    // A file named later is served once the conversation has it.
+    appendFileSync(
+      transcript,
+      `${JSON.stringify({ type: "assistant", uuid: "a2", message: { content: [{ type: "text", text: `![s](${secret})` }] } })}\n`,
+    );
+    expect((await file(secret)).status).toBe(200);
+  } finally {
+    server.stop();
+    pairing.close();
+    if (config === undefined) delete Bun.env.CLAUDE_CONFIG_DIR;
+    else Bun.env.CLAUDE_CONFIG_DIR = config;
+  }
 });
