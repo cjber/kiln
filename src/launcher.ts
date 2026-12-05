@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename } from "node:path";
+import { basename, isAbsolute } from "node:path";
+import { parseArgs } from "node:util";
 import { pinFor } from "./accounts";
 import { claudeTranscript, findClaudeTranscript } from "./claude-inbox";
 import { archiveCodexThread } from "./codex";
@@ -8,11 +9,12 @@ import { focus } from "./kitty";
 import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
+import { type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
 import { type Route, routed, routeNew } from "./routing";
 import { forget, restoreRow, savedRow } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
-import { type Agent, agentName, listSessions, type Session } from "./sessions";
-import type { Settings } from "./settings";
+import { type Agent, agentName, agents, listSessions, type Session } from "./sessions";
+import { loadSettings, type Settings } from "./settings";
 import { headlessSpawn } from "./spawn";
 import { awaitStart, endedPane, exists, kill, reapEnded, respawn, start, survives, tmuxFailure } from "./tmux";
 import { readTranscript } from "./transcript";
@@ -60,6 +62,31 @@ export type Outcome =
 
 const notice = (text: string): Outcome => ({ kind: "notice", text });
 
+/** A phone matches a start response to its row by terminal, within the wire format's tmux name syntax. */
+export function remoteTerminal(remote: Remote, terminal: string): string {
+  return `remote-${new Bun.CryptoHasher("sha256").update(`${remote.name}\0${terminal}`).digest("hex").slice(0, 32)}`;
+}
+
+function attachRemote(remote: Remote, args: string[], reference: string, title: string): Outcome {
+  const name = remoteTerminal(remote, reference);
+  if (!exists(name) && !start(name, homedir(), remoteCommand(remote, ["attach", ...args]), title) && !exists(name))
+    return notice(`could not open a terminal for ${remote.name}: ${tmuxFailure()}`);
+  return { kind: "attach", name };
+}
+
+function returnedTerminal(output: string): string {
+  const value: unknown = JSON.parse(output);
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("terminal" in value) ||
+    typeof value.terminal !== "string" ||
+    !/^[a-z]+-[A-Za-z0-9-]{1,64}$/.test(value.terminal)
+  )
+    throw new Error("remote kiln returned no terminal name");
+  return value.terminal;
+}
+
 function isDirectory(path: string): boolean {
   return existsSync(path) && statSync(path).isDirectory();
 }
@@ -77,6 +104,10 @@ function attachNative(session: Session, id: string, attach: string[]): Outcome {
 }
 
 export async function openSession(session: Session, settings: Settings): Promise<Outcome> {
+  if (session.remote) {
+    const { device, name, terminal } = session.remote;
+    return attachRemote(device, [name], terminal ?? name, sessionTitle(session));
+  }
   // A muse exec run's pane only streams its output and takes no input, so opening it resumes the conversation
   // interactively instead, in a pane of its own that a second open reuses, whatever terminal the run was found
   // in. The pane is kept, so a resume Muse refuses at once (for instance while the exec run is still writing)
@@ -107,6 +138,8 @@ export async function openSession(session: Session, settings: Settings): Promise
     }
     case "elsewhere":
       return notice(`Open this session in its terminal · ${place.source ?? session.id ?? "unknown"}`);
+    case "remote":
+      return notice("no remote device for this session");
     case "cloud": {
       if (session.agent === "claude") {
         if (!place.url) return notice("this Claude cloud session has no verified link");
@@ -281,6 +314,10 @@ async function runsIn(session: Session, name: string): Promise<boolean> {
 /** How a resume tells that its agent started: `started` defaults to discovery listing it in its pane. */
 export type StartWatch = { started?: (name: string) => Promise<boolean>; timeoutMs?: number; pollMs?: number };
 
+export function isStopped(session: Session): boolean {
+  return session.place.kind === "saved" || (session.remote !== undefined && session.lifecycle === "stopped");
+}
+
 /**
  * Resume a `stopped` session without attaching, as `Enter` would, with an optional first prompt. It counts as resumed
  * once discovery lists the conversation running in its pane; the pane is kept until then, so an agent that quits first,
@@ -294,6 +331,19 @@ export async function resumeStopped(
   prompt?: string,
   { started = (name) => runsIn(session, name), timeoutMs = 120_000, pollMs = 1_000 }: StartWatch = {},
 ): Promise<{ name: string } | { problem: string }> {
+  if (session.remote && isStopped(session)) {
+    const { device, name } = session.remote;
+    try {
+      const output = await runRemote(
+        device,
+        ["resume", "--json", ...(prompt === undefined ? [] : [`--prompt=${prompt}`]), "--", name],
+        { timeout: 250_000 },
+      );
+      return { name: remoteTerminal(device, returnedTerminal(output)) };
+    } catch (error) {
+      return { problem: error instanceof Error ? error.message : String(error) };
+    }
+  }
   if (session.place.kind !== "saved" || !session.id) return { problem: "this session is not stopped" };
   // Muse's resume command takes no prompt; sending it afterwards reaches the session instead.
   if (session.agent === "muse" && prompt)
@@ -383,12 +433,7 @@ async function resumeRoute(agent: Agent, cwd: string, settings: Settings): Promi
 
 /** A new session on the account with the most headroom; one whose every account is at its limit is not started. */
 export async function createSession(agent: Agent, cwd: string, settings: Settings): Promise<Outcome> {
-  try {
-    const route = await routeNew(agent, settings, { cwd });
-    return launch(agent, cwd, settings, `${agent} · ${cwd}`, undefined, undefined, false, route);
-  } catch (error) {
-    return notice(error instanceof Error ? error.message : "Could not choose an account");
-  }
+  return startSession(agent, cwd, settings);
 }
 
 /**
@@ -402,13 +447,44 @@ export async function startFromPhone(
   settings: Settings,
   account?: string,
 ): Promise<Outcome> {
+  return startSession(agent, cwd, settings, { prompt, account, phone: true });
+}
+
+async function startSession(
+  agent: Agent,
+  cwd: string,
+  settings: Settings,
+  { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean } = {},
+  local = false,
+): Promise<Outcome> {
+  const title = `${agent} · ${cwd}`;
   try {
+    const target = local ? undefined : remoteDirectory(settings, cwd);
+    if (target) {
+      const output = await runRemote(
+        target.remote,
+        [
+          "start",
+          agent,
+          `--dir=${target.cwd}`,
+          "--json",
+          ...(account === undefined ? [] : [`--account=${account}`]),
+          ...(prompt === undefined ? [] : [`--prompt=${prompt}`]),
+          ...(phone ? ["--phone"] : []),
+        ],
+        { timeout: 120_000 },
+      );
+      const terminal = returnedTerminal(output);
+      return phone
+        ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
+        : attachRemote(target.remote, ["--pane", terminal], terminal, title);
+    }
     const route = await routeNew(agent, settings, { cwd, requested: account });
     return launch(
       agent,
       cwd,
-      { ...settings, remoteControl: true },
-      `${agent} · ${cwd}`,
+      phone ? { ...settings, remoteControl: true } : settings,
+      title,
       undefined,
       prompt,
       false,
@@ -417,6 +493,35 @@ export async function startFromPhone(
   } catch (error) {
     return notice(error instanceof Error ? error.message : "Could not choose an account");
   }
+}
+
+/** Machine entry point for a fresh interactive terminal. The caller has already resolved placement. */
+export async function runStartCli(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      dir: { type: "string" },
+      prompt: { type: "string" },
+      account: { type: "string" },
+      phone: { type: "boolean" },
+      json: { type: "boolean" },
+    },
+  });
+  const agent = positionals[0] as Agent | undefined;
+  if (
+    positionals.length !== 1 ||
+    !agent ||
+    !agents.includes(agent) ||
+    !values.dir ||
+    !isAbsolute(values.dir) ||
+    !values.json
+  )
+    throw new Error("usage: kiln start <agent> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json");
+  const outcome = await startSession(agent, values.dir, loadSettings(), values, true);
+  if (outcome.kind !== "attach") throw new Error(outcome.kind === "notice" ? outcome.text : "not started");
+  console.log(JSON.stringify({ terminal: outcome.name }));
+  return 0;
 }
 
 export type SessionAction = { verb: "close" | "archive" | "delete" | "forget" } | { reason: string };
@@ -439,6 +544,8 @@ export function sessionAction(session: Session): SessionAction {
     case "kitty":
     case "elsewhere":
       return { reason: "Close this session in its native terminal" };
+    case "remote":
+      return { verb: isStopped(session) ? "forget" : "close" };
     case "cloud":
       return { reason: "cloud tasks are read-only and cannot be closed here" };
   }
@@ -449,6 +556,10 @@ export async function closeSession(session: Session): Promise<true | string> {
   if ("reason" in action) return action.reason;
   const place = session.place;
   try {
+    if (session.remote) {
+      await runRemote(session.remote.device, ["close", session.remote.name]);
+      return true;
+    }
     switch (place.kind) {
       case "kiln": {
         // A headless Codex child is resumed by id with `codex exec resume`, which refuses an archived thread.
@@ -488,6 +599,7 @@ export async function closeSession(session: Session): Promise<true | string> {
       case "kitty":
       case "elsewhere":
       case "cloud":
+      case "remote":
         return "this session is not managed by kiln";
       default:
         return place satisfies never;

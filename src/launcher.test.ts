@@ -1,21 +1,24 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   agentCommand,
   closeSession,
   codexReconnectCommand,
+  createSession,
   openSession,
   reconnectCodex,
+  resumeStopped,
   sessionAction,
+  startFromPhone,
 } from "./launcher";
 import { resumedCodexThread } from "./native-sessions";
 import { restartStopped } from "./saved-sessions";
 import type { Session } from "./sessions";
 import { defaults } from "./settings";
-import { kill, start } from "./tmux";
+import { kill, kiln, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
 /** The agent's own command line in a tmux call: the `exec` line of the launch file its pane would run, which it removes. */
@@ -89,6 +92,121 @@ test("opening reports what the view should do without touching the terminal", as
     kind: "notice",
     text: "this Claude cloud session has no verified link",
   });
+});
+
+test("starts and session actions cross the transport with their original arguments", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-device-"));
+  const transport = join(root, "transport.ts");
+  const calls = join(root, "calls");
+  const broken = join(root, "broken");
+  const config = join(root, "kiln");
+  const server = `kiln-device-${process.pid}`;
+  const previous = Bun.env.KILN_TMUX_SERVER;
+  Bun.env.KILN_TMUX_SERVER = server;
+  try {
+    mkdirSync(config);
+    writeFileSync(
+      transport,
+      `import { appendFileSync, existsSync } from "node:fs";
+const args = Bun.argv.slice(2);
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
+if (existsSync(${JSON.stringify(broken)})) {
+  console.error("device offline");
+  process.exit(9);
+}
+if (args[3] === "start" || args[3] === "resume") console.log(JSON.stringify({ terminal: "pi-child" }));
+if (args[3] === "msg") console.log(JSON.stringify({ name: "pi:child" }));
+if (args[3] === "attach") await Bun.sleep(30_000);
+`,
+    );
+    const remote = {
+      name: "compute",
+      device: "my-device",
+      paths: [root],
+      remoteRoot: "/root/cloud work",
+      transport: [process.execPath, transport],
+    };
+    const settings = { ...defaults, remotes: [remote] };
+    writeFileSync(
+      join(config, "config.toml"),
+      `[[remotes]]
+name = "${remote.name}"
+device = "${remote.device}"
+paths = ${JSON.stringify(remote.paths)}
+remote_root = "${remote.remoteRoot}"
+transport = ${JSON.stringify(remote.transport)}
+`,
+    );
+    const cwd = join(root, "repo's checkout");
+    const prompt = "--read 'my notes'\nthen answer";
+    const startArgs = ["start", "pi", "--dir=/root/cloud work/repo's checkout", "--json"];
+    const row: Session = {
+      agent: "pi",
+      place: { kind: "remote" },
+      cwd,
+      startedAt: 1,
+      remote: { device: remote, name: "pi:older", repository: "/root/cloud work/repo's checkout" },
+    };
+    const logged = () =>
+      readFileSync(calls, "utf8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    const command = (...args: string[]) => [remote.device, "--", "kiln", ...args];
+    const waitFor = async (args: string[]) => {
+      for (let i = 0; i < 100; i++) {
+        if (logged().some((entry) => JSON.stringify(entry) === JSON.stringify(args))) return;
+        await Bun.sleep(20);
+      }
+      expect(logged()).toContainEqual(args);
+    };
+    expect(await createSession("pi", cwd, settings)).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^remote-/),
+    });
+    await waitFor(command("attach", "--pane", "pi-child"));
+    expect(await startFromPhone("pi", cwd, prompt, settings, "team")).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^remote-/),
+    });
+    expect(await openSession(row, settings)).toMatchObject({ kind: "attach", name: expect.stringMatching(/^remote-/) });
+    await waitFor(command("attach", "pi:older"));
+    expect(await closeSession(row)).toBe(true);
+    expect(await resumeStopped({ ...row, lifecycle: "stopped" }, settings, prompt)).toMatchObject({
+      name: expect.stringMatching(/^remote-/),
+    });
+    const spawn = () =>
+      Bun.spawn([kiln, "msg", "spawn", "pi", "--dir", cwd, "--as", "@tester", "--json", "--", prompt], {
+        env: { ...Bun.env, XDG_CONFIG_HOME: root, XDG_STATE_HOME: root },
+        stdout: "pipe",
+        stderr: "pipe",
+        stdin: "ignore",
+      });
+    const child = spawn();
+    expect(await child.exited).toBe(0);
+    expect(await child.stdout.json()).toEqual({ name: "compute/pi:child", directory: cwd, parent: "@tester" });
+    expect(logged()).toEqual([
+      command(...startArgs),
+      command("attach", "--pane", "pi-child"),
+      command(...startArgs, "--account=team", `--prompt=${prompt}`, "--phone"),
+      command("attach", "pi:older"),
+      command("close", "pi:older"),
+      command("resume", "--json", `--prompt=${prompt}`, "--", "pi:older"),
+      command("msg", "spawn", "pi", "--json", "--dir=/root/cloud work/repo's checkout", "--as=@tester", "--", prompt),
+    ]);
+    writeFileSync(broken, "");
+    expect(existsSync(cwd)).toBe(false);
+    expect(await createSession("pi", cwd, settings)).toEqual({ kind: "notice", text: "compute: device offline" });
+    const failed = spawn();
+    expect(await failed.exited).toBe(2);
+    expect(await failed.stderr.text()).toContain("compute: device offline");
+    expect(await failed.stdout.text()).toBe("");
+  } finally {
+    killServer(server);
+    if (previous === undefined) delete Bun.env.KILN_TMUX_SERVER;
+    else Bun.env.KILN_TMUX_SERVER = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("opening a muse exec run resumes its conversation instead of attaching to its output pane", async () => {

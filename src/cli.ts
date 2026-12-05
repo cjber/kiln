@@ -4,6 +4,8 @@ import { loadSettings } from "./settings";
 import { cachedStatus } from "./status-cache";
 
 const usage = `usage: kiln            open the session list
+       kiln sessions --json       print this device's sessions as JSON
+       kiln start <agent> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json
        kiln status     print session counts (used by the in-session status bar)
        kiln resume <name...|--all> [--prompt TEXT]
                                   resume sessions a restart stopped, one at a time; no names lists them
@@ -40,6 +42,22 @@ const usage = `usage: kiln            open the session list
 export async function runCli(args: string[]): Promise<number | undefined> {
   const [command] = args;
   if (command === undefined) return undefined;
+  if (command === "sessions" || command === "start") {
+    try {
+      if (command === "start") {
+        const { runStartCli } = await import("./launcher");
+        return await runStartCli(args.slice(1));
+      }
+      if (args.length !== 2 || args[1] !== "--json") throw new Error("usage: kiln sessions --json");
+      loadSettings();
+      const { localSessionRows } = await import("./remote-sessions");
+      console.log(JSON.stringify(await localSessionRows()));
+      return 0;
+    } catch (error) {
+      console.error(`kiln: ${error instanceof Error ? error.message : `${command} failed`}`);
+      return 2;
+    }
+  }
   if (command === "skills") {
     try {
       const { runSkillsCli } = await import("./skills-cli");

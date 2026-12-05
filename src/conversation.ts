@@ -387,7 +387,7 @@ export const opencodeDatabase = () => join(dataHome(), "opencode", "opencode.db"
 /** The JSONL transcript a local Claude, Codex or Pi session writes, or undefined when it has none kiln can find. */
 export function transcriptFile(session: Session): { path: string; agent: "claude" | "codex" | "pi" } | undefined {
   const id = session.id;
-  if (!id || session.place.kind === "cloud") return undefined;
+  if (!id || session.remote || session.place.kind === "cloud") return undefined;
   // An id becomes part of a glob, so only the characters provider ids use are accepted.
   if (!/^[A-Za-z0-9_-]+$/.test(id)) return undefined;
   let path: string | undefined;
@@ -416,6 +416,7 @@ export function transcriptFile(session: Session): { path: string; agent: "claude
 
 /** How to read a session's conversation from what its agent writes to disk, or undefined when kiln cannot. */
 export function conversationReader(session: Session): ((cursor?: string) => Page) | undefined {
+  if (session.remote) return undefined;
   if (session.agent === "opencode") {
     if (!session.id || session.place.kind === "cloud" || !/^[A-Za-z0-9_-]+$/.test(session.id)) return undefined;
     const path = opencodeDatabase();

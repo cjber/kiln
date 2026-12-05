@@ -3,10 +3,11 @@ import { callerIdentity } from "./messages";
 import { pickSessions } from "./resume-cli";
 import { sessionTitle } from "./session-list";
 import { listSessions, sessionIdentity } from "./sessions";
+import { loadSettings } from "./settings";
 
 /** `kiln close`: what `x` does on a row, for every session named. No names lists the ones it can close. */
 export async function runCloseCli(names: string[]): Promise<number> {
-  const closable = (await listSessions({ kitty: false }, true)).filter(
+  const closable = (await listSessions({ kitty: false, remotes: loadSettings().remotes }, true)).filter(
     (session) => !("reason" in sessionAction(session)),
   );
   if (!names.length) {

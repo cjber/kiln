@@ -434,7 +434,7 @@ export function pullRequests({
      * opened itself is marked `opened`. With `lookUp` false it only reads the caches.
      */
     of(session: Session, lookUp = true): PullRequest[] {
-      if (!gh || session.place.kind === "cloud") return [];
+      if (!gh || session.remote || session.place.kind === "cloud") return [];
       const branchPr = ofBranch(session, lookUp);
       const mine = opened.of(session);
       const urls = [...new Set([...(branchPr ? [branchPr.url] : []), ...mine])];

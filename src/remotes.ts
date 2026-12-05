@@ -1,4 +1,5 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isFullName } from "./sessions";
 import type { Settings } from "./settings";
 
 export type Remote = {
@@ -10,6 +11,11 @@ export type Remote = {
 };
 
 export const nebulaTransport = ["nebula-ai", "devices", "ssh"];
+
+export function isRemoteName(name: string): boolean {
+  const slash = name.indexOf("/");
+  return slash > 0 && /^[\w.-]+$/.test(name.slice(0, slash)) && isFullName(name.slice(slash + 1));
+}
 
 export function remoteDirectory(settings: Settings, directory: string): { remote: Remote; cwd: string } | undefined {
   const cwd = resolve(directory);

@@ -117,5 +117,5 @@ remote_root = "/root/work"
   ]);
   expect(() => parseSettings(config.replace('"/work"', '"work"'))).toThrow("remotes.paths");
   expect(() => parseSettings(config.replace('["/work"]', '["/work", "/work/."]'))).toThrow("/work is listed twice");
-  expect(() => parseSettings(config + 'command = ["ssh"]')).toThrow('unknown setting "remotes.command"');
+  expect(() => parseSettings(`${config}command = ["ssh"]`)).toThrow('unknown setting "remotes.command"');
 });

@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as mailbox from "./mailbox";
@@ -161,6 +161,66 @@ test("a sandboxed child addresses its parent by full name without seeing the ses
     printed.mockRestore();
     if (outbox === undefined) delete Bun.env.KILN_OUTBOX;
     else Bun.env.KILN_OUTBOX = outbox;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("msg send forwards the original text to the remote mailbox once", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-msg-remote-"));
+  const transport = join(root, "transport.ts");
+  const record = join(root, "message.json");
+  writeFileSync(
+    transport,
+    `
+    const [record, ...args] = Bun.argv.slice(2);
+    await Bun.write(record, JSON.stringify({ args, text: await Bun.stdin.text() }));
+    console.log(JSON.stringify([{ to: "claude:shared", delivered: false, reason: "Claude is working" }]));
+  `,
+  );
+  const run: sessions.Session = {
+    agent: "claude",
+    id: "shared",
+    startedAt: 1,
+    cwd: "/root/projects",
+    place: { kind: "remote" },
+    remote: {
+      device: {
+        name: "work",
+        device: "device-one",
+        paths: ["/work"],
+        remoteRoot: "/root/projects",
+        transport: [process.execPath, transport, record],
+      },
+      name: "claude:shared",
+      repository: "/root/projects",
+    },
+  };
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = root;
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
+  const discovery = spyOn(sessions, "discovery").mockImplementation(() => async () => ({
+    sessions: [run],
+    problem: "",
+    stale: false,
+  }));
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const text = "--flag 'quoted value'\nnext line";
+    await runMsgCli(["send", "--json", "--", "work/claude:shared", text]);
+    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({
+      args: ["device-one", "--", "kiln", "msg", "send", "--json", "--", "claude:shared", "-"],
+      text,
+    });
+    expect(JSON.parse(String(printed.mock.calls[0]?.[0]))).toEqual([
+      { to: "work/claude:shared", delivered: false, reason: "on work: Claude is working" },
+    ]);
+    expect(mailbox.pending()).toEqual([]);
+  } finally {
+    hidden.mockRestore();
+    discovery.mockRestore();
+    printed.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
     rmSync(root, { recursive: true, force: true });
   }
 });

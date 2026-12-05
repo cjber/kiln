@@ -284,7 +284,29 @@ async function shoot(
                         }
                       : session,
                   )
-                : demo,
+                : name === "list"
+                  ? demo.map((session, index) =>
+                      index === 0
+                        ? {
+                            ...session,
+                            pid: undefined,
+                            cwd: "/srv/atlas",
+                            place: { kind: "remote" },
+                            remote: {
+                              device: {
+                                name: "cloud-dev",
+                                device: "dev",
+                                paths: [code("atlas")],
+                                remoteRoot: "/srv/atlas",
+                                transport: ["nebula-ai", "devices", "ssh"],
+                              },
+                              name: "claude:map-tiles",
+                              repository: "/srv/atlas",
+                            },
+                          }
+                        : session,
+                    )
+                  : demo,
           )
         }
       />
@@ -769,7 +791,7 @@ async function shootDashboard(): Promise<void> {
 }
 
 try {
-  await shoot("list", ["j"], ["Codex · fix/retry-backoff", "Fix retry backoff"]);
+  await shoot("list", ["j"], ["Codex · fix/retry-backoff", "[cloud-dev] Cache map tiles"]);
   await shoot("unavailable", [], ["status unavailable from provider"]);
   await shoot("archive", ["j", "x"], ["archive Codex in ~/code/atlas? y to confirm"]);
   await shoot("new", ["n", "l"], ["[Codex]", "h/l or j/k pick agent"]);

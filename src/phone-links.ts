@@ -24,6 +24,8 @@ export function claudeBridgeLink(
 
 /** `opencodeLink` gives a session's sign-in path on kiln's own address, once `kiln setup` has served OpenCode. */
 export function phoneHandoff(session: Session, codexHost?: string, opencodeLink?: (id: string) => string): Handoff {
+  if (session.remote)
+    return { reason: `Open this session on ${session.remote.device.name} from the kiln terminal list` };
   if (session.place.kind === "cloud") {
     return session.place.url
       ? { url: session.place.url, label: "Open task", exact: true }

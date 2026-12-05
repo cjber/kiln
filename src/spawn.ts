@@ -27,6 +27,7 @@ import { codexThreadId } from "./native-sessions";
 import { newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { forgetReads, readQuota } from "./quota";
+import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
 import { type Route, routed, routeNew, signIn } from "./routing";
 import {
   forget,
@@ -44,6 +45,7 @@ import {
   isFullName,
   listSessions,
   processStartedAt,
+  remoteIdentity,
   type Session,
   sessionIdentity,
 } from "./sessions";
@@ -131,7 +133,7 @@ export type SpawnCommand = SpawnOptions & {
 };
 
 /** Parse one spawn command; the prompt follows `--`, so a leading dash stays text. */
-export function spawnOptions(args: readonly string[], cwd = process.cwd()): SpawnCommand {
+export function spawnOptions(args: readonly string[], cwd = process.cwd(), settings?: Settings): SpawnCommand {
   const { values, positionals } = parseArgs({
     args: [...args],
     allowPositionals: true,
@@ -170,7 +172,8 @@ export function spawnOptions(args: readonly string[], cwd = process.cwd()): Spaw
   const expanded =
     requested === "~" ? homedir() : requested.startsWith("~/") ? resolve(homedir(), requested.slice(2)) : requested;
   const dir = resolve(cwd, expanded);
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error(`${dir} is not a directory`);
+  const onDevice = !resume && settings && remoteDirectory(settings, dir);
+  if (!onDevice && (!existsSync(dir) || !statSync(dir).isDirectory())) throw new Error(`${dir} is not a directory`);
   if (values.interactive && agent !== "claude") throw new Error("--interactive is supported for claude only");
   // OpenCode has no effort flag; its variants ride on the model name (`--model provider/model#variant`).
   if (values.effort !== undefined && agent === "opencode")
@@ -188,6 +191,43 @@ export function spawnOptions(args: readonly string[], cwd = process.cwd()): Spaw
     as: values.as,
     json: values.json,
   };
+}
+
+/** The device runs native spawn against its directory, agents and accounts. */
+export async function spawnRemoteAgent(
+  options: SpawnOptions,
+  { remote, cwd }: { remote: Remote; cwd: string },
+  peer?: string,
+): Promise<string> {
+  const output = await runRemote(
+    remote,
+    [
+      "msg",
+      "spawn",
+      options.agent,
+      "--json",
+      `--dir=${cwd}`,
+      ...(options.title === undefined ? [] : [`--title=${options.title}`]),
+      ...(options.model === undefined ? [] : [`--model=${options.model}`]),
+      ...(options.effort === undefined ? [] : [`--effort=${options.effort}`]),
+      ...(options.account === undefined ? [] : [`--account=${options.account}`]),
+      ...(options.interactive ? ["--interactive"] : []),
+      ...(peer === undefined ? [] : [`--as=${peer}`]),
+      "--",
+      options.prompt,
+    ],
+    { timeout: 120_000 },
+  );
+  const value: unknown = JSON.parse(output);
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("name" in value) ||
+    typeof value.name !== "string" ||
+    !value.name.startsWith(`${options.agent}:`)
+  )
+    throw new Error("remote kiln returned no child session name");
+  return remoteIdentity(remote.name, value.name);
 }
 
 /** Each agent's own flag for a reasoning effort; OpenCode takes none, so {@link spawnOptions} refuses it there. */
@@ -467,17 +507,18 @@ function drainOutbox(box: string, from: string, sessions: readonly Session[] | u
     }
     if (typeof message.to === "string" && typeof message.body === "string") {
       let [sender, to, body] = [from, message.to, message.body];
+      const full = isFullName(message.to) || isRemoteName(message.to);
       // Without discovery only a full name or a peer can be addressed; any other waits in the outbox for a pass that has
       // it. A peer is a mailbox, never a session, so its name is posted as given.
       if (!sessions) {
-        if (!isFullName(message.to) && !isPeer(message.to)) continue;
+        if (!full && !isPeer(message.to)) continue;
       } else if (!isPeer(message.to))
         try {
           to = sessionIdentity(findRecipient(sessions, message.to));
         } catch (error) {
           // A full name waits in the mailbox for a session that is not running now. Any other name finds no one, and the
           // child was told only that it was queued, so it hears back why the message went nowhere.
-          if (!isFullName(message.to))
+          if (!full)
             [sender, to, body] = notice(
               from,
               message.to,
@@ -542,7 +583,7 @@ async function relayOutbox(boxes: readonly string[], from: string): Promise<bool
   let sessions: Session[] | undefined;
   try {
     // Only a whole list: a name that a failed listing left out would be called unknown to the child that sent to it.
-    sessions = await listSessions({ kitty: false }, false, true);
+    sessions = await listSessions({ kitty: false, remotes: loadSettings().remotes }, false, true);
   } catch {
     // The messages stay in the outbox for the next pass.
   }
@@ -1085,7 +1126,7 @@ export async function reportSpawnExit(name: string, _child: string, parent: stri
   const boxes = paneOutboxes(name, run);
   if (parent || reported.parent || boxes.some((box) => outboxFiles(box).length > 0)) {
     try {
-      recipients = await listSessions({ kitty: false });
+      recipients = await listSessions({ kitty: false, remotes: loadSettings().remotes });
     } catch {
       // An unavailable discovery source must not prevent an offline mailbox report.
       recipients = undefined;

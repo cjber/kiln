@@ -223,7 +223,7 @@ export function App({
   const countChanges = useCallback((sessions: readonly Session[]) => {
     const roots = new Set<string>();
     for (const session of sessions) {
-      const root = checkout(sessionDirectory(session));
+      const root = session.remote ? undefined : checkout(sessionDirectory(session));
       if (root) roots.add(root);
     }
     for (const [root, entry] of changeCache.current)
@@ -315,12 +315,13 @@ export function App({
     );
     const foundPrs = new Map<string, PullRequest[]>();
     for (const session of found.sessions) {
-      const list = prs.of(session);
+      const list = session.remote ? [] : prs.of(session);
       if (list.length) foundPrs.set(sessionIdentity(session), list);
     }
-    if (!found.stale) prs.sweep();
+    const nativeStale = found.native?.stale ?? found.stale;
+    if (!nativeStale) prs.sweep();
     setPulls(foundPrs);
-    if (!found.stale) {
+    if (!nativeStale) {
       notifyNative(found.sessions, getSettings().notifications);
       // Fixture sessions in tests are not real recipients, nor panes to restart.
       if (!loadSessions) {
@@ -559,13 +560,14 @@ export function App({
       return setMode("confirm");
     }
     if (key.name === "s" && key.shift) {
-      const cwd = current && current.place.kind !== "cloud" ? current.cwd : process.cwd();
+      const cwd = current && !current.remote && current.place.kind !== "cloud" ? current.cwd : process.cwd();
       const root = Bun.spawnSync(["git", "-C", cwd, "rev-parse", "--show-toplevel"], { stderr: "ignore" });
       return setSkillsProject(root.exitCode === 0 ? root.stdout.toString().trim() : cwd);
     }
     if (key.name === "s") return void editSettings();
     if ((key.name === "e" || key.name === "f") && current) {
-      if (!current.id || current.place.kind === "cloud") return setNotice("kiln cannot read this session's edits");
+      if (!current.id || current.remote || current.place.kind === "cloud")
+        return setNotice("kiln cannot read this session's edits");
       return setReviewing({ session: current, follow: key.name === "f" });
     }
     if (key.name === "n") {
@@ -632,13 +634,13 @@ export function App({
   const needsInput = sessions.filter((session) => session.activity === "waiting").length;
   const header = headerLine(width - 2, sessions.length, order, needsInput, filter);
   const detailLine = (session: Session, key: string) => {
-    const root = checkout(sessionDirectory(session));
+    const root = session.remote ? undefined : checkout(sessionDirectory(session));
     return sessionDetail(session, {
       prs: pulls.get(key),
       changes: root ? changes.get(root) : undefined,
       // Only an expanded row reads its transcript, and only what was appended since the last read.
       edited:
-        session.id && session.place.kind !== "cloud"
+        session.id && !session.remote && session.place.kind !== "cloud"
           ? new Set(edits.of(session).edits.map((edit) => edit.file)).size
           : 0,
     });
@@ -786,7 +788,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
     case "normal": {
       const close = action && "verb" in action ? `x ${action.verb}` : undefined;
       // The same test the `e` key makes: only a local session with a transcript has edits to read.
-      const edits = current?.id && current.place.kind !== "cloud" ? "e edits" : undefined;
+      const edits = current?.id && !current.remote && current.place.kind !== "cloud" ? "e edits" : undefined;
       const shown = [
         current && "j/k move",
         current && "enter open",
