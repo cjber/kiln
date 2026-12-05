@@ -314,6 +314,45 @@ for (const status of [1, 0]) {
   }, 40_000);
 }
 
+test("a Codex spawn that exits before tmux reads its pane as dead still fails with the reason (#418)", async () => {
+  const saved = { state: Bun.env.XDG_STATE_HOME, config: Bun.env.XDG_CONFIG_HOME, codex: Bun.env.CODEX_HOME };
+  const root = join(paneDir, "codex-unread-exit");
+  mkdirSync(join(root, "config", "kiln"), { recursive: true });
+  const codex = join(root, "codex.sh");
+  writeFileSync(codex, "#!/bin/sh\necho 'Not inside a trusted directory.'\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(root, "config", "kiln", "config.toml"), `[agents]\ncodex = [${JSON.stringify(codex)}]\n`);
+  Bun.env.XDG_STATE_HOME = join(root, "state");
+  Bun.env.XDG_CONFIG_HOME = join(root, "config");
+  Bun.env.CODEX_HOME = join(root, "codex");
+  // The first pane read after the process exits comes before tmux has handled its exit, as a loaded machine can order
+  // them: the kernel says the process is gone while tmux still shows its pane running.
+  const spawn = Bun.spawnSync;
+  let lagged = false;
+  const spy = spyOn(Bun, "spawnSync").mockImplementation(((command: string[], options?: object) => {
+    const result = spawn(command, options);
+    const read = command.some((part) => String(part).startsWith("#{pane_dead} ")) ? result.stdout.toString() : "";
+    if (lagged || !/^1 /.test(read)) return result;
+    lagged = true;
+    return { ...result, exitCode: result.exitCode, stdout: Buffer.from(read.replace(/^1 \S* \S* /, "0   ")) };
+  }) as typeof Bun.spawnSync);
+  try {
+    await expect(spawnAgent({ agent: "codex", dir: root, prompt: "go" }, "claude:parent")).rejects.toThrow(
+      "Codex exited with status 0 before it started:\nNot inside a trusted directory.",
+    );
+    expect(lagged).toBe(true);
+  } finally {
+    spy.mockRestore();
+    for (const [key, value] of [
+      ["XDG_STATE_HOME", saved.state],
+      ["XDG_CONFIG_HOME", saved.config],
+      ["CODEX_HOME", saved.codex],
+    ] as const) {
+      if (value === undefined) delete Bun.env[key];
+      else Bun.env[key] = value;
+    }
+  }
+}, 40_000);
+
 test("an exit hook quotes its command for tmux and a report names the reason", () => {
   expect(exitHook(["/home/me/bin/kiln", "msg", "exit", "claude-1", "claude:child", "claude:parent"])).toBe(
     'run-shell -b "/home/me/bin/kiln msg exit claude-1 claude:child claude:parent"',

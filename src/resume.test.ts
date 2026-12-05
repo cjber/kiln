@@ -189,7 +189,8 @@ test("a pane respawned after a watcher reads it running is left kept for its new
 
 test("a pane respawned after a watcher reads its exit is left running", async () => {
   expect(start("respawned-exit", dir, ["sh", "-c", "echo old; exit 3"], "respawned exit", true)).toBe(true);
-  const replaced = respawnAfterRead("respawned-exit", (read) => /^1 \d/.test(read));
+  // The first read of the pane as dead: tmux may not have its status yet, which the watcher then reads from the kernel.
+  const replaced = respawnAfterRead("respawned-exit", (read) => read.startsWith("1 "));
   try {
     expect(await survives("respawned-exit", 2_000, 50)).toBe(true);
   } finally {
