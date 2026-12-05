@@ -83,7 +83,9 @@ test("a GitHub image is fetched through gh, trying each split for a branch with 
     "repos/me/app/contents/feature/docs/a.png?ref=cb",
     "repos/me/app/contents/docs/a.png?ref=cb%2Ffeature",
   ]);
-  expect(await githubBytes("https://github.com/me/app/blob/%ZZ/a.png", async () => new Uint8Array([1]))).toBeUndefined();
+  expect(
+    await githubBytes("https://github.com/me/app/blob/%ZZ/a.png", async () => new Uint8Array([1])),
+  ).toBeUndefined();
   expect(calls[0]?.slice(0, 3)).toEqual(["api", "-H", "Accept: application/vnd.github.raw"]);
 });
 
