@@ -9,7 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
-- **See an agent's images and sent files on the phone.** A session's conversation in the Android app shows the images it names under the message or tool call: files Claude sends with `SendUserFile`, absolute image paths in messages, tool calls and their output, and Markdown images. Tap one to view it full screen; a sent file that is not an image gets a Save card. Images on the computer, and GitHub file links such as a private repository's `blob/...?raw=true`, come through the phone server, which fetches GitHub files with the computer's own `gh` login and downscales every image to 2048 pixels before sending it. The server sends only files the session's own conversation names. Closes #414.
+- **See an agent's images and sent files on the phone.** A session's conversation in the Android app shows the images it names under the message or tool call: files Claude sends with `SendUserFile`, absolute image paths in messages, tool calls and their output, and Markdown images. Tap one to view it full screen; a sent file that is not an image gets a Save card. Images on the computer, and GitHub file links such as a private repository's `blob/...?raw=true`, come through the phone server, which fetches GitHub files with the computer's own `gh` login and downscales every image to 2048 pixels before sending it. Other web images load when tapped. The server sends only files the session's own conversation names. Closes #414.
+
+## [0.38.0] - 2026-12-05
+
 - **Run sessions on a Nebula device.** Route directories to a device so new sessions run there and keep working when your computer turns off. The terminal list shows which device holds each session.
 
 ## [0.37.16] - 2026-12-05
