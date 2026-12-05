@@ -56,4 +56,16 @@ class MarkdownTest {
         assertEquals("Run a*b*c on bold and more, see docs and 2*3*4", text.text)
         assertEquals(1, text.getLinkAnnotations(0, text.length).size)
     }
+
+    @Test
+    fun imagesAreDroppedFromText() {
+        assertEquals(
+            "See  and docs",
+            inlineMarkdown("See ![shot](https://x.dev/a.png) and [docs](https://x.dev)").text,
+        )
+        assertEquals(
+            listOf(MarkdownBlock.Paragraph("after")),
+            parseMarkdown("![shot](/tmp/a.png)\n\nafter"),
+        )
+    }
 }

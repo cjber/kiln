@@ -125,4 +125,30 @@ class SessionViewTest {
         assertEquals(listOf("/r/a.ts", "/r/b.ts"), turns[0].files.map { it.file })
         assertEquals(true, turns[0].files[1].rewritten)
     }
+
+    @Test
+    fun filesAttachToTheirLineAndAResultAddsToItsCall() {
+        val page =
+            parseView(
+                """{$abilities,"reset":true,"cursor":"1:1","items":[
+                {"id":"a1","kind":"agent","text":"look",
+                 "files":[{"ref":"https://x.dev/a.png","name":"a.png","image":true,"via":"web"}]},
+                {"id":"t1","kind":"tool","tool":"Bash","text":"shoot",
+                 "files":[{"ref":"/s/1.png","name":"1.png","image":true,"via":"host"}]},
+                {"id":"r1","kind":"result","of":"t1","text":"ok",
+                 "files":[{"ref":"/s/1.png","name":"1.png","image":true,"via":"host"},
+                  {"ref":"/s/clip.mp4","name":"clip.mp4","image":false,"via":"host"}]}]}"""
+            )
+        assertEquals(
+            listOf(SharedFile("https://x.dev/a.png", "a.png", true, "web")),
+            page.lines[0].files,
+        )
+        assertEquals(
+            listOf(
+                SharedFile("/s/1.png", "1.png", true, "host"),
+                SharedFile("/s/clip.mp4", "clip.mp4", false, "host"),
+            ),
+            page.lines[1].files,
+        )
+    }
 }

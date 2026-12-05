@@ -66,7 +66,11 @@ data class Line(
     val error: Boolean = false,
     val at: Long = 0,
     val queued: Boolean = false,
+    val files: List<SharedFile> = emptyList(),
 )
+
+/** A file or image the agent shared; `via` is "host" (fetch through the phone server) or "web". */
+data class SharedFile(val ref: String, val name: String, val image: Boolean, val via: String)
 
 /**
  * What the session view can do: `reply` refuses an unreachable session, while `inbox` explains a
@@ -122,16 +126,27 @@ fun parseView(text: String, held: List<Line> = emptyList()): ViewPage {
         val item = items.getJSONObject(index)
         val id = item.getString("id")
         val body = item.optString("text")
+        val files = parseFiles(item)
         when (item.getString("kind")) {
-            "you" -> lines += Line(id, ItemKind.YOU, body, at = item.optLong("at"))
-            "agent" -> lines += Line(id, ItemKind.AGENT, body)
-            "notice" -> lines += Line(id, ItemKind.NOTICE, body)
-            "tool" -> lines += Line(id, ItemKind.TOOL, body, tool = item.optString("tool"))
+            "you" -> lines += Line(id, ItemKind.YOU, body, at = item.optLong("at"), files = files)
+            "agent" -> lines += Line(id, ItemKind.AGENT, body, files = files)
+            "notice" -> lines += Line(id, ItemKind.NOTICE, body, files = files)
+            "tool" ->
+                lines += Line(id, ItemKind.TOOL, body, tool = item.optString("tool"), files = files)
             "result" -> {
                 val of = item.optString("of")
                 val at = lines.indexOfLast { it.kind == ItemKind.TOOL && it.id == of }
                 if (at >= 0)
-                    lines[at] = lines[at].copy(result = body, error = item.optBoolean("error"))
+                    lines[at] =
+                        lines[at].copy(
+                            result = body,
+                            error = item.optBoolean("error"),
+                            files =
+                                lines[at].files +
+                                    files.filter { new ->
+                                        lines[at].files.none { it.ref == new.ref }
+                                    },
+                        )
             }
         }
     }
@@ -162,6 +177,16 @@ fun parseView(text: String, held: List<Line> = emptyList()): ViewPage {
         if (json.isNull("waiting") || lines.none { it.queued }) null else json.getString("waiting"),
     )
 }
+
+private fun parseFiles(item: JSONObject): List<SharedFile> =
+    item.optJSONArray("files")?.objects()?.map {
+        SharedFile(
+            it.getString("ref"),
+            it.optString("name"),
+            it.optBoolean("image"),
+            it.optString("via"),
+        )
+    } ?: emptyList()
 
 private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
@@ -253,11 +278,31 @@ class SessionClient(
     private val base =
         "${httpsOrigin(host.origin)}/v1/sessions/${URLEncoder.encode(session, "UTF-8").replace("+", "%20")}"
 
-    private fun call(request: Request.Builder, through: OkHttpClient = client): Pair<Int, String> =
+    private fun fetch(
+        request: Request.Builder,
+        through: OkHttpClient = client,
+    ): Pair<Int, ByteArray> =
         through
             .newCall(request.header("Authorization", "Bearer ${host.token}").build())
             .execute()
-            .use { it.code to it.body!!.string() }
+            .use { it.code to it.body!!.bytes() }
+
+    private fun call(request: Request.Builder, through: OkHttpClient = client) =
+        fetch(request, through).let { (code, body) -> code to body.decodeToString() }
+
+    /**
+     * An image arrives already downscaled; any other file is raw bytes, so it gets the long
+     * timeout.
+     */
+    /** A cache key for a host file: two paired computers can each have a file at the same path. */
+    fun fileKey(ref: String) = "${host.origin}\n$ref"
+
+    fun file(ref: String): Pair<Int, ByteArray> =
+        fetch(
+            Request.Builder()
+                .url("$base/file?ref=${URLEncoder.encode(ref, "UTF-8").replace("+", "%20")}"),
+            client.newBuilder().callTimeout(2, TimeUnit.MINUTES).build(),
+        )
 
     fun view(cursor: String): Pair<Int, String> =
         call(
@@ -301,7 +346,7 @@ class SessionClient(
         )
 }
 
-private fun errorText(code: Int, body: String): String =
+internal fun errorText(code: Int, body: String): String =
     try {
         JSONObject(body).getString("error")
     } catch (_: Exception) {
@@ -463,7 +508,7 @@ fun SessionView(host: Host, row: Row, foreground: Boolean, back: () -> Unit, det
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(lines, key = { it.id }) { line -> ConversationLine(line) }
+                    items(lines, key = { it.id }) { line -> ConversationLine(line, client) }
                 }
             }
         val stored = attachments.mapNotNull { it.path }
@@ -651,7 +696,15 @@ private fun EditsList(turns: List<EditTurn>?, modifier: Modifier) {
 }
 
 @Composable
-private fun ConversationLine(line: Line) {
+private fun ConversationLine(line: Line, client: SessionClient) {
+    Column {
+        ConversationText(line)
+        if (line.files.isNotEmpty()) SharedFiles(line.files, client)
+    }
+}
+
+@Composable
+private fun ConversationText(line: Line) {
     val mono = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
     when (line.kind) {
         ItemKind.YOU ->

@@ -43,6 +43,9 @@ sealed interface MarkdownBlock {
     data object Rule : MarkdownBlock
 }
 
+/** Images arrive as files on their line, so the text drops the syntax. */
+private val image = Regex("""!\[[^\]]*]\([^)]*\)""")
+
 private val heading = Regex("^(#{1,6})\\s+(.*)$")
 private val bullet = Regex("^(\\s*)[-*+]\\s+(.*)$")
 private val numbered = Regex("^(\\s*)(\\d{1,3})[.)]\\s+(.*)$")
@@ -54,7 +57,8 @@ fun parseMarkdown(source: String): List<MarkdownBlock> {
     val lines = source.replace("\r\n", "\n").split("\n")
     val paragraph = mutableListOf<String>()
     fun flush() {
-        if (paragraph.isNotEmpty()) blocks += MarkdownBlock.Paragraph(paragraph.joinToString(" "))
+        if (paragraph.isNotEmpty() && !image.replace(paragraph.joinToString(" "), "").isBlank())
+            blocks += MarkdownBlock.Paragraph(paragraph.joinToString(" "))
         paragraph.clear()
     }
     var index = 0
@@ -147,8 +151,9 @@ private val inline =
 fun inlineMarkdown(text: String, code: Color = Tui.peach, link: Color = Tui.teal): AnnotatedString =
     buildAnnotatedString {
         var at = 0
-        for (match in inline.findAll(text)) {
-            append(text.substring(at, match.range.first))
+        val plain = image.replace(text, "")
+        for (match in inline.findAll(plain)) {
+            append(plain.substring(at, match.range.first))
             val groups = match.groupValues
             when {
                 groups[1].isNotEmpty() ->
@@ -172,7 +177,7 @@ fun inlineMarkdown(text: String, code: Color = Tui.peach, link: Color = Tui.teal
             }
             at = match.range.last + 1
         }
-        append(text.substring(at))
+        append(plain.substring(at))
     }
 
 @Composable
