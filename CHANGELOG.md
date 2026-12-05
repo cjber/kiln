@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **A spawned Codex or agy child that quits before it starts always fails the spawn.** On a loaded machine, `kiln msg spawn` could print an id for a child that had already exited, because tmux had not yet noticed the exit; it now waits for tmux to read the exit and fails with the child's reason.
+
 ## [0.39.0] - 2026-12-05
 
 - **See an agent's images and sent files on the phone.** A session's conversation in the Android app shows the images it names under the message or tool call: files Claude sends with `SendUserFile`, absolute image paths in messages, tool calls and their output, and Markdown images. Tap one to view it full screen; a sent file that is not an image gets a Save card. Images on the computer, and GitHub file links such as a private repository's `blob/...?raw=true`, come through the phone server, which fetches GitHub files with the computer's own `gh` login and downscales every image to 2048 pixels before sending it. Other web images load when tapped. The server sends only files the session's own conversation names. Closes #414.
