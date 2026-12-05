@@ -10,7 +10,10 @@ export type SharedFile = { ref: string; name: string; image: boolean; via: "host
 const imageName = /\.(?:png|jpe?g|webp|gif)$/i;
 /** An absolute image path written in text; the character before it keeps a URL's path from matching. */
 const imagePath = /(?<![\w.~:/-])\/[^\s'"`<>()[\]{}|,;*]+\.(?:png|jpe?g|webp|gif)\b/gi;
-const markdownImage = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
+/** What `imagePath` runs over: one run of path characters at a time, and none longer than a path. */
+const pathRun = /(?<![^\s'"`<>()[\]{}|,;*])[^\s'"`<>()[\]{}|,;*]{1,1024}(?![^\s'"`<>()[\]{}|,;*])/g;
+// Bounded runs keep a long blob of text (a minified file, base64) from taking quadratic time to scan.
+const markdownImage = /!\[[^\]]{0,1024}\]\(\s{0,64}<?([^)\s>]{1,2048})>?(?:\s+"[^"]{0,1024}")?\s{0,64}\)/g;
 const githubName = /^[A-Za-z0-9_.-]+$/;
 
 /** A file in a GitHub repository named by a URL: its owner, repository, and the ref and path segments after them. */
@@ -54,7 +57,9 @@ export function sharedFile(ref: string, sent = false): SharedFile | undefined {
   }
   // A file the agent sends is on this computer; only a Markdown image may be a URL.
   if (sent || !ref.startsWith("https://")) return undefined;
-  const name = fileName(new URL(ref).pathname) || "image";
+  const url = URL.parse(ref);
+  if (!url) return undefined;
+  const name = fileName(url.pathname) || "image";
   return { ref, name, image: true, via: githubFile(ref) ? "host" : "web" };
 }
 
@@ -62,7 +67,7 @@ export function sharedFile(ref: string, sent = false): SharedFile | undefined {
 export function textFiles(text: string): SharedFile[] {
   const refs = [
     ...[...text.matchAll(markdownImage)].map((match) => match[1] ?? ""),
-    ...[...text.matchAll(imagePath)].map((match) => match[0]),
+    ...[...text.matchAll(pathRun)].flatMap((run) => [...run[0].matchAll(imagePath)].map((match) => match[0])),
   ];
   return unique(refs.flatMap((ref) => sharedFile(ref) ?? []));
 }
@@ -150,7 +155,12 @@ export async function githubBytes(url: string, run: Run = gh): Promise<Uint8Arra
   const file = githubFile(url);
   if (!file) return undefined;
   for (let split = 1; split < file.rest.length && split <= 4; split++) {
-    const ref = decodeURIComponent(file.rest.slice(0, split).join("/"));
+    let ref: string;
+    try {
+      ref = decodeURIComponent(file.rest.slice(0, split).join("/"));
+    } catch {
+      return undefined;
+    }
     const path = file.rest.slice(split).join("/");
     const bytes = await run([
       "api",

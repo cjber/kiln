@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import java.io.OutputStream
 import java.net.URLEncoder
 import java.text.DateFormat
 import java.util.Date
@@ -290,19 +291,33 @@ class SessionClient(
     private fun call(request: Request.Builder, through: OkHttpClient = client) =
         fetch(request, through).let { (code, body) -> code to body.decodeToString() }
 
-    /**
-     * An image arrives already downscaled; any other file is raw bytes, so it gets the long
-     * timeout.
-     */
     /** A cache key for a host file: two paired computers can each have a file at the same path. */
     fun fileKey(ref: String) = "${host.origin}\n$ref"
 
-    fun file(ref: String): Pair<Int, ByteArray> =
-        fetch(
-            Request.Builder()
-                .url("$base/file?ref=${URLEncoder.encode(ref, "UTF-8").replace("+", "%20")}"),
-            client.newBuilder().callTimeout(2, TimeUnit.MINUTES).build(),
-        )
+    private fun fileRequest(ref: String) =
+        Request.Builder()
+            .url("$base/file?ref=${URLEncoder.encode(ref, "UTF-8").replace("+", "%20")}")
+
+    /** A host image, which the server has already downscaled. */
+    fun image(ref: String): Pair<Int, ByteArray> = fetch(fileRequest(ref))
+
+    /**
+     * Streams a sent file into [open]'s stream, so a large one never sits whole in memory: null
+     * once saved, else why not.
+     */
+    fun save(ref: String, open: () -> OutputStream?): String? =
+        client
+            .newBuilder()
+            .callTimeout(5, TimeUnit.MINUTES)
+            .build()
+            .newCall(fileRequest(ref).header("Authorization", "Bearer ${host.token}").build())
+            .execute()
+            .use { response ->
+                if (response.code != 200) return errorText(response.code, response.body!!.string())
+                val out = open() ?: return "Could not write it"
+                out.use { response.body!!.byteStream().copyTo(it) }
+                null
+            }
 
     fun view(cursor: String): Pair<Int, String> =
         call(

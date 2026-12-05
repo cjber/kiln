@@ -31,6 +31,15 @@ test("text names Markdown images and absolute image paths, never a URL's path or
   ]);
 });
 
+test("a URL that does not parse names nothing, and a long blob of text scans in linear time", () => {
+  expect(textFiles("![x](https://[bad) ![y](https://%zz/a.png) ![z](https://) /home/me/a.png")).toEqual([
+    { ref: "/home/me/a.png", name: "a.png", image: true, via: "host" },
+  ]);
+  const started = performance.now();
+  textFiles(`${"+/a".repeat(200_000)} ${"![".repeat(100_000)}`);
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
 test("a sent file may be any type, but only a full path on this computer", () => {
   expect(sentFiles({ files: ["/tmp/report.md", "/tmp/shot.webp", "relative.png", "https://x.dev/a.png", 3] })).toEqual([
     { ref: "/tmp/report.md", name: "report.md", image: false, via: "host" },
@@ -74,6 +83,7 @@ test("a GitHub image is fetched through gh, trying each split for a branch with 
     "repos/me/app/contents/feature/docs/a.png?ref=cb",
     "repos/me/app/contents/docs/a.png?ref=cb%2Ffeature",
   ]);
+  expect(await githubBytes("https://github.com/me/app/blob/%ZZ/a.png", async () => new Uint8Array([1]))).toBeUndefined();
   expect(calls[0]?.slice(0, 3)).toEqual(["api", "-H", "Accept: application/vnd.github.raw"]);
 });
 

@@ -92,7 +92,7 @@ private fun loadImage(file: SharedFile, client: SessionClient): Bitmap {
             require(file.ref.startsWith("https://")) { "Only https images load" }
             readWeb(webClient, file.ref)
         } else {
-            val (code, body) = client.file(file.ref)
+            val (code, body) = client.image(file.ref)
             if (code != 200) error(errorText(code, body.decodeToString()))
             body
         }
@@ -121,8 +121,11 @@ fun SharedFiles(files: List<SharedFile>, client: SessionClient) {
 private fun Thumbnail(file: SharedFile, client: SessionClient, open: (Bitmap) -> Unit) {
     var bitmap by remember(file.ref) { mutableStateOf(cache.get(cacheKey(file, client))) }
     var failed by remember(file.ref) { mutableStateOf<String?>(null) }
-    LaunchedEffect(file.ref) {
-        if (bitmap != null) return@LaunchedEffect
+    // A web image waits for a tap: loading it unasked would tell any site the agent names that
+    // the line was read, and whatever the agent put in its URL.
+    var asked by remember(file.ref) { mutableStateOf(file.via != "web") }
+    LaunchedEffect(file.ref, asked) {
+        if (bitmap != null || !asked) return@LaunchedEffect
         try {
             bitmap = withContext(Dispatchers.IO) { loadImage(file, client) }
         } catch (e: CancellationException) {
@@ -150,11 +153,14 @@ private fun Thumbnail(file: SharedFile, client: SessionClient, open: (Bitmap) ->
                 .width(thumbHeight)
                 .clip(shape)
                 .background(Tui.bg2)
+                .clickable(enabled = !asked) { asked = true }
                 .padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                failed ?: "loading ${file.name}",
+                failed
+                    ?: if (asked) "loading ${file.name}"
+                    else "Tap to load ${file.name} from ${Uri.parse(file.ref).host}",
                 color = if (failed != null) Tui.red else Tui.comment,
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
             )
@@ -213,12 +219,8 @@ private fun FileCard(file: SharedFile, client: SessionClient) {
         status =
             try {
                 withContext(Dispatchers.IO) {
-                    val (code, body) = client.file(file.ref)
-                    if (code != 200) error(errorText(code, body.decodeToString()))
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(body) }
-                        ?: error("Could not write it")
-                }
-                "saved"
+                    client.save(file.ref) { context.contentResolver.openOutputStream(uri) }
+                } ?: "saved"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
