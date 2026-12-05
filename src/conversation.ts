@@ -44,6 +44,10 @@ function summary(input: Record<string, unknown>): string {
 
 const withFiles = <T extends Item>(item: T, files: SharedFile[]): T => (files.length ? { ...item, files } : item);
 
+/** A line of text someone wrote, with the images it names. */
+const said = (id: string, at: number | undefined, kind: "you" | "agent" | "notice", text: string): Item =>
+  withFiles({ id, at, kind, text: clip(text.trim()) }, textFiles(text));
+
 /** The files a tool call names: what a `SendUserFile` call sends, else image paths in any of its arguments. */
 const callFiles = (tool: string, input: Record<string, unknown>) =>
   tool === "SendUserFile"
@@ -92,9 +96,7 @@ export function recordItems(record: Record<string, unknown>): Item[] {
   if (record.type === "user") {
     if (typeof content === "string") {
       const kind = promptKind(record, content);
-      return kind && content.trim()
-        ? [withFiles({ id: uuid, at, kind, text: clip(content.trim()) }, textFiles(content))]
-        : [];
+      return kind && content.trim() ? [said(uuid, at, kind, content)] : [];
     }
     if (!Array.isArray(content)) return [];
     return content.flatMap((part, index): Item[] => {
@@ -111,9 +113,7 @@ export function recordItems(record: Record<string, unknown>): Item[] {
         ];
       if (part?.type === "text" && typeof part.text === "string" && part.text.trim()) {
         const kind = promptKind(record, part.text);
-        return kind
-          ? [withFiles({ id: `${uuid}:${index}`, at, kind, text: clip(part.text.trim()) }, textFiles(part.text))]
-          : [];
+        return kind ? [said(`${uuid}:${index}`, at, kind, part.text)] : [];
       }
       return [];
     });
@@ -121,9 +121,7 @@ export function recordItems(record: Record<string, unknown>): Item[] {
   if (record.type === "assistant" && Array.isArray(content))
     return content.flatMap((part, index): Item[] => {
       if (part?.type === "text" && typeof part.text === "string" && part.text.trim())
-        return [
-          withFiles({ id: `${uuid}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }, textFiles(part.text)),
-        ];
+        return [said(`${uuid}:${index}`, at, "agent", part.text)];
       if (part?.type === "tool_use" && typeof part.id === "string" && typeof part.name === "string")
         return [
           withFiles(
@@ -258,15 +256,11 @@ export function codexItems(record: Record<string, unknown>): Item[] {
       if (payload.role === "user")
         return texts(payload.content, "input_text")
           .filter((text) => text.trim() && !codexContext(text))
-          .map((text, index) =>
-            withFiles({ id: `${id}:${index}`, at, kind: "you", text: clip(text.trim()) }, textFiles(text)),
-          );
+          .map((text, index) => said(`${id}:${index}`, at, "you", text));
       if (payload.role === "assistant")
         return texts(payload.content, "output_text")
           .filter((text) => text.trim())
-          .map((text, index) =>
-            withFiles({ id: `${id}:${index}`, at, kind: "agent", text: clip(text.trim()) }, textFiles(text)),
-          );
+          .map((text, index) => said(`${id}:${index}`, at, "agent", text));
       return [];
     case "function_call": {
       if (!call || typeof payload.name !== "string") return [];
@@ -308,15 +302,11 @@ export function piItems(record: Record<string, unknown>): Item[] {
   if (message.role === "user")
     return texts(message.content, "text")
       .filter((text) => text.trim())
-      .map((text, index) =>
-        withFiles({ id: `${id}:${index}`, at, kind: "you", text: clip(text.trim()) }, textFiles(text)),
-      );
+      .map((text, index) => said(`${id}:${index}`, at, "you", text));
   if (message.role === "assistant" && Array.isArray(message.content))
     return message.content.flatMap((part, index): Item[] => {
       if (part?.type === "text" && typeof part.text === "string" && part.text.trim())
-        return [
-          withFiles({ id: `${id}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }, textFiles(part.text)),
-        ];
+        return [said(`${id}:${index}`, at, "agent", part.text)];
       if (part?.type === "toolCall" && typeof part.id === "string" && typeof part.name === "string")
         return [
           withFiles(
@@ -353,9 +343,7 @@ export function opencodeItems(id: string, type: string, data: Record<string, unk
   const content = Array.isArray(data.content) ? data.content : [];
   return content.flatMap((part, index): Item[] => {
     if (part?.type === "text" && typeof part.text === "string" && part.text.trim())
-      return [
-        withFiles({ id: `${id}:${index}`, at, kind: "agent", text: clip(part.text.trim()) }, textFiles(part.text)),
-      ];
+      return [said(`${id}:${index}`, at, "agent", part.text)];
     if (part?.type !== "tool" || typeof part.id !== "string" || typeof part.name !== "string") return [];
     const state = (part.state ?? {}) as {
       status?: string;
