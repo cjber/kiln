@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A headless OpenCode run on its own server shows working while it runs.** `opencode run --standalone` runs its turn in a private server, which OpenCode's background service does not list as active, so kiln showed the run `idle` mid-turn and a coordinator closing idle sessions closed a live worker. Kiln now also reads when the stored session's turn started and ended, so such a run is `working` until its turn ends. Closes #410.
+
 ## [0.37.15] - 2026-12-04
 
 ### Fixed

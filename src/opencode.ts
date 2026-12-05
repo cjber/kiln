@@ -11,7 +11,7 @@ export type OpencodeSession = {
   createdAt: number;
   updatedAt: number;
   activity?: Activity;
-  /** The service holds a turn for it; a stopped one, even one that failed, is history. */
+  /** A turn is open for it, in the service or in a private server; a stopped one, even one that failed, is history. */
   running: boolean;
   title?: string;
   parentId?: string;
@@ -85,7 +85,7 @@ type Info = {
   parentID?: string;
   title?: string;
   outcome?: string;
-  time: { created: number; updated: number; archived?: number };
+  time: { created: number; updated: number; archived?: number; busy?: number; idle?: number };
   location: { directory: string };
 };
 
@@ -173,8 +173,22 @@ export function matchHeadlessProcesses(
   return matched;
 }
 
+/**
+ * Whether the stored session has a turn in progress: OpenCode records when each turn starts (`busy`) and ends
+ * (`idle`). A turn held by a private server, such as `opencode run --standalone`, is not in the background
+ * service's active list, so this record is the only place it shows.
+ */
+export function turnOpen(time: Pick<Info["time"], "busy" | "idle">): boolean {
+  return time.busy !== undefined && (time.idle === undefined || time.busy > time.idle);
+}
+
 /** The service's own states, grouped; anything newer than this list shows as unknown rather than guessed. */
-export function opencodeActivity(active: Active | undefined, pending: boolean, outcome?: string): Activity | undefined {
+export function opencodeActivity(
+  active: Active | undefined,
+  pending: boolean,
+  outcome?: string,
+  open = false,
+): Activity | undefined {
   if (pending) return "waiting";
   if (active) {
     switch (active.type) {
@@ -184,6 +198,8 @@ export function opencodeActivity(active: Active | undefined, pending: boolean, o
         return undefined;
     }
   }
+  // A turn another server holds; the outcome is the previous turn's.
+  if (open) return "working";
   switch (outcome) {
     // A run that failed has stopped and needs you, the same as one asking a question.
     case "failed":
@@ -339,7 +355,8 @@ async function read(held: readonly string[]): Promise<OpencodeSession[]> {
     ).flat(),
   );
   return [...listed.data, ...fetched.filter((info): info is Info => info !== undefined)].flatMap((info) => {
-    const running = info.id in active.data;
+    const open = turnOpen(info.time);
+    const running = info.id in active.data || open;
     if (!opencodeShown(info.time.archived, running, info.time.updated) && !heldIds.has(info.id)) return [];
     return [
       {
@@ -347,7 +364,7 @@ async function read(held: readonly string[]): Promise<OpencodeSession[]> {
         cwd: info.location.directory,
         createdAt: info.time.created,
         updatedAt: info.time.updated,
-        activity: opencodeActivity(active.data[info.id], waiting.has(info.id), info.outcome),
+        activity: opencodeActivity(active.data[info.id], waiting.has(info.id), info.outcome, open),
         running,
         title: info.title,
         parentId: info.parentID,

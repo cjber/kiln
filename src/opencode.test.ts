@@ -245,6 +245,55 @@ test("a prompt outranks a running turn, and states kiln does not know stay unkno
   expect(opencodeActivity(undefined, false, "cancelled")).toBeUndefined();
 });
 
+test("a turn a private server holds is working, read from the stored session's own turn times", async () => {
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request) {
+      const url = new URL(request.url);
+      if (request.headers.get("Authorization") !== `Basic ${btoa("opencode:pw")}`)
+        return new Response("unauthorized", { status: 401 });
+      const session = (id: string, time: Record<string, number>, outcome?: string) => ({
+        id,
+        outcome,
+        time: { created: 1, updated: Date.now(), ...time },
+        location: { directory: "/repo" },
+      });
+      const routes: Record<string, unknown> = {
+        // `opencode run --standalone` runs its turn in its own server, so the background service holds none.
+        "/api/session/active": { data: {} },
+        "/api/session": {
+          data: [
+            session("ses_first", { busy: 10 }),
+            session("ses_again", { busy: 30, idle: 20 }, "succeeded"),
+            session("ses_stopped", { busy: 10, idle: 20 }, "interrupted"),
+            session("ses_new", {}),
+          ],
+        },
+      };
+      return url.pathname in routes ? Response.json(routes[url.pathname]) : new Response("missing", { status: 404 });
+    },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "kiln-opencode-"));
+  const state = Bun.env.XDG_STATE_HOME;
+  serviceFile(dir, { url: `http://127.0.0.1:${server.port}`, password: "pw" });
+  Bun.env.XDG_STATE_HOME = dir;
+  try {
+    const listing = await opencodeSessions();
+    expect(listing.sessions.map(({ id, activity, running }) => ({ id, activity, running }))).toEqual([
+      { id: "ses_first", activity: "working", running: true },
+      { id: "ses_again", activity: "working", running: true },
+      { id: "ses_stopped", activity: "idle", running: false },
+      { id: "ses_new", activity: "idle", running: false },
+    ]);
+  } finally {
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    server.stop(true);
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test("a closed conversation is history, unless it is still running and spending", () => {
   expect(opencodeShown(undefined, false)).toBe(true);
   expect(opencodeShown(undefined, true)).toBe(true);
