@@ -11,6 +11,8 @@ verbatim.
 
 - **Codex can continue work stopped by a Claude usage limit.** kiln first tries another Claude account. When none is available, Codex starts a new conversation with the Claude transcript as context. Claude account pins still apply.
 
+## [0.40.1] - 2026-12-06
+
 - **`kiln resume` lists sessions cut off when kiln's tmux server dies.** When the server was killed without a reboot, as an out-of-memory kill does, its sessions were taken as closed and dropped after two minutes. kiln now records which server each session ran in, and a session whose server is gone comes back stopped, as after a restart. A session someone quit before the server died stays closed, and one whose Claude conversation is gone is not offered.
 
 ## [0.40.0] - 2026-12-06
