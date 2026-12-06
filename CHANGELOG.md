@@ -9,6 +9,9 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.40.2] - 2026-12-06
+
+- **A session you quit stays closed on tmux 3.4 and other versions before 3.8.** kiln now hears the quit there too, so a tmux server that dies later does not offer the session again. With tmux before 3.8, a quit in the server's last session still goes unheard.
 - **Codex can continue work stopped by a Claude usage limit.** kiln first tries another Claude account. When none is available, Codex starts a new conversation with the Claude transcript as context. Claude account pins still apply.
 
 ## [0.40.1] - 2026-12-06
