@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -39,6 +39,11 @@ function claim(dir: string, id: string, at: number, step: "seen" | "moved" | "fa
     for (const entry of readdirSync(dir))
       if (entry.startsWith(`${id}.`) && Number(entry.split(".")[1]) < at) rmSync(join(dir, entry), { force: true });
   return true;
+}
+
+/** A watcher already claimed this live refusal, so an exit report must not start another continuation. */
+export function claimedLiveFailover(id: string, at: number): boolean {
+  return /^[A-Za-z0-9-]+$/.test(id) && existsSync(join(stateDir(), `${id}.${at}.moved`));
 }
 
 /** The reset time kept when this limit was first seen. */

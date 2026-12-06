@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { claimedLiveFailover } from "./account-failover";
 import { type Account, claudeHome, defaultAccount, expandHome } from "./accounts";
 import { agyConversationId } from "./agy";
 import { claudeConfigDir, findClaudeTranscript } from "./claude-inbox";
@@ -1332,6 +1333,7 @@ export async function moveToCodex(
   route: Route,
   settings: Settings,
 ): Promise<boolean> {
+  if (!exists(name) || ended(name)) return false;
   const record = spawnRecord(name);
   const handoff = codexHandoff(id, cwd, record?.brief);
   if (!handoff) return false;
@@ -1431,14 +1433,13 @@ async function restartOnNextAccount(
     const resume = conversation
       ? { id: record.id, codeMode: conversation.codeMode, title: conversation.title }
       : undefined;
+    const prompt = promptFor(resume !== undefined);
     const child = await startSpawn(
       {
         agent,
         dir: record.cwd,
         title: record.title,
-        prompt: switched
-          ? (codexHandoff(record.id, record.cwd, promptFor(false)) ?? promptFor(false))
-          : promptFor(resume !== undefined),
+        prompt: switched ? (codexHandoff(record.id, record.cwd, prompt) ?? prompt) : prompt,
         tried: switched ? undefined : tried,
         resume,
         // A child a person may be watching comes back the way it was started.
@@ -1512,6 +1513,13 @@ async function failOver(record: Saved, output: string | undefined, to: string): 
   const quota = await readQuota(now, settings.accounts, settings.agents.agy).catch(() => []);
   const hit = detectLimit(record, now, quota, output);
   if (!hit) return;
+  if (
+    record.agent === "claude" &&
+    record.interactive &&
+    hit.observedAt !== undefined &&
+    claimedLiveFailover(record.id, hit.observedAt)
+  )
+    return;
   // A limit that refuses one model leaves the rest of the account working, so only a whole-account limit spends it.
   if (hit.resetsAt !== undefined && spendsAccount(hit.limit)) {
     const window = hit.limit?.window;

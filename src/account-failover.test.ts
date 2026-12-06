@@ -6,9 +6,9 @@ import { availableAgain, failOverLimited, failoverNotice } from "./account-failo
 import type { QuotaAccount } from "./quota";
 import type { Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
-import { moveClaude } from "./spawn";
+import { moveClaude, moveToCodex } from "./spawn";
 import { spentUntil } from "./spent";
-import { respawn, start } from "./tmux";
+import { exists, respawn, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
 // A private tmux server, so these tests never touch the real sessions.
@@ -303,4 +303,38 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
     )[0]?.kind,
   ).toBe("stuck");
   expect(attempts).toEqual(["claude"]);
+});
+
+test("a live Codex continuation starts with the transcript and leaves Claude's pane available", async () => {
+  const id = "claude-transcript";
+  const name = "claude-original";
+  const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
+  mkdirSync(project, { recursive: true });
+  const transcript = join(project, `${id}.jsonl`);
+  writeFileSync(transcript, "");
+  const locks = join(root, "thread-writer-locks");
+  mkdirSync(locks, { recursive: true });
+  const received = join(root, "codex-prompt");
+  const command = join(root, "fake-codex");
+  writeFileSync(
+    command,
+    [
+      "#!/bin/sh",
+      'exec 3>"$1"',
+      'out="$2"',
+      "shift 2",
+      'for arg do prompt="$arg"; done',
+      'printf "%s" "$prompt" > "$out"',
+      "exec sleep 30",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+  const settings = {
+    ...defaults,
+    agents: { ...defaults.agents, codex: [command, join(locks, "abcd-1234.lock"), received] },
+  };
+  expect(await moveToCodex(name, id, root, { env: {} }, settings)).toBe(true);
+  expect(readFileSync(received, "utf8")).toContain(transcript);
+  expect(exists(name)).toBe(true);
 });
