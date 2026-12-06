@@ -7,18 +7,18 @@ import { claudeRecord } from "./claude-inbox";
 import { claudeUsageSince } from "./claude-usage";
 import { spendsAccount } from "./limit-scope";
 import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
-import { routeNew } from "./routing";
+import { routeAfterLimit, routeNew } from "./routing";
 import type { Session } from "./sessions";
 import type { Settings } from "./settings";
-import { claudeRefusedAt, headlessSpawn, moveClaude } from "./spawn";
+import { claudeRefusedAt, headlessSpawn, moveClaude, moveToCodex } from "./spawn";
 import { recordSpent } from "./spent";
 
 /** What became of a Claude session found stopped on its account's usage limit. */
 export type Failover =
-  | { kind: "moved"; session: Session; to: string }
+  | { kind: "moved"; session: Session; to: string; agent?: "codex" }
   /** No other account could take it; `reason` says when one has allowance again. */
   | { kind: "stuck"; session: Session; reason: string }
-  | { kind: "failed"; session: Session; to: string };
+  | { kind: "failed"; session: Session; to: string; agent?: "codex" };
 
 const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "failover");
 
@@ -69,8 +69,8 @@ async function accountLimitedUntil(
 let running = false;
 
 /**
- * Move each interactive Claude session that stopped on its account's usage limit to the account with the most
- * headroom, in its own pane and conversation. The limit comes from the session's transcript, with the reset time the
+ * Continue each interactive Claude session stopped on a usage limit on another Claude account in its own pane,
+ * or in a fresh Codex conversation when Claude has no other account available. The limit comes from the session's transcript, with the reset time the
  * provider gave, or for a run told to wrap up the one its account's usage first gives; once that time has passed, or
  * while that usage shows allowance left, its own account answers and it is left alone. A run told to wrap up is moved
  * only once Claude's own record says nothing of it runs. A headless spawn is left to its exit report, and a session
@@ -88,13 +88,14 @@ export async function failOverLimited(
   limitedUntil: typeof accountLimitedUntil = accountLimitedUntil,
   // The session's `activity` says whether it takes a prompt; only Claude's record says that nothing of it still runs.
   quiet: (pid: number) => boolean = (pid) => claudeRecord(pid).status === "idle",
+  moveCodex = moveToCodex,
 ): Promise<Failover[]> {
-  if (running || !settings.accounts.some((account) => account.agent === "claude")) return [];
+  if (running) return [];
   running = true;
   const events: Failover[] = [];
   try {
     for (const session of sessions) {
-      const { limited, id, account, place } = session;
+      const { limited, id, place, account } = session;
       if (session.agent !== "claude" || !limited) continue;
       if (!id || !/^[A-Za-z0-9-]+$/.test(id) || account === undefined) continue;
       if (place.kind !== "kiln" || headlessSpawn(place.name)) continue;
@@ -116,14 +117,14 @@ export async function failOverLimited(
         }
         forgetReads();
       }
-      let to: Awaited<ReturnType<typeof routeNew>>;
+      let next: Awaited<ReturnType<typeof routeAfterLimit>>;
       try {
-        to = await route("claude", settings, { skip: [account], now, cwd: session.cwd });
+        next = await routeAfterLimit("claude", settings, { skip: [account], now, cwd: session.cwd }, route);
       } catch (error) {
         if (first) events.push({ kind: "stuck", session, reason: error instanceof Error ? error.message : "" });
         continue;
       }
-      if (to.name === undefined || !claim(dir, id, limited.at, "moved")) continue;
+      if (!claim(dir, id, limited.at, "moved")) continue;
       // The listing can be seconds old, and a prompt typed since has put the conversation to work again. A wrapped-up
       // run still answers, so a restart must also wait for any background shell, agent or workflow it runs.
       const busy = limited.resetsAt === undefined && !(session.pid !== undefined && quiet(session.pid));
@@ -132,12 +133,16 @@ export async function failOverLimited(
         continue;
       }
       // A folder kiln never trusts for Claude, such as the home directory, cannot be restarted unattended.
-      const moved = await move(place.name, id, session.cwd, to, settings).catch(() => false);
-      if (moved) events.push({ kind: "moved", session, to: to.name });
+      const codex = next.agent === "codex";
+      const destination = { to: next.route.name ?? defaultAccount, ...(codex ? { agent: "codex" as const } : {}) };
+      const moved = await (codex ? moveCodex : move)(place.name, id, session.cwd, next.route, settings).catch(
+        () => false,
+      );
+      if (moved) events.push({ kind: "moved", session, ...destination });
       else {
         // A restart that failed is tried again on the next call, and reported once.
         rmSync(join(dir, `${id}.${limited.at}.moved`), { force: true });
-        if (claim(dir, id, limited.at, "failed")) events.push({ kind: "failed", session, to: to.name });
+        if (claim(dir, id, limited.at, "failed")) events.push({ kind: "failed", session, ...destination });
       }
     }
   } finally {
@@ -150,13 +155,14 @@ export async function failOverLimited(
 export function failoverNotice(event: Failover): string {
   const title = event.session.title || "A Claude session";
   const limit = event.session.limited?.limit?.label ?? "usage limit";
+  const destination = event.kind !== "stuck" && `${event.agent === "codex" ? "Codex" : "Claude"} account ${event.to}`;
   switch (event.kind) {
     case "moved":
-      return `${title} reached its ${limit} and moved to Claude account ${event.to}`;
+      return `${title} reached its ${limit} and moved to ${destination}`;
     case "stuck":
       return `${title} reached its ${limit}${event.reason ? `: ${event.reason}` : ""}`;
     case "failed":
-      return `${title} reached its ${limit} and could not be restarted on Claude account ${event.to}`;
+      return `${title} reached its ${limit} and could not be restarted on ${destination}`;
   }
 }
 

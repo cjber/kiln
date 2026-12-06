@@ -145,3 +145,26 @@ export async function routeNew(
     throw error;
   }
 }
+
+/** Keep Claude conversations on Claude while another account can take them. */
+export async function routeAfterLimit(
+  agent: Agent,
+  settings: Routing,
+  options: { skip: readonly string[]; now: number; cwd: string },
+  route = routeNew,
+): Promise<{ agent: Agent; route: Route }> {
+  try {
+    const next = await route(agent, settings, options);
+    if (!options.skip.includes(next.name ?? defaultAccount)) return { agent, route: next };
+    throw new Error(`no other ${agent} account is available`);
+  } catch (error) {
+    if (agent !== "claude" || pinFor(settings, agent, options.cwd)) throw error;
+    try {
+      return { agent: "codex", route: await route("codex", settings, { now: options.now, cwd: options.cwd }) };
+    } catch (codexError) {
+      throw new Error(
+        `${String(error instanceof Error ? error.message : error)}. Codex fallback unavailable: ${codexError instanceof Error ? codexError.message : String(codexError)}`,
+      );
+    }
+  }
+}

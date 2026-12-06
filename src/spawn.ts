@@ -15,7 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { type Account, claudeHome, defaultAccount, expandHome } from "./accounts";
 import { agyConversationId } from "./agy";
-import { claudeConfigDir } from "./claude-inbox";
+import { claudeConfigDir, findClaudeTranscript } from "./claude-inbox";
 import { claudeConfig, type LaunchOutcome, settleLaunch, trustClaudeWorkspace } from "./claude-trust";
 import { askClaude, claudeTokenHash, recordClaudeLoginFailure } from "./claude-usage";
 import { agentCommand, claudeCommand, promptArguments } from "./launcher";
@@ -29,7 +29,7 @@ import { newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { forgetReads, readQuota } from "./quota";
 import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
-import { type Route, routed, routeNew, signIn } from "./routing";
+import { type Route, routeAfterLimit, routed, routeNew, signIn } from "./routing";
 import {
   forget,
   recordClosed,
@@ -919,17 +919,28 @@ function watchInBackground(name: string, child: string, parent: string, run = ""
 
 /** Start a headless agent in kiln's tmux server and record the calling agent, if any, as its parent. Returns its kiln id. */
 export async function spawnAgent(options: SpawnOptions, parent?: string): Promise<string> {
-  const command = loadSettings().agents[options.agent];
+  return startSpawn(options, loadSettings(), parent);
+}
+
+async function startSpawn(
+  options: SpawnOptions,
+  settings: Settings,
+  parent?: string,
+  selectedRoute?: Route,
+): Promise<string> {
+  const command = settings.agents[options.agent];
   if (!command[0] || !Bun.which(command[0]))
     throw new Error(`${command[0] ?? agentName(options.agent)} is not on PATH`);
   const title = options.title ?? options.resume?.title ?? `${options.agent} · ${basename(options.dir)}`;
   // The account is chosen before anything starts: one at its limit is never picked, so a spawn can refuse here.
-  const route = await routeNew(options.agent, loadSettings(), {
-    requested: options.account,
-    skip: options.tried,
-    cwd: options.dir,
-    model: options.model,
-  });
+  const route =
+    selectedRoute ??
+    (await routeNew(options.agent, settings, {
+      requested: options.account,
+      skip: options.tried,
+      cwd: options.dir,
+      model: options.model,
+    }));
   const account = {
     account: route.name,
     brief: options.prompt,
@@ -953,11 +964,14 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
     const { env, writable, release } = outbox(name);
     // The exit hook names the pane; the record made below supplies the id once the thread exists.
     const hook = exitHook(exitReporter("exit", name, "", parent ?? ""));
-    if (
-      !start(
-        name,
-        options.dir,
-        headlessCommand(
+    const interactive = agent === "codex" && options.interactive;
+    const argv = interactive
+      ? [
+          ...command,
+          ...writable.flatMap((directory) => ["--add-dir", directory]),
+          ...promptArguments(agent, options.prompt),
+        ]
+      : headlessCommand(
           command,
           agent,
           "",
@@ -967,13 +981,8 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
           undefined,
           writable,
           options.effort,
-        ),
-        title,
-        false,
-        hook,
-        env,
-      )
-    ) {
+        );
+    if (!start(name, options.dir, argv, title, false, hook, env)) {
       release();
       throw new Error(`could not start ${agentName(agent)}: ${tmuxFailure()}`);
     }
@@ -1013,6 +1022,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
       pid,
       ...paneIdentity(name),
       pane: name,
+      interactive,
       ...account,
     });
     watchInBackground(name, "", parent ?? "");
@@ -1301,6 +1311,57 @@ export async function moveClaude(
   return true;
 }
 
+/** Give Codex the Claude transcript as context for a fresh conversation. */
+function codexHandoff(id: string, cwd: string, prompt?: string): string | undefined {
+  const transcript = findClaudeTranscript(id, cwd);
+  if (!prompt && !transcript) return undefined;
+  return [
+    prompt,
+    "The Claude session reached its usage limit. Continue its task from the existing work.",
+    transcript && `Read the relevant user and assistant messages in this Claude transcript for context: ${transcript}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** Start Codex in its own pane so the original Claude session remains available. */
+export async function moveToCodex(
+  name: string,
+  id: string,
+  cwd: string,
+  route: Route,
+  settings: Settings,
+): Promise<boolean> {
+  const record = spawnRecord(name);
+  const handoff = codexHandoff(id, cwd, record?.brief);
+  if (!handoff) return false;
+  const child = await startSpawn(
+    {
+      agent: "codex",
+      dir: cwd,
+      title: record?.title ?? claudeConversation(id)?.title,
+      prompt: handoff,
+      interactive: true,
+    },
+    settings,
+    record?.parent,
+    route,
+  );
+  if (record?.parent) {
+    try {
+      post(
+        spawnReportSender(`claude:${id}`),
+        record.parent,
+        `Child claude:${id} reached its usage limit and continued as ${child}.`,
+      );
+      await flush([]);
+    } catch {
+      // A report that could not be delivered does not undo the handoff.
+    }
+  }
+  return true;
+}
+
 /** When the Claude conversation `id` was refused on its usage limit, if nothing has been said to it since. */
 export const claudeRefusedAt = (id: string): number | undefined => claudeConversation(id)?.refusedAt;
 
@@ -1359,29 +1420,40 @@ async function restartOnNextAccount(
   const tried = [...(record.tried?.split(",").filter(Boolean) ?? []), record.account ?? defaultAccount];
   let report: string;
   try {
-    const route = await routeNew(record.agent, settings, { skip: tried, now, cwd: record.cwd });
-    const conversation = record.agent === "claude" ? claudeConversation(record.id) : undefined;
+    const options = { skip: tried, now, cwd: record.cwd };
+    const next =
+      now === undefined
+        ? { agent: record.agent, route: await routeNew(record.agent, settings, options) }
+        : await routeAfterLimit(record.agent, settings, { ...options, now });
+    const { agent, route } = next;
+    const switched = agent !== record.agent;
+    const conversation = agent === "claude" ? claudeConversation(record.id) : undefined;
     const resume = conversation
       ? { id: record.id, codeMode: conversation.codeMode, title: conversation.title }
       : undefined;
-    const child = await spawnAgent(
+    const child = await startSpawn(
       {
-        agent: record.agent,
+        agent,
         dir: record.cwd,
         title: record.title,
-        prompt: promptFor(resume !== undefined),
-        account: route.name,
-        tried,
+        prompt: switched
+          ? (codexHandoff(record.id, record.cwd, promptFor(false)) ?? promptFor(false))
+          : promptFor(resume !== undefined),
+        tried: switched ? undefined : tried,
         resume,
         // A child a person may be watching comes back the way it was started.
         interactive: record.interactive,
       },
+      settings,
       to || undefined,
+      route,
     );
-    report = `${stopped} Restarted on ${route.name ?? "its next account"} as ${child}: ${
+    report = `${stopped} Restarted on ${agentName(agent)} account ${route.name ?? defaultAccount} as ${child}: ${
       resume
         ? "the same conversation resumed, since Claude accounts share their transcripts"
-        : "a fresh run given the original brief and the child's last output, since this agent keeps conversations per account"
+        : switched
+          ? "a fresh Codex conversation given the original brief and the Claude handoff"
+          : "a fresh run given the original brief and the child's last output, since this agent keeps conversations per account"
     }.`;
   } catch (error) {
     report = `${stopped} It was not restarted: ${notRestarted(error)}`;
