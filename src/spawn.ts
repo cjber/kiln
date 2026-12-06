@@ -62,6 +62,7 @@ import {
   kiln,
   paneOutput,
   panePid,
+  paneServer,
   paneState,
   reapEnded,
   respawn,
@@ -676,6 +677,12 @@ export function exitHook(argv: readonly string[]): string {
   return `run-shell -b "${shellCommand(argv).replaceAll(/([\\"$`])/g, "\\$1")}"`;
 }
 
+/**
+ * The `pane-exited` hook of a session `start` opens without an exit hook. It tells the saved sessions that the pane's
+ * process exited while its server ran, which a server killed later cannot be read for. `start` expands its formats.
+ */
+export const closedHook = (): string => exitHook(exitReporter("closed", "#{pane_pid}", "#{pid}"));
+
 /** What a spawned child's exit report says, naming the child and the reason its process printed, if any. */
 export function exitMessage(
   child: string,
@@ -1002,6 +1009,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
       parent,
       startedAt,
       pid,
+      server: paneServer(name),
       pane: name,
       ...account,
     });
@@ -1110,7 +1118,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
     release();
     throw error;
   }
-  recordSpawn({ ...run, pid });
+  recordSpawn({ ...run, pid, server: paneServer(name) });
   watchInBackground(name, `${options.agent}:${id}`, parent ?? "", token);
   if (ended(name)) await reportSpawnExit(name, `${options.agent}:${id}`, parent ?? "", token);
   return `${options.agent}:${id}`;
@@ -1283,6 +1291,7 @@ export async function moveClaude(
     tried: tried.join(","),
     claudeHome: configDir ? expandHome(configDir) : claudeHome(),
     pid: await panePid(name),
+    server: paneServer(name),
   });
   watchInBackground(name, child, spawned.parent ?? "", token);
   return true;

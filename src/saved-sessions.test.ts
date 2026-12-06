@@ -1,12 +1,13 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   attachParents,
   forget,
   reconcile,
+  recordClosed,
   recordSpawn,
   rememberParents,
   reparent,
@@ -14,6 +15,7 @@ import {
   spawnRecord,
 } from "./saved-sessions";
 import type { Session } from "./sessions";
+import { killServer } from "./tmux-server";
 
 const running: Session = {
   agent: "claude",
@@ -263,6 +265,122 @@ test("a child handed to its grandparent keeps that parent, recorded or not", () 
   const unrecorded: Session = { ...running, id: "other" };
   reparent(unrecorded, grandparent, path);
   expect(attachParents([unrecorded], path)[0]?.spawnParent).toBe("claude:lead");
+});
+
+test("a session whose server died after its conversation was removed is not listed stopped (#424)", () => {
+  const server = 500;
+  const { saved } = reconcile(
+    [],
+    [running],
+    "boot-1",
+    0,
+    (pid) => pid === server,
+    () => 7,
+    () => true,
+    undefined,
+    undefined,
+    server,
+  );
+  // Resume would refuse a Claude conversation with no transcript, as the earlier-boot rows are checked.
+  const killed = reconcile(saved, [], "boot-1", 10_000_000, dead, unknown, () => false);
+  expect(killed.stopped).toEqual([]);
+  expect(reconcile(killed.saved, [], "boot-1", 20_000_000, dead, unknown, () => false).saved).toEqual([]);
+});
+
+test("a top-level spawn whose server dies before discovery reads it is listed stopped (#424)", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
+  const server = Bun.spawn(["sleep", "60"]);
+  const agent = Bun.spawn(["sleep", "60"]);
+  try {
+    recordSpawn(
+      {
+        agent: "codex",
+        id: "spawned",
+        cwd: "/repo",
+        startedAt: 1,
+        pid: agent.pid,
+        pane: "codex-spawned",
+        server: server.pid,
+      },
+      path,
+    );
+    server.kill("SIGKILL");
+    agent.kill("SIGHUP");
+    await Promise.all([server.exited, agent.exited]);
+    expect(restartStopped([], new Set(), path).map((session) => session.id)).toEqual(["spawned"]);
+  } finally {
+    for (const child of [server, agent]) child.kill();
+  }
+});
+
+test("a session quit before its server was killed stays closed, though no discovery saw it gone (#424)", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
+  const server = Bun.spawn(["sleep", "60"]);
+  const quit = Bun.spawn(["sleep", "60"]);
+  const cut = Bun.spawn(["sleep", "60"]);
+  try {
+    const listing = [
+      { ...running, agent: "codex" as const, pid: quit.pid },
+      { ...running, agent: "codex" as const, id: "b", pid: cut.pid },
+    ];
+    restartStopped(listing, new Set(["claude-1"]), path, server.pid);
+    quit.kill();
+    await quit.exited;
+    // Its pane's pane-exited hook reports the exit at once; the server is killed before any discovery runs.
+    recordClosed(quit.pid, server.pid, path);
+    server.kill("SIGKILL");
+    cut.kill("SIGHUP");
+    await Promise.all([server.exited, cut.exited]);
+    expect(restartStopped([], new Set(), path).map((session) => session.id)).toEqual(["b"]);
+  } finally {
+    for (const child of [server, quit, cut]) child.kill();
+  }
+});
+
+test("a session quit in its kiln pane is recorded closed by the pane's own hook (#424)", async () => {
+  const state = mkdtempSync(join(tmpdir(), "kiln-saved-"));
+  const path = join(state, "kiln", "sessions.sqlite");
+  const server = `kiln-closed-${process.pid}`;
+  const env = { ...Bun.env, KILN_TMUX_SERVER: server, XDG_STATE_HOME: state, TMUX: "", TMUX_PANE: "" };
+  const tmux = (...args: string[]) =>
+    Bun.spawnSync(["tmux", "-L", server, ...args], { stdout: "pipe", stderr: "pipe", env })
+      .stdout.toString()
+      .trim();
+  try {
+    const started = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `import { start } from ${JSON.stringify(join(import.meta.dir, "tmux"))};
+        import { closedHook } from ${JSON.stringify(join(import.meta.dir, "spawn"))};
+        process.exit(start("agent", "/", ["sh", "-c", "read line"], "agent", false, undefined, {}, closedHook()) ? 0 : 1);`,
+      ],
+      { env },
+    );
+    expect(started.exitCode).toBe(0);
+    const [serverPid, panePid] = tmux("display-message", "-p", "-t", "=agent:", "#{pid} #{pane_pid}")
+      .split(" ")
+      .map(Number);
+    restartStopped(
+      [{ ...running, agent: "codex", pid: panePid, place: { kind: "kiln", name: "agent" } }],
+      new Set(["agent"]),
+      path,
+      serverPid,
+    );
+    // A person quits the agent; the server runs on long enough for the hook, then is killed before any discovery.
+    tmux("send-keys", "-t", "=agent:", "Enter");
+    const db = new Database(path);
+    const goneAt = () => db.query<{ goneAt: number | null }, []>("SELECT goneAt FROM sessions").get()?.goneAt;
+    for (let tries = 0; !goneAt() && tries < 80; tries++) await Bun.sleep(50);
+    const closedAt = goneAt();
+    db.close();
+    expect(closedAt).toBeNumber();
+    process.kill(serverPid as number, "SIGKILL");
+    while (existsSync(`/proc/${serverPid}`)) await Bun.sleep(10);
+    expect(restartStopped([], new Set(), path)).toEqual([]);
+  } finally {
+    killServer(server);
+  }
 });
 
 test("a session its tmux server took down is listed stopped from the state file (#423)", async () => {

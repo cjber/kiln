@@ -246,6 +246,7 @@ export function reconcile(
     // A row found gone while its server still ran was closed, whatever happens to that server later.
     else if (
       !item.parent &&
+      hasConversation(item) &&
       ((item.goneAt === undefined && serverGone(item)) || (item.pane !== undefined && paneCutOff(item.pane)))
     ) {
       cutOff.add(key(item));
@@ -365,13 +366,15 @@ export function recordSpawn(
     tried?: string;
     interactive?: boolean;
     claudeHome?: string;
+    /** The pid of the kiln tmux server its pane is on, so a server that dies before discovery reads the run cuts it off. */
+    server?: number;
   },
   path = statePath(),
 ): void {
   try {
     open(path)
       .query(
-        "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, id) DO UPDATE SET cwd = excluded.cwd, title = excluded.title, startedAt = excluded.startedAt, boot = excluded.boot, pid = excluded.pid, goneAt = NULL, parent = excluded.parent, pane = COALESCE(excluded.pane, sessions.pane), runBound = COALESCE(excluded.runBound, sessions.runBound), account = COALESCE(excluded.account, sessions.account), brief = COALESCE(excluded.brief, sessions.brief), tried = COALESCE(excluded.tried, sessions.tried), interactive = excluded.interactive, claudeHome = COALESCE(excluded.claudeHome, sessions.claudeHome), server = NULL, serverStart = NULL",
+        "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome, server, serverStart) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, id) DO UPDATE SET cwd = excluded.cwd, title = excluded.title, startedAt = excluded.startedAt, boot = excluded.boot, pid = excluded.pid, goneAt = NULL, parent = excluded.parent, pane = COALESCE(excluded.pane, sessions.pane), runBound = COALESCE(excluded.runBound, sessions.runBound), account = COALESCE(excluded.account, sessions.account), brief = COALESCE(excluded.brief, sessions.brief), tried = COALESCE(excluded.tried, sessions.tried), interactive = excluded.interactive, claudeHome = COALESCE(excluded.claudeHome, sessions.claudeHome), server = excluded.server, serverStart = excluded.serverStart",
       )
       .run(
         item.agent,
@@ -389,10 +392,27 @@ export function recordSpawn(
         item.tried ?? null,
         item.interactive ? 1 : null,
         item.claudeHome ?? null,
+        item.server ?? null,
+        (item.server === undefined ? undefined : processStartTicks(item.server)) ?? null,
       );
   } catch {
     // The child still runs; only its recorded parent is lost.
   }
+}
+
+/**
+ * Record that the process `pid` exited from its pane while the kiln tmux server `server` ran, as the pane's
+ * `pane-exited` hook reports it: the session was closed, as discovery would find it were the server still there for it.
+ */
+export function recordClosed(pid: number, server: number, path = statePath()): void {
+  const boot = bootId();
+  const serverStart = processStartTicks(server);
+  if (!boot || serverStart === undefined || !existsSync(path)) return;
+  open(path)
+    .query(
+      "UPDATE sessions SET goneAt = ? WHERE boot = ? AND pid = ? AND server = ? AND serverStart = ? AND goneAt IS NULL",
+    )
+    .run(Date.now(), boot, pid, server, serverStart);
 }
 
 /**

@@ -919,7 +919,8 @@ test("kiln resume offers a session whose spawn pane holds a failed exit, not one
     for (const [pane, command] of Object.entries(statuses)) {
       expect(start(pane, paneDir, ["sh", "-c", command], pane, true)).toBe(true);
       for (let waited = 0; !ended(pane) && waited < 5_000; waited += 50) await Bun.sleep(50);
-      recordSpawn({ agent: "claude", id: pane, cwd: paneDir, startedAt: 1_000, pane }, path);
+      // A Codex row, since a Claude one is resumable only with a transcript this test has no need for.
+      recordSpawn({ agent: "codex", id: pane, cwd: paneDir, startedAt: 1_000, pane }, path);
     }
     expect(restartStopped([], new Set(Object.keys(statuses)), path).map((session) => session.id)).toEqual([
       "claude-oomed",

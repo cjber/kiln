@@ -172,6 +172,17 @@ export async function panePid(name: string): Promise<number | undefined> {
   return Number.isInteger(pid) && pid > 1 ? pid : undefined;
 }
 
+/** The pid of the tmux server that holds the session `name`. */
+export function paneServer(name: string): number | undefined {
+  const shown = Bun.spawnSync([...tmux(), "display-message", "-p", "-t", `=${name}:`, "#{pid}"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (shown.exitCode !== 0) return undefined;
+  const pid = Number(shown.stdout.toString().trim());
+  return Number.isInteger(pid) && pid > 1 ? pid : undefined;
+}
+
 /**
  * Every pane on kiln's server, dead ones included. Undefined when the server is there but did not answer, as a loaded
  * machine can keep it past the timeout: that says nothing about which sessions are in a pane, unlike no server at all.
@@ -337,6 +348,7 @@ export function exists(name: string): boolean {
  * quit at launch; the option is set in the same tmux call that creates the session, before the command can exit.
  * `onExit` is a tmux hook command run from the kept pane after it dies, which is how a spawned child reports itself.
  * `env` is set over what kiln's tmux server has; without `onExit` it stays in the session's environment for later respawns.
+ * `onClose` is a tmux hook command run when the pane exits without `onExit`, as when a person quits the agent.
  */
 export function start(
   name: string,
@@ -346,6 +358,7 @@ export function start(
   keep = false,
   onExit?: string,
   env: Record<string, string> = {},
+  onClose?: string,
 ): boolean {
   const generation = crypto.randomUUID();
   // Commands after `new-session` in one call act on the new session; `=name` does not resolve it there yet.
@@ -397,6 +410,8 @@ export function start(
     return false;
   }
   const kept = keep ? [";", "set-option", "-w", "remain-on-exit", "on"] : [];
+  // Set with -F, so its formats are expanded now and name this pane's own process, which is gone once the hook fires.
+  const closed = onClose ? [";", "set-option", "-wF", "pane-exited", onClose] : [];
   return launched(argv, (command) =>
     runNew(
       "-f",
@@ -410,6 +425,7 @@ export function start(
       ...environment(env),
       ...command,
       ...kept,
+      ...closed,
       ";",
       "set-option",
       "-p",
