@@ -594,10 +594,13 @@ test("a process stopped by SIGSTOP reads as stopped until it is continued (#280)
 });
 
 test("a reachable tmux server with hidden processes cannot mark sessions stopped", async () => {
-  const panes = spyOn(tmux, "panes").mockResolvedValue([{ name: "hidden", pid: 0, server: 0, id: "%0" }]);
+  const panes = spyOn(tmux, "panes").mockResolvedValue([
+    { name: "hidden", pid: process.pid, server: process.pid, id: "%0" },
+  ]);
   const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue("session processes are hidden");
   try {
     await expect(listNativeSessions({ kitty: false })).rejects.toThrow("session processes are hidden");
+    expect(panes).not.toHaveBeenCalled();
   } finally {
     hidden.mockRestore();
     panes.mockRestore();
