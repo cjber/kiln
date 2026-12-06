@@ -19,6 +19,7 @@ import {
   processStopped,
   resumedCodexThread,
   sessionLocation,
+  terminalPlaces,
   withCodexThreads,
   withOpencodeSessions,
 } from "./native-sessions";
@@ -138,6 +139,21 @@ describe("session placement", () => {
   });
   test("a shell between a top-level agent and its pane still resolves", () => {
     expect(sessionLocation([2, 3, 4], new Map([[4, parentPlace]]), new Set([2]))).toEqual({ place: parentPlace });
+  });
+  test("an agent in a split window is tied to its own pane, not the session's last one (#424)", () => {
+    // One tmux session, two panes: the agent's (pane pid 100) and a shell the person split beside it (pane pid 200).
+    const { places, paneIds } = terminalPlaces(
+      [],
+      [
+        { name: "work", pid: 100, id: "%1" },
+        { name: "work", pid: 200, id: "%2" },
+      ],
+    );
+    const agent = sessionLocation([102, 101, 100, 1], places, new Set([102]));
+    const shell = sessionLocation([201, 200, 1], places, new Set([102]));
+    expect(agent.place).toEqual({ kind: "kiln", name: "work" });
+    expect(paneIds.get(agent.place as Place)).toBe("%1");
+    expect(paneIds.get(shell.place as Place)).toBe("%2");
   });
 });
 

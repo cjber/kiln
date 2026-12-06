@@ -21,6 +21,14 @@ export type Saved = {
   pid?: number;
   /** When its process was first found gone during that boot. */
   goneAt?: number;
+  /**
+   * The pid and start time of the kiln tmux server it last ran in. kiln's server never exits on its own (`exit-empty
+   * off`), so a session whose server is gone was cut off with it, as an OOM kill leaves it, with no pane to read an exit from.
+   */
+  server?: number;
+  serverStart?: number;
+  /** tmux's id for the pane it last ran in on that server, which a respawn keeps and no other pane there takes. */
+  paneId?: string;
   /** The tmux session `kiln msg spawn` started it in, so its exit hook can name it. */
   pane?: string;
   /** Its spawn bound the exit hook and watcher to this run's start time; an older kiln's hooks name no run. */
@@ -70,7 +78,7 @@ function open(path: string): Database {
     db = new Database(path, { create: true, strict: true });
     chmodSync(path, 0o600);
     db.exec(
-      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, PRIMARY KEY (agent, id));",
+      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, paneId TEXT, PRIMARY KEY (agent, id)); CREATE TABLE IF NOT EXISTS closed (boot TEXT NOT NULL, server INTEGER NOT NULL, serverStart INTEGER NOT NULL, pane TEXT NOT NULL, PRIMARY KEY (boot, server, serverStart, pane));",
     );
     // Read and alter inside one immediate transaction, so two processes opening an old database at once
     // cannot both see a column missing and the second fail adding it.
@@ -83,6 +91,9 @@ function open(path: string): Database {
       ["tried", "TEXT"],
       ["interactive", "INTEGER"],
       ["claudeHome", "TEXT"],
+      ["server", "INTEGER"],
+      ["serverStart", "INTEGER"],
+      ["paneId", "TEXT"],
     ];
     const created = db;
     const migrate = created.transaction(() => {
@@ -104,25 +115,41 @@ function open(path: string): Database {
 type Row = { [Field in keyof Required<Saved>]: Saved[Field] | null };
 
 function read(db: Database): Saved[] {
-  return db
-    .query<Row, []>("SELECT * FROM sessions ORDER BY agent, id")
-    .all()
-    .map((row) => ({
-      ...(row as Saved),
-      title: row.title ?? undefined,
-      parent: row.parent ?? undefined,
-      lastActiveAt: row.lastActiveAt ?? undefined,
-      pid: row.pid ?? undefined,
-      goneAt: row.goneAt ?? undefined,
-      pane: row.pane ?? undefined,
-      runBound: row.runBound ? true : undefined,
-      account: row.account ?? undefined,
-      brief: row.brief ?? undefined,
-      tried: row.tried ?? undefined,
-      interactive: row.interactive ? true : undefined,
-      claudeHome: row.claudeHome ?? undefined,
-    }));
+  return db.query<Row, []>("SELECT * FROM sessions ORDER BY agent, id").all().map(fromRow);
 }
+
+function fromRow(row: Row): Saved {
+  return {
+    ...(row as Saved),
+    title: row.title ?? undefined,
+    parent: row.parent ?? undefined,
+    lastActiveAt: row.lastActiveAt ?? undefined,
+    pid: row.pid ?? undefined,
+    goneAt: row.goneAt ?? undefined,
+    pane: row.pane ?? undefined,
+    runBound: row.runBound ? true : undefined,
+    account: row.account ?? undefined,
+    brief: row.brief ?? undefined,
+    tried: row.tried ?? undefined,
+    interactive: row.interactive ? true : undefined,
+    claudeHome: row.claudeHome ?? undefined,
+    server: row.server ?? undefined,
+    serverStart: row.serverStart ?? undefined,
+    paneId: row.paneId ?? undefined,
+  };
+}
+
+/**
+ * The kiln tmux pane a run was in: the boot, its server's pid and start time, and tmux's id for the pane, which no other
+ * pane takes while that server runs. Close evidence is keyed by it, so it names one pane for good.
+ */
+const paneKey = (item: { boot: string; server: number; serverStart: number; pane: string }) =>
+  `${item.boot} ${item.server} ${item.serverStart} ${item.pane}`;
+
+const savedPaneKey = (item: Saved) =>
+  item.server === undefined || item.serverStart === undefined || item.paneId === undefined
+    ? undefined
+    : paneKey({ boot: item.boot, server: item.server, serverStart: item.serverStart, pane: item.paneId });
 
 /**
  * A top-level conversation its provider can resume: an agent in a terminal, or a thread loaded in the Codex
@@ -148,9 +175,10 @@ function resumable(session: Session): session is Session & { id: string } {
  * whose process is gone in the same boot was closed and is dropped; one from an earlier boot was cut off
  * by the restart, and stays as a stopped row until it is seen running again or forgotten. A top-level row whose spawn
  * pane `paneCutOff` finds dead on a failed or killed agent was cut off in this boot, as an OOM kill leaves it when nothing reaped the pane,
- * and is stopped too. A row whose conversation its provider lists as finished, or whose conversation `hasConversation`
- * cannot find, is dropped: there is nothing a restart cut off to resume. A gone row whose pane `paneKept` still finds
- * stays until its exit report reaps that pane.
+ * and is stopped too, as is one whose kiln tmux server has since gone. `kiln` names the server running now and the id of
+ * the pane each listed process on it runs in, by pid. A row whose conversation its provider lists as finished, whose conversation
+ * `hasConversation` cannot find, or whose run `closed` finds ended cleanly in its pane, is dropped: there is nothing a
+ * restart cut off to resume. A gone row whose pane `paneKept` still finds stays until its exit report reaps that pane.
  */
 export function reconcile(
   saved: readonly Saved[],
@@ -162,7 +190,12 @@ export function reconcile(
   hasConversation: (item: Saved) => boolean = () => true,
   paneCutOff: (pane: string) => boolean = () => false,
   paneKept: (pane: string) => boolean = () => false,
+  kiln?: { server: number; paneIds: ReadonlyMap<number, string> },
+  closed: (item: Saved) => boolean = () => false,
 ): { saved: Saved[]; stopped: Session[] } {
+  const serverStart = kiln === undefined ? undefined : started(kiln.server);
+  const serverGone = (item: Saved) =>
+    item.server !== undefined && (!alive(item.server) || started(item.server) !== item.serverStart);
   const next = new Map<string, Saved>();
   const previous = new Map(saved.map((item) => [key(item), item]));
   for (const session of sessions.filter(resumable)) {
@@ -202,6 +235,13 @@ export function reconcile(
       tried: recorded?.tried,
       interactive: recorded?.interactive,
       claudeHome: recorded?.claudeHome,
+      ...(session.place.kind === "kiln" && kiln !== undefined
+        ? {
+            server: kiln.server,
+            serverStart,
+            paneId: session.pid === undefined ? undefined : kiln.paneIds.get(session.pid),
+          }
+        : {}),
     });
   }
   const running = new Set([...next.values()].map((item) => item.pid));
@@ -222,13 +262,19 @@ export function reconcile(
     // which decides whether to run it again; a finished `opencode run` revived as an interactive session would carry on
     // editing a worktree its parent has since moved on from, so a child from an earlier boot is dropped.
     if (item.boot !== boot) {
-      if (!item.parent && hasConversation(item)) next.set(key(item), item);
+      if (!item.parent && hasConversation(item) && !closed(item)) next.set(key(item), item);
     }
     // A running process under a new id started another conversation; the old one is not what a restart would lose.
     else if (item.pid !== undefined && running.has(item.pid)) continue;
     // A listing that failed says nothing about a process that is still there.
     else if (item.pid !== undefined && alive(item.pid)) next.set(key(item), { ...item, goneAt: undefined });
-    else if (!item.parent && item.pane !== undefined && paneCutOff(item.pane)) {
+    // A row found gone while its server still ran was closed, whatever happens to that server later.
+    else if (
+      !item.parent &&
+      hasConversation(item) &&
+      !closed(item) &&
+      ((item.goneAt === undefined && serverGone(item)) || (item.pane !== undefined && paneCutOff(item.pane)))
+    ) {
       cutOff.add(key(item));
       next.set(key(item), item);
     }
@@ -260,7 +306,7 @@ export function reconcile(
 /** Columns are named, so a state file a newer kiln gave more columns still takes this kiln's rows. */
 function insert(db: Database, item: Saved): void {
   db.query(
-    "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome, server, serverStart, paneId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     item.agent,
     item.id,
@@ -279,6 +325,9 @@ function insert(db: Database, item: Saved): void {
     item.tried ?? null,
     item.interactive ? 1 : null,
     item.claudeHome ?? null,
+    item.server ?? null,
+    item.serverStart ?? null,
+    item.paneId ?? null,
   );
 }
 
@@ -288,7 +337,8 @@ function savedConversation(item: Saved): boolean {
 }
 
 /**
- * Save what is running and return the sessions a restart stopped. `panes` names every pane on kiln's server; undefined
+ * Save what is running and return the sessions a restart stopped. `kiln` is kiln's tmux server, when it runs: its pid
+ * and the id of the pane each listed process in it runs in, by pid. `panes` names every pane on kiln's server; undefined
  * when tmux did not answer, and a listing that could not see the panes cannot tell a pane's session from one elsewhere or
  * a kept pane from a gone one, so it is not saved. Throws when the state file cannot be used.
  */
@@ -296,6 +346,7 @@ export function restartStopped(
   sessions: readonly Session[],
   panes: ReadonlySet<string> | undefined,
   path = statePath(),
+  kiln?: { server: number; paneIds: ReadonlyMap<number, string> },
 ): Session[] {
   const boot = bootId();
   if (!boot) return [];
@@ -303,6 +354,12 @@ export function restartStopped(
   return db
     .transaction(() => {
       const before = read(db);
+      const closed = new Set(
+        db
+          .query<{ boot: string; server: number; serverStart: number; pane: string }, []>("SELECT * FROM closed")
+          .all()
+          .map(paneKey),
+      );
       const result = reconcile(
         before,
         sessions,
@@ -314,10 +371,17 @@ export function restartStopped(
         // An agent that exits with status 0 quit on its own, as a person closing it leaves it.
         (pane) => (endedPane(pane)?.status ?? 0) !== 0,
         (pane) => panes?.has(pane) ?? true,
+        kiln,
+        (item) => closed.has(savedPaneKey(item) ?? ""),
       );
       if (panes && JSON.stringify(result.saved) !== JSON.stringify(before)) {
         db.exec("DELETE FROM sessions");
         for (const item of result.saved) insert(db, item);
+        // A listing taken in this boot can still write a row for a pane closed meanwhile, so only an earlier boot's
+        // evidence that no row names is dropped.
+        db.query(
+          "DELETE FROM closed WHERE boot != ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.boot = closed.boot AND sessions.server = closed.server AND sessions.serverStart = closed.serverStart AND sessions.paneId = closed.pane)",
+        ).run(boot);
       }
       return result.stopped;
     })
@@ -341,13 +405,17 @@ export function recordSpawn(
     tried?: string;
     interactive?: boolean;
     claudeHome?: string;
+    /** The pid of the kiln tmux server its pane is on, so a server that dies before discovery reads the run cuts it off. */
+    server?: number;
+    /** tmux's id for that pane, which its close evidence names. */
+    paneId?: string;
   },
   path = statePath(),
 ): void {
   try {
     open(path)
       .query(
-        "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, id) DO UPDATE SET cwd = excluded.cwd, title = excluded.title, startedAt = excluded.startedAt, boot = excluded.boot, pid = excluded.pid, goneAt = NULL, parent = excluded.parent, pane = COALESCE(excluded.pane, sessions.pane), runBound = COALESCE(excluded.runBound, sessions.runBound), account = COALESCE(excluded.account, sessions.account), brief = COALESCE(excluded.brief, sessions.brief), tried = COALESCE(excluded.tried, sessions.tried), interactive = excluded.interactive, claudeHome = COALESCE(excluded.claudeHome, sessions.claudeHome)",
+        "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome, server, serverStart, paneId) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, id) DO UPDATE SET cwd = excluded.cwd, title = excluded.title, startedAt = excluded.startedAt, boot = excluded.boot, pid = excluded.pid, goneAt = NULL, parent = excluded.parent, pane = COALESCE(excluded.pane, sessions.pane), runBound = COALESCE(excluded.runBound, sessions.runBound), account = COALESCE(excluded.account, sessions.account), brief = COALESCE(excluded.brief, sessions.brief), tried = COALESCE(excluded.tried, sessions.tried), interactive = excluded.interactive, claudeHome = COALESCE(excluded.claudeHome, sessions.claudeHome), server = excluded.server, serverStart = excluded.serverStart, paneId = excluded.paneId",
       )
       .run(
         item.agent,
@@ -365,9 +433,31 @@ export function recordSpawn(
         item.tried ?? null,
         item.interactive ? 1 : null,
         item.claudeHome ?? null,
+        item.server ?? null,
+        (item.server === undefined ? undefined : processStartTicks(item.server)) ?? null,
+        item.paneId ?? null,
       );
   } catch {
     // The child still runs; only its recorded parent is lost.
+  }
+}
+
+/**
+ * Record that the run in the pane `pane` (tmux's id for it) on the kiln tmux server `server` ended cleanly, as the
+ * pane's `pane-exited` hook or a spawn's exit report finds it: the session there was closed, so a server that dies later
+ * did not cut it off. It is kept apart from the rows a listing rewrites, so a listing taken before the exit cannot undo it,
+ * and a later run is in another pane, which this does not name.
+ */
+export function recordClosed(pane: string, server: number, path = statePath()): void {
+  const boot = bootId();
+  const serverStart = processStartTicks(server);
+  if (!boot || serverStart === undefined) return;
+  try {
+    open(path)
+      .query("INSERT OR IGNORE INTO closed (boot, server, serverStart, pane) VALUES (?, ?, ?, ?)")
+      .run(boot, server, serverStart, pane);
+  } catch {
+    // Without it, a server that dies later lists the session as stopped, which a person can forget.
   }
 }
 
@@ -418,23 +508,7 @@ export function storedSpawnRecord(pane: string, path = statePath()): Saved | und
   const row = open(path)
     .query<Row, [string]>("SELECT * FROM sessions WHERE pane = ? ORDER BY startedAt DESC LIMIT 1")
     .get(pane);
-  return row
-    ? {
-        ...(row as Saved),
-        title: row.title ?? undefined,
-        parent: row.parent ?? undefined,
-        lastActiveAt: row.lastActiveAt ?? undefined,
-        pid: row.pid ?? undefined,
-        goneAt: row.goneAt ?? undefined,
-        pane: row.pane ?? undefined,
-        runBound: row.runBound ? true : undefined,
-        account: row.account ?? undefined,
-        brief: row.brief ?? undefined,
-        tried: row.tried ?? undefined,
-        interactive: row.interactive ? true : undefined,
-        claudeHome: row.claudeHome ?? undefined,
-      }
-    : undefined;
+  return row ? fromRow(row) : undefined;
 }
 
 /**

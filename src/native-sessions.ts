@@ -844,12 +844,9 @@ export async function listNativeSessions({
   ];
   const headless = [...codex.headless, ...opencode.headless, ...claude.finished];
 
-  const places = new Map<number, Place>();
-  for (const window of windows) {
-    for (const pid of window.pids) places.set(pid, { kind: "kitty", socket: window.socket, windowId: window.id });
-  }
-  // A kiln pane wins over a kitty window: the window only holds the tmux client, never the agent.
-  for (const pane of owned ?? []) places.set(pane.pid, { kind: "kiln", name: pane.name });
+  const { places, paneIds } = terminalPlaces(windows, owned ?? []);
+  // The tmux pane each process in a kiln pane runs in, by its pid: a split window holds several panes in one session.
+  const paneOf = new Map<number, string>();
 
   const runningPids = new Set([
     ...running.map((process) => process.pid),
@@ -864,6 +861,8 @@ export async function listNativeSessions({
         ? daemonParentThread(lineage)
         : undefined;
     const place = background ?? found ?? { kind: "elsewhere" as const, source: processSource(process.pid) };
+    const paneId = found && place === found ? paneIds.get(found) : undefined;
+    if (paneId !== undefined) paneOf.set(process.pid, paneId);
     return {
       ...process,
       lastActiveAt: process.lastActiveAt ?? transcriptActivity(process.pid),
@@ -901,7 +900,13 @@ export async function listNativeSessions({
   let stopped: Session[] = [];
   let problem = "";
   try {
-    stopped = restartStopped(listed, owned && new Set(owned.map((pane) => pane.name)));
+    const server = owned?.[0]?.server;
+    stopped = restartStopped(
+      listed,
+      owned && new Set(owned.map((pane) => pane.name)),
+      undefined,
+      server === undefined ? undefined : { server, paneIds: paneOf },
+    );
   } catch (error) {
     problem = `Stopped sessions unavailable: ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -1008,6 +1013,27 @@ export function deduplicateSessions(sessions: readonly Session[]): Session[] {
     if (session.parentSessionId !== undefined || !parent?.id) return session;
     return { ...session, parentSessionId: parent.id, parentSessionAgent: parent.agent };
   });
+}
+
+/**
+ * The terminal each process that holds one sits in, by pid, and the tmux pane id behind each kiln place. A kiln pane wins
+ * over a kitty window: the window only holds the tmux client, never the agent.
+ */
+export function terminalPlaces(
+  windows: readonly { socket: string; id: number; pids: readonly number[] }[],
+  panes: readonly { name: string; pid: number; id: string }[],
+): { places: Map<number, Place>; paneIds: Map<Place, string> } {
+  const places = new Map<number, Place>();
+  const paneIds = new Map<Place, string>();
+  for (const window of windows) {
+    for (const pid of window.pids) places.set(pid, { kind: "kitty", socket: window.socket, windowId: window.id });
+  }
+  for (const pane of panes) {
+    const place: Place = { kind: "kiln", name: pane.name };
+    places.set(pane.pid, place);
+    paneIds.set(place, pane.id);
+  }
+  return { places, paneIds };
 }
 
 /** A child can own a terminal, but cannot inherit one through another live agent. */

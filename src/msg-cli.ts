@@ -5,6 +5,7 @@ import { acknowledge, isPeer, peekUnread, peerName, post, takeUnread, writeOutbo
 import { callerIdentity, findRecipient, flush, frame, interrupt, reachable, route, terminal } from "./messages";
 import { archiveOpencodeSession } from "./opencode";
 import { isRemoteName, remoteDirectory } from "./remotes";
+import { recordClosed } from "./saved-sessions";
 import {
   agentName,
   type Discovered,
@@ -127,6 +128,12 @@ export async function runMsgCli(args: string[]): Promise<void> {
     const [, name, child, parent, run] = args;
     if (name) await reportSpawnExit(name, child ?? "", parent ?? "", run ?? "");
     await reapUnclaimed();
+    return;
+  }
+  // A session `start` opened without an exit hook calls this from its pane-exited hook when its process exits.
+  if (first === "closed") {
+    const [, pane, server] = args;
+    if (pane) recordClosed(pane, Number(server));
     return;
   }
   // A watcher the spawn started reports the same exit, and sweeps the same panes, when a tmux that lost the pane's SIGCHLD

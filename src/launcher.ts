@@ -17,7 +17,7 @@ import { forget, restoreRow, savedRow } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
 import { type Agent, agentName, agents, listSessions, type Session } from "./sessions";
 import { loadSettings, type Settings } from "./settings";
-import { headlessSpawn } from "./spawn";
+import { closedHook, headlessSpawn } from "./spawn";
 import { awaitStart, endedPane, exists, kill, reapEnded, respawn, start, survives, tmuxFailure } from "./tmux";
 import { readTranscript } from "./transcript";
 import { tilde } from "./tui";
@@ -286,7 +286,7 @@ async function launch(
     const codeMode = agent === "claude" && resume !== undefined && claudeCodeMode(cwd, resume);
     const env = { ...route.env, ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}) };
     const argv = routed(agentCommand(agent, settings, resume, prompt, codeMode), route);
-    if (!start(name, cwd, argv, title, keep, undefined, env))
+    if (!start(name, cwd, argv, title, keep, undefined, env, closedHook()))
       throw new Error(`could not start ${agentName(agent)}: ${tmuxFailure()}`);
     if (settings.zoxide) recordDirectory(cwd);
     return { kind: "attach", name, notice: remoteProblem };
