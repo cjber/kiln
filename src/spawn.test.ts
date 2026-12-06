@@ -24,6 +24,7 @@ import * as nativeSessions from "./native-sessions";
 import * as opencode from "./opencode";
 import * as quota from "./quota";
 import * as routing from "./routing";
+import * as savedSessions from "./saved-sessions";
 import { recordSpawn, restartStopped, spawnRecord } from "./saved-sessions";
 import * as sessions from "./sessions";
 import {
@@ -1573,6 +1574,51 @@ test("the host relays one handoff receipt from its successor's outbox while the 
   }
 });
 
+test("a live relay leaves its receipt queued if the spawn record cannot be read", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "handoff-live-read-error");
+  const name = `codex-${crypto.randomUUID()}`;
+  const peer = `@handoff:codex-${crypto.randomUUID()}`;
+  const box = outboxPath(name);
+  const body = "Scope: two tickets. First action: inspect CI.";
+  const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
+  const read = spyOn(savedSessions, "storedSpawnRecord").mockImplementationOnce(() => {
+    throw new Error("session state temporarily locked");
+  });
+  let watching: Promise<void> | undefined;
+  try {
+    expect(start(name, paneDir, ["sleep", "60"], "handoff", true)).toBe(true);
+    expect(
+      recordSpawn({
+        agent: "codex",
+        id: "read-retry-thread",
+        cwd: paneDir,
+        startedAt: Date.now(),
+        pane: name,
+        handoffReceipt: peer,
+      }),
+    ).toBe(true);
+    mkdirSync(box, { recursive: true });
+    mailbox.writeOutbox(box, peer, body);
+    watching = watchSpawnExit(name, "", "", "", 20);
+    for (let waited = 0; !read.mock.calls.length && waited < 2_000; waited += 20) await Bun.sleep(20);
+    expect(read.mock.calls).toHaveLength(1);
+    expect(readdirSync(box).filter((file) => file.endsWith(".json"))).toHaveLength(1);
+    expect(mailbox.handoffReceipt(peer)).toBeUndefined();
+
+    kill(name);
+    await watching;
+    expect(mailbox.handoffReceipt(peer)).toMatchObject({ from: "codex:read-retry-thread", to: peer, body });
+  } finally {
+    read.mockRestore();
+    kill(name);
+    await watching;
+    discovery.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+  }
+});
+
 test("a Codex account retry keeps the handoff receipt and tells the parent the new identity", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   const config = Bun.env.XDG_CONFIG_HOME;
@@ -1655,6 +1701,10 @@ test("a dead successor keeps its outbox until a transient receipt write can be r
   const peer = `@handoff:codex-${crypto.randomUUID()}`;
   const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
   const body = "Scope: two tickets. First action: inspect CI.";
+  const read = spyOn(savedSessions, "storedSpawnRecord");
+  const unavailable = () => {
+    throw new Error("session state temporarily locked");
+  };
   const writeReceipt = spyOn(mailbox, "recordHandoffReceipt").mockImplementationOnce(() => {
     throw new Error("mailbox temporarily locked");
   });
@@ -1671,6 +1721,12 @@ test("a dead successor keeps its outbox until a transient receipt write can be r
     });
     mkdirSync(outboxPath(name), { recursive: true });
     mailbox.writeOutbox(outboxPath(name), peer, body);
+    read.mockImplementationOnce(unavailable);
+    expect(await reportSpawnExit(name, "codex:forged", "")).toBe("retry");
+    const saved = spawnRecord(name);
+    read.mockReturnValueOnce(saved).mockImplementationOnce(unavailable);
+    expect(await reportSpawnExit(name, "codex:forged", "")).toBe("retry");
+    expect(writeReceipt.mock.calls).toHaveLength(0);
     expect(await reportSpawnExit(name, "codex:forged", "")).toBe("retry");
     expect(exists(name)).toBe(true);
     expect(mailbox.handoffReceipt(peer)).toBeUndefined();
@@ -1679,6 +1735,7 @@ test("a dead successor keeps its outbox until a transient receipt write can be r
     expect(exists(name)).toBe(false);
     expect(mailbox.handoffReceipt(peer)).toMatchObject({ from: "codex:retry-thread", to: peer, body });
   } finally {
+    read.mockRestore();
     writeReceipt.mockRestore();
     discovery.mockRestore();
     kill(name);

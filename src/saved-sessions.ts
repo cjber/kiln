@@ -417,7 +417,7 @@ export function recordSpawn(
     paneId?: string;
   },
   path = statePath(),
-): void {
+): boolean {
   try {
     open(path)
       .query(
@@ -444,8 +444,10 @@ export function recordSpawn(
         (item.server === undefined ? undefined : processStartTicks(item.server)) ?? null,
         item.paneId ?? null,
       );
+    return true;
   } catch {
-    // The child still runs; only its recorded parent is lost.
+    // The child still runs. The caller can report which metadata could not be saved.
+    return false;
   }
 }
 

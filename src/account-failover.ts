@@ -10,13 +10,13 @@ import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./
 import { routeAfterLimit, routeNew } from "./routing";
 import type { Session } from "./sessions";
 import type { Settings } from "./settings";
-import { claudeRefusedAt, headlessSpawn, moveClaude, moveToCodex } from "./spawn";
+import { claudeRefusedAt, handoffReceiptNotice, headlessSpawn, moveClaude, moveToCodex } from "./spawn";
 import { recordSpent } from "./spent";
 
 /** What became of a Claude session found stopped on its account's usage limit. */
 export type Failover =
   | { kind: "moved"; session: Session; to: string }
-  | { kind: "codex-started"; session: Session; to: string; receipt: string }
+  | { kind: "codex-started"; session: Session; to: string; child: string; receipt?: string }
   /** No other account could take it; `reason` says when one has allowance again. */
   | { kind: "stuck"; session: Session; reason: string }
   | { kind: "failed"; session: Session; to: string; agent?: "codex" };
@@ -144,7 +144,7 @@ export async function failOverLimited(
       const moved = await (codex ? moveCodex : move)(place.name, id, session.cwd, next.route, settings).catch(
         () => false,
       );
-      if (typeof moved === "string") events.push({ kind: "codex-started", session, to, receipt: moved });
+      if (typeof moved === "object") events.push({ kind: "codex-started", session, to, ...moved });
       else if (moved) events.push({ kind: "moved", session, to });
       else {
         // A restart that failed is tried again on the next call, and reported once.
@@ -167,7 +167,7 @@ export function failoverNotice(event: Failover): string {
     case "moved":
       return `${title} reached its ${limit} and moved to Claude account ${event.to}`;
     case "codex-started":
-      return `${title} reached its ${limit}. Codex handoff started on account ${event.to}. Continuation unconfirmed. Check with kiln msg handoff ${event.receipt}`;
+      return `${title} reached its ${limit}. Codex handoff started on account ${event.to} as ${event.child}. Continuation unconfirmed. ${handoffReceiptNotice(event.receipt)}`;
     case "stuck":
       return `${title} reached its ${limit}${event.reason ? `: ${event.reason}` : ""}`;
     case "failed": {

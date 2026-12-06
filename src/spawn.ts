@@ -512,18 +512,31 @@ function outboxFiles(box: string): string[] {
  * is resolved here, against `sessions`; one that finds no session now waits under the name as given. Each file posts
  * under its own id, so the watcher and the exit hook relaying it together post it once.
  */
+function readOutboxMessage(path: string): { to?: unknown; body?: unknown } {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) ?? {};
+  } catch {
+    // Only a finished write is renamed to .json, so one that does not parse is not a message.
+    return {};
+  }
+}
+
+function hasQueuedReceipt(boxes: readonly string[]): boolean {
+  return boxes.some((box) =>
+    outboxFiles(box).some((file) => {
+      const { to, body } = readOutboxMessage(join(outboxPath(box), file));
+      return typeof to === "string" && typeof body === "string" && handoffBox(to) !== undefined;
+    }),
+  );
+}
+
 function drainOutbox(box: string, from: string, sessions: readonly Session[] | undefined, record?: Saved) {
   let posted = 0;
   let receiptPending = false;
   let ordinaryBlocked = false;
   for (const file of outboxFiles(box)) {
     const path = join(outboxPath(box), file);
-    let message: { to?: unknown; body?: unknown } = {};
-    try {
-      message = JSON.parse(readFileSync(path, "utf8"));
-    } catch {
-      // Only a finished write is renamed to .json, so one that does not parse is not a message.
-    }
+    const message = readOutboxMessage(path);
     if (typeof message.to === "string" && typeof message.body === "string") {
       if (handoffBox(message.to)) {
         if (record?.agent === "codex" && record.pane === box && record.handoffReceipt) {
@@ -612,7 +625,7 @@ function returnRefused(boxes: readonly string[], sessions: readonly Session[]): 
  * Relay a child's outbox and deliver what it sent. Returns whether anything still waits: a message the mailbox refused,
  * or one to a parent that is answering a question, so the watcher tries again later.
  */
-async function relayOutbox(boxes: readonly string[], from: string, name: string, run: string): Promise<boolean> {
+async function relayOutbox(boxes: readonly string[], child: string, name: string, run: string): Promise<boolean> {
   let sessions: Session[] | undefined;
   try {
     // Only a whole list: a name that a failed listing left out would be called unknown to the child that sent to it.
@@ -625,7 +638,14 @@ async function relayOutbox(boxes: readonly string[], from: string, name: string,
   } catch {
     // The messages stay in the outbox for the next pass.
   }
-  const record = runRecord(name, run);
+  let record: Saved | undefined;
+  try {
+    record = runRecord(name, run);
+  } catch {
+    return true;
+  }
+  if (!record) return false;
+  const from = child || `${record.agent}:${record.id}`;
   for (const box of boxes) {
     // A mailbox write failed. Leave the receipt in its outbox and retry before touching the mailbox again.
     if (drainOutbox(box, from, sessions, record).receiptPending) return true;
@@ -902,9 +922,6 @@ export async function watchSpawnExit(
   intervalMs = watchIntervalMs,
 ): Promise<void> {
   let generation: string | undefined;
-  // A Codex child's hooks name no child, since its thread did not exist yet; its record does.
-  const record = runRecord(name, run);
-  const from = child || (record ? `${record.agent}:${record.id}` : "");
   const boxes = paneOutboxes(name, run);
   let retryAt: number | undefined;
   for (;;) {
@@ -924,8 +941,8 @@ export async function watchSpawnExit(
     }
     // The child runs in its agent's sandbox, which hides the sessions, so this watcher, outside it, delivers for it.
     // A failed pass waits out its retry delay rather than running discovery on every tick.
-    if (from && (retryAt === undefined ? boxes.some((box) => outboxFiles(box).length > 0) : Date.now() >= retryAt))
-      retryAt = (await relayOutbox(boxes, from, name, run)) ? Date.now() + relayRetryMs : undefined;
+    if (retryAt === undefined ? boxes.some((box) => outboxFiles(box).length > 0) : Date.now() >= retryAt)
+      retryAt = (await relayOutbox(boxes, child, name, run)) ? Date.now() + relayRetryMs : undefined;
     await sleep(intervalMs);
   }
 }
@@ -950,7 +967,7 @@ function watchInBackground(name: string, child: string, parent: string, run = ""
 
 /** Start a headless agent in kiln's tmux server and record the calling agent, if any, as its parent. Returns its kiln id. */
 export async function spawnAgent(options: SpawnOptions, parent?: string): Promise<string> {
-  return startSpawn(options, loadSettings(), parent);
+  return (await startSpawn(options, loadSettings(), parent)).child;
 }
 
 async function startSpawn(
@@ -958,7 +975,7 @@ async function startSpawn(
   settings: Settings,
   parent?: string,
   selectedRoute?: Route,
-): Promise<string> {
+): Promise<{ child: string; receipt?: string }> {
   const command = settings.agents[options.agent];
   if (!command[0] || !Bun.which(command[0]))
     throw new Error(`${command[0] ?? agentName(options.agent)} is not on PATH`);
@@ -1044,7 +1061,7 @@ async function startSpawn(
     // The thread id names the rollout, which stays readable after the process exits. A run that hangs before starting
     // its thread has no rollout, and keeps the name of its process.
     const id = thread ?? `${pid}:${startedAt}`;
-    recordSpawn({
+    const saved = recordSpawn({
       agent,
       id,
       cwd: options.dir,
@@ -1057,9 +1074,17 @@ async function startSpawn(
       interactive,
       ...account,
     });
-    watchInBackground(name, "", parent ?? "");
-    if (ended(name)) await reportSpawnExit(name, "", parent ?? "");
-    return `${agent}:${id}`;
+    if (saved || !options.handoffReceipt) {
+      watchInBackground(name, "", parent ?? "");
+      if (ended(name)) {
+        try {
+          await reportSpawnExit(name, "", parent ?? "");
+        } catch {
+          // A reporting failure does not undo startup. The exit watcher owns the report.
+        }
+      }
+    }
+    return { child: `${agent}:${id}`, receipt: saved ? options.handoffReceipt : undefined };
   }
 
   const id = options.resume?.id ?? (options.agent === "opencode" ? newOpencodeSessionId() : crypto.randomUUID());
@@ -1165,7 +1190,7 @@ async function startSpawn(
   recordSpawn({ ...run, pid, ...paneIdentity(name) });
   watchInBackground(name, `${options.agent}:${id}`, parent ?? "", token);
   if (ended(name)) await reportSpawnExit(name, `${options.agent}:${id}`, parent ?? "", token);
-  return `${options.agent}:${id}`;
+  return { child: `${options.agent}:${id}` };
 }
 
 /**
@@ -1173,8 +1198,8 @@ async function startSpawn(
  * reporter's run was reported, or failed to start. A reporter naming no run acts only on a record whose hooks name none
  * either, from a Codex spawn or an older kiln.
  */
-function runRecord(name: string, run: string, lookup = spawnRecord): Saved | undefined {
-  const record = lookup(name);
+function runRecord(name: string, run: string): Saved | undefined {
+  const record = storedSpawnRecord(name);
   // The hook can beat registration. The spawner checks for an already-ended pane after saving its record.
   if (!record) return undefined;
   return (run ? Number(run) === record.startedAt : !record.runBound) ? record : undefined;
@@ -1191,12 +1216,17 @@ export async function reportSpawnExit(
   parent: string,
   run = "",
 ): Promise<"retry" | undefined> {
-  const reported = runRecord(name, run);
+  const boxes = paneOutboxes(name, run);
+  let reported: Saved | undefined;
+  try {
+    reported = runRecord(name, run);
+  } catch {
+    return hasQueuedReceipt(boxes) ? "retry" : undefined;
+  }
   if (!reported) return;
   // A spawn from a shell, a timer or a detached worker records no caller, but the parent found for it later by process
   // ancestry is in the record, so an exit report still reaches the session that started the child.
   let recipients: Session[] | undefined = [];
-  const boxes = paneOutboxes(name, run);
   if (parent || reported.parent || boxes.some((box) => outboxFiles(box).length > 0)) {
     try {
       const settings = loadSettings();
@@ -1211,7 +1241,12 @@ export async function reportSpawnExit(
   }
   // Discovery can pause long enough for another reporter to reap this run and a resumed run to exit in the same pane,
   // so the run is checked again, and the record read now names who is told. From here to the post nothing is awaited.
-  const record = runRecord(name, run);
+  let record: Saved | undefined;
+  try {
+    record = runRecord(name, run);
+  } catch {
+    return reported.handoffReceipt ? "retry" : undefined;
+  }
   if (!record) return;
   const identity = `${record.agent}:${record.id}`;
   const to = parent || record.parent || "";
@@ -1289,7 +1324,7 @@ export async function reapUnclaimed(now = Date.now()): Promise<number> {
   let reaped = 0;
   for (const dead of await deadPanes()) {
     const run = hookRun(dead.hook);
-    if (run === undefined || now - dead.diedAt < reapAfterMs || runRecord(dead.name, run, storedSpawnRecord)) continue;
+    if (run === undefined || now - dead.diedAt < reapAfterMs || runRecord(dead.name, run)) continue;
     if (reapEnded(dead)) reaped++;
   }
   return reaped;
@@ -1370,19 +1405,19 @@ function codexHandoff(id: string, cwd: string, prompt?: string) {
   return { receipt, prompt: brief };
 }
 
-/** Start Codex in its own pane and return the receipt address. Startup alone cannot confirm continuation. */
+/** Start Codex in its own pane and return the launch and any registered receipt. */
 export async function moveToCodex(
   name: string,
   id: string,
   cwd: string,
   route: Route,
   settings: Settings,
-): Promise<string | undefined> {
+): Promise<{ child: string; receipt?: string } | undefined> {
   if (!exists(name) || ended(name)) return undefined;
   const record = spawnRecord(name);
   const handoff = codexHandoff(id, cwd, record?.brief);
   if (!handoff) return undefined;
-  const child = await startSpawn(
+  const launch = await startSpawn(
     {
       agent: "codex",
       dir: cwd,
@@ -1400,14 +1435,20 @@ export async function moveToCodex(
       post(
         spawnReportSender(`claude:${id}`),
         record.parent,
-        `Child claude:${id} reached its usage limit. Codex handoff started as ${child}. Continuation unconfirmed. Check with kiln msg handoff ${handoff.receipt}`,
+        `Child claude:${id} reached its usage limit. Codex handoff started as ${launch.child}. Continuation unconfirmed. ${handoffReceiptNotice(launch.receipt)}`,
       );
       await flush([]);
     } catch {
       // A report that could not be delivered does not undo the handoff.
     }
   }
-  return handoff.receipt;
+  return launch;
+}
+
+export function handoffReceiptNotice(receipt?: string): string {
+  return receipt
+    ? `Check the first acknowledgment for this handoff with kiln msg handoff ${receipt}`
+    : "Kiln could not register a handoff receipt.";
 }
 
 /** When the Claude conversation `id` was refused on its usage limit, if nothing has been said to it since. */
@@ -1482,7 +1523,7 @@ async function restartOnNextAccount(
     const prompt = promptFor(resume !== undefined);
     const handoff = switched ? codexHandoff(record.id, record.cwd, prompt) : undefined;
     const receipt = handoff?.receipt ?? record.handoffReceipt;
-    const child = await startSpawn(
+    const launch = await startSpawn(
       {
         agent,
         dir: record.cwd,
@@ -1500,8 +1541,8 @@ async function restartOnNextAccount(
     );
     const account = `${agentName(agent)} account ${route.name ?? defaultAccount}`;
     report = receipt
-      ? `${stopped} Handoff started on ${account} as ${child}. This run's progress is unconfirmed. Check the first acknowledgment for this handoff with kiln msg handoff ${receipt}`
-      : `${stopped} Restarted on ${account} as ${child}: ${
+      ? `${stopped} Handoff started on ${account} as ${launch.child}. This run's progress is unconfirmed. ${handoffReceiptNotice(launch.receipt)}`
+      : `${stopped} Restarted on ${account} as ${launch.child}: ${
           resume
             ? "the same conversation resumed, since Claude accounts share their transcripts"
             : "a fresh run given the original brief and the child's last output, since this agent keeps conversations per account"
