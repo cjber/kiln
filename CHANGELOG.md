@@ -10,6 +10,7 @@ verbatim.
 ## [Unreleased]
 
 - **Background task notifications no longer block Claude failover.** A notification recorded only in the transcript preserves the usage limit, so eligible work can continue on another account or in Codex.
+- **Claude-to-Codex handoff notices name the successor and say when continuation is unconfirmed.** Kiln can start a Codex process before it opens a conversation, so the notice reports the launch and includes the successor's current identity.
 - **Hidden session processes no longer appear stopped.** When a sandbox hides the processes kiln needs to check, the CLI reports why it cannot list them and live views retain the last verified sessions with activity unknown. Status updates resume when discovery succeeds again.
 - **Headless Codex turns stay visible when global options precede `exec`.** kiln reads the same command line for both interactive and headless discovery, so a scheduled Codex run started with `--sandbox` stays visible while it works.
 

@@ -1318,25 +1318,27 @@ function codexHandoff(id: string, cwd: string, prompt?: string): string | undefi
   if (!prompt && !transcript) return undefined;
   return [
     prompt,
-    "The Claude session reached its usage limit. Continue its task from the existing work.",
-    transcript && `Read the relevant user and assistant messages in this Claude transcript for context: ${transcript}`,
+    "The Claude session reached its usage limit. Continue all unfinished work from the existing state.",
+    transcript &&
+      `Read the full Claude transcript in sections, including later user instructions and child reports: ${transcript}`,
+    "Reconstruct the outstanding scope, including child work, current blockers, and next checks. Restore the persistent goal if the harness supports it. Acknowledge the outstanding scope in your first progress update, then continue the work.",
   ]
     .filter(Boolean)
     .join("\n\n");
 }
 
-/** Start Codex in its own pane so the original Claude session remains available. */
+/** Start Codex in its own pane and return its identity. Starting a process does not confirm it took over the task. */
 export async function moveToCodex(
   name: string,
   id: string,
   cwd: string,
   route: Route,
   settings: Settings,
-): Promise<boolean> {
-  if (!exists(name) || ended(name)) return false;
+): Promise<string | undefined> {
+  if (!exists(name) || ended(name)) return undefined;
   const record = spawnRecord(name);
   const handoff = codexHandoff(id, cwd, record?.brief);
-  if (!handoff) return false;
+  if (!handoff) return undefined;
   const child = await startSpawn(
     {
       agent: "codex",
@@ -1354,14 +1356,14 @@ export async function moveToCodex(
       post(
         spawnReportSender(`claude:${id}`),
         record.parent,
-        `Child claude:${id} reached its usage limit and continued as ${child}.`,
+        `Child claude:${id} reached its usage limit. Codex handoff started as ${child}. Continuation unconfirmed.`,
       );
       await flush([]);
     } catch {
       // A report that could not be delivered does not undo the handoff.
     }
   }
-  return true;
+  return child;
 }
 
 /** When the Claude conversation `id` was refused on its usage limit, if nothing has been said to it since. */
@@ -1453,7 +1455,7 @@ async function restartOnNextAccount(
       resume
         ? "the same conversation resumed, since Claude accounts share their transcripts"
         : switched
-          ? "a fresh Codex conversation given the original brief and the Claude handoff"
+          ? "a fresh Codex handoff, continuation unconfirmed"
           : "a fresh run given the original brief and the child's last output, since this agent keeps conversations per account"
     }.`;
   } catch (error) {

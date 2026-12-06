@@ -284,12 +284,13 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
   const move = async () => {
     throw new Error("unexpected Claude restart");
   };
-  const moveCodex = async () => true;
+  // A process identity is returned when the successor has not opened a Codex thread yet.
+  const moveCodex = async () => "codex:1234:5678";
   const dir = join(root, "codex-claims");
   const failover = (settings: Settings, claims = dir) =>
     failOverLimited([session], settings, now, claims, route, move, () => now, undefined, undefined, moveCodex);
   expect((await failover(defaults)).map(failoverNotice)).toEqual([
-    "task reached its usage limit and moved to Codex account default",
+    "task reached its usage limit. Codex handoff started as codex:1234:5678 on account default. Continuation unconfirmed.",
   ]);
   expect(await failover(defaults)).toEqual([]);
   expect(attempts.slice(0, 2)).toEqual(["claude", "codex"]);
@@ -335,7 +336,12 @@ test("a live Codex continuation starts with the transcript and leaves Claude's p
     ...defaults,
     agents: { ...defaults.agents, codex: [command, join(locks, "abcd-1234.lock"), received] },
   };
-  expect(await moveToCodex(name, id, root, { env: {} }, settings)).toBe(true);
-  expect(readFileSync(received, "utf8")).toContain(transcript);
+  expect(await moveToCodex(name, id, root, { env: {} }, settings)).toBe("codex:abcd-1234");
+  const prompt = readFileSync(received, "utf8");
+  expect(prompt).toContain(
+    `Read the full Claude transcript in sections, including later user instructions and child reports: ${transcript}`,
+  );
+  expect(prompt).toContain("Restore the persistent goal if the harness supports it.");
+  expect(prompt).toContain("Acknowledge the outstanding scope in your first progress update");
   expect(exists(name)).toBe(true);
 });
