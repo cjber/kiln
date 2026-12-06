@@ -145,6 +145,14 @@ test("a finished background job uses the same status word in its row and its det
   expect(hint.startsWith(label)).toBe(true);
 });
 
+test("ready and completed sessions keep distinct labels and tones", () => {
+  const ready = sessionStatus({ ...parent, activity: "idle" });
+  const completed = sessionStatus({ ...parent, activity: "idle", lifecycle: "completed" });
+  expect(ready.label).toBe("ready");
+  expect(completed.label).toBe("completed");
+  expect(ready.tone).not.toBe(completed.tone);
+});
+
 test("the viewport counts a session's detail line and keeps its heading pinned", () => {
   const session = (pid: number, cwd: string): Session => ({
     ...parent,

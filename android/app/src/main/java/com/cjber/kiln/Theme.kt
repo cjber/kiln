@@ -92,12 +92,12 @@ fun KilnTheme(content: @Composable () -> Unit) {
     }
 }
 
-/** The TUI's status tones: working is dim, needs input yellow, ready and completed green. */
+/** Session status colors follow the terminal palette. */
 fun activityColor(activity: Activity): Color =
     when (activity) {
         Activity.WORKING -> Tui.fg
         Activity.WAITING -> Tui.yellow
-        Activity.IDLE,
+        Activity.IDLE -> Tui.teal
         Activity.COMPLETED -> Tui.green
         Activity.STOPPED,
         Activity.UNKNOWN -> Tui.fgDim
