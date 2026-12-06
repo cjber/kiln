@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSy
 import { createConnection } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import configText from "../tmux.conf" with { type: "text" };
 
@@ -13,11 +14,11 @@ export const kiln = import.meta.dir.startsWith("/$bunfs/")
   ? process.execPath
   : join(import.meta.dir, "..", "bin", "kiln");
 /** The tmux server kiln runs its sessions on, read on each call, so a test can point kiln at a server of its own. */
-export const tmuxServer = () => Bun.env.KILN_TMUX_SERVER || "kiln";
+export const tmuxServer = () => process.env.KILN_TMUX_SERVER || "kiln";
 const tmux = () => ["tmux", "-L", tmuxServer()];
 /** The socket of the tmux server `-L name`, where tmux puts it: `$TMUX_TMPDIR/tmux-<uid>/`, `/tmp` when unset. */
 export const tmuxSocket = (name = tmuxServer()) =>
-  join(Bun.env.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.()}`, name);
+  join(process.env.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.()}`, name);
 
 /** The kernel's own process namespace, `PROC_PID_INIT_INO`, which every process is in unless something isolates it. */
 const hostPidNamespace = "pid:[4026531836]";
@@ -112,7 +113,7 @@ function run(...args: string[]): boolean {
  * from an agent in kiln's tmux is, would set the new session's options and hooks on the caller's own window instead.
  */
 function runNew(...args: string[]): boolean {
-  const { TMUX: _client, TMUX_PANE: _pane, ...env } = Bun.env;
+  const { TMUX: _client, TMUX_PANE: _pane, ...env } = process.env;
   return ran(args, env);
 }
 
@@ -238,7 +239,7 @@ export async function submitText(name: string, text: string): Promise<void> {
     run("delete-buffer", "-b", buffer);
     throw new Error(`could not type into ${name}`);
   }
-  await Bun.sleep(300);
+  await sleep(300);
   if (!run("send-keys", "-t", target, "Enter")) throw new Error(`could not type into ${name}`);
 }
 
@@ -275,13 +276,13 @@ export async function pick(name: string, keys: string[], text?: string): Promise
   if (keys.length && !run("send-keys", "-t", target, ...keys)) throw new Error(`could not type into ${name}`);
   if (text) {
     const buffer = `kiln-${crypto.randomUUID()}`;
-    await Bun.sleep(150);
+    await sleep(150);
     if (!run("set-buffer", "-b", buffer, "--", text) || !run("paste-buffer", "-p", "-d", "-b", buffer, "-t", target)) {
       run("delete-buffer", "-b", buffer);
       throw new Error(`could not type into ${name}`);
     }
   }
-  await Bun.sleep(300);
+  await sleep(300);
   if (!run("send-keys", "-t", target, "Enter")) throw new Error(`could not type into ${name}`);
 }
 
@@ -697,7 +698,7 @@ export async function survives(name: string, graceMs: number, pollMs = 250): Pro
       if (exit.waiting === "exiting") return abandon(exit);
       if (release(exit)) return true;
     }
-    await Bun.sleep(pollMs);
+    await sleep(pollMs);
   }
 }
 
@@ -724,7 +725,7 @@ export async function awaitStart(
       if (!closed.acted && closed.replaced) return true;
       return { hung: closed.acted ? lastLines(closed.printed) : "" };
     }
-    await Bun.sleep(pollMs);
+    await sleep(pollMs);
   }
 }
 
@@ -817,7 +818,7 @@ function applySettings(settings: Settings): boolean {
 export async function attach(name: string, settings: Settings): Promise<void> {
   if (!applySettings(settings)) throw new Error("could not configure kiln's tmux server");
   // Kiln's server is separate from any tmux kiln itself runs in, so the nesting guard does not apply.
-  const { TMUX: _outer, ...env } = Bun.env;
+  const { TMUX: _outer, ...env } = process.env;
   const client = Bun.spawn([...tmux(), "attach-session", "-t", name], {
     stdin: "inherit",
     stdout: "ignore",

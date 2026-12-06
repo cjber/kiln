@@ -89,7 +89,7 @@ function nearestAgent(pid = process.ppid): Agent | undefined {
  * process above the caller decides which id is its own.
  */
 export function callerIdentity(
-  environment: Record<string, string | undefined> = Bun.env,
+  environment: Record<string, string | undefined> = process.env,
   nearest: Agent | null = nearestAgent() ?? null,
 ): string | undefined {
   const present = (Object.entries(sessionVariables) as [Agent, string][]).filter(([, name]) => environment[name]);

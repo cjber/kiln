@@ -10,7 +10,7 @@ const keep = 7 * 24 * 60 * 60 * 1000;
 
 export class UploadsFull extends Error {}
 
-export const uploadsDirectory = () => join(Bun.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kiln", "uploads");
+export const uploadsDirectory = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kiln", "uploads");
 
 /** A name that is safe as one path segment and still tells the agent what the file is. */
 export function uploadName(name: string): string {

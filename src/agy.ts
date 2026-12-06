@@ -13,7 +13,7 @@ export function isAgyConversationId(id: string): boolean {
 }
 
 /** Where `agy` keeps its conversation databases, its summaries and its presence locks. */
-export function agyHome(env: Record<string, string | undefined> = Bun.env): string {
+export function agyHome(env: Record<string, string | undefined> = process.env): string {
   return join(env.HOME || homedir(), ".gemini", "antigravity-cli");
 }
 

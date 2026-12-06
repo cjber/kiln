@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { pinFor } from "./accounts";
 import { claudeTranscript, findClaudeTranscript } from "./claude-inbox";
@@ -50,7 +51,7 @@ export async function archiveClosed(
   running: (pid: number) => boolean = processRunning,
 ): Promise<void> {
   const deadline = Date.now() + waitMs;
-  while (session.pid !== undefined && running(session.pid) && Date.now() < deadline) await Bun.sleep(50);
+  while (session.pid !== undefined && running(session.pid) && Date.now() < deadline) await sleep(50);
   await archiveConversation(session, id, true);
 }
 

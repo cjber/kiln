@@ -24,7 +24,7 @@ const keepMs = 7 * 24 * 60 * 60 * 1000;
 export const sendLimit = { count: 20, perMs: 10 * 60 * 1000 };
 
 export const mailboxPath = () =>
-  join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "mailbox.sqlite");
+  join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "mailbox.sqlite");
 
 /** A peer is a mailbox identity that is not a running session, named with a leading `@`. */
 const PEER = /^@[A-Za-z0-9._:-]{1,63}$/;

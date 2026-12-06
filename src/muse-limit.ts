@@ -12,7 +12,7 @@ export type LimitHit = {
   limit?: LimitScope;
 };
 
-const museSessions = () => join(Bun.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "muse", "sessions");
+const museSessions = () => join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "muse", "sessions");
 
 /**
  * The one sentence Muse puts its reset time in: its `run.terminal` reason is the vendor's prose, and no other field of

@@ -36,7 +36,7 @@ const timeoutMs = 1_500;
 
 /** Codex's default home, or the account home a caller names. */
 export function codexHome(home?: string): string {
-  return home ?? Bun.env.CODEX_HOME ?? join(homedir(), ".codex");
+  return home ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
 }
 
 function controlSocket(home?: string): string {

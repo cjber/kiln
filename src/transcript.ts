@@ -34,7 +34,7 @@ type Progress = Facts & {
 
 const cache = new Map<string, Progress>();
 
-const storePath = () => join(Bun.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kiln", "transcripts.sqlite");
+const storePath = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kiln", "transcripts.sqlite");
 const stores = new Map<string, Database>();
 /** Raised when a new fact is read: a row already read past its record cannot supply it, and older rows expire unused. */
 const factsVersion = 3;

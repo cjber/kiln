@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { type Account, claudeHome, defaultAccount, expandHome } from "./accounts";
 import { agyConversationId } from "./agy";
@@ -719,7 +720,7 @@ export async function spawnedConversation(
   find: (pid: number) => string | undefined,
   waitMs = codexThreadWaitMs,
 ): Promise<string | undefined> {
-  for (const deadline = Date.now() + waitMs; ; await Bun.sleep(25)) {
+  for (const deadline = Date.now() + waitMs; ; await sleep(25)) {
     const thread = find(pid);
     // An exited run that tmux has not reaped yet is gone too, so a lost SIGCHLD does not hold the wait to its deadline.
     if (thread || hasExited(pid) !== false || Date.now() >= deadline) return thread;
@@ -740,7 +741,7 @@ async function settledExit(
   name: string,
   pid: number | undefined,
 ): Promise<{ status: number; output: string } | undefined> {
-  for (const deadline = Date.now() + exitReadWaitMs; ; await Bun.sleep(25)) {
+  for (const deadline = Date.now() + exitReadWaitMs; ; await sleep(25)) {
     const seen = paneState(name);
     if (seen === "gone") return undefined;
     if (!("waiting" in seen)) return seen;
@@ -838,7 +839,7 @@ export async function settleClaudeTrust(
  * pane, and report a child it cannot see as ended without its status.
  */
 export function exitReporter(...args: string[]): string[] {
-  const directory = Bun.env.TMUX_TMPDIR ? [`TMUX_TMPDIR=${Bun.env.TMUX_TMPDIR}`] : [];
+  const directory = process.env.TMUX_TMPDIR ? [`TMUX_TMPDIR=${process.env.TMUX_TMPDIR}`] : [];
   return ["env", `KILN_TMUX_SERVER=${tmuxServer()}`, ...directory, kiln, "msg", ...args];
 }
 
@@ -885,7 +886,7 @@ export async function watchSpawnExit(
     // A failed pass waits out its retry delay rather than running discovery on every tick.
     if (from && (retryAt === undefined ? boxes.some((box) => outboxFiles(box).length > 0) : Date.now() >= retryAt))
       retryAt = (await relayOutbox(boxes, from)) ? Date.now() + relayRetryMs : undefined;
-    await Bun.sleep(intervalMs);
+    await sleep(intervalMs);
   }
 }
 
@@ -1016,10 +1017,10 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
   // That is the routed account's, which the command names itself, so the pane's environment cannot put it elsewhere.
   const configDir =
     route.env.CLAUDE_CONFIG_DIR ||
-    (route.unset === "CLAUDE_CONFIG_DIR" ? undefined : Bun.env.CLAUDE_CONFIG_DIR) ||
+    (route.unset === "CLAUDE_CONFIG_DIR" ? undefined : process.env.CLAUDE_CONFIG_DIR) ||
     undefined;
   if (options.interactive) {
-    const { json } = claudeConfig({ ...Bun.env, CLAUDE_CONFIG_DIR: configDir });
+    const { json } = claudeConfig({ ...process.env, CLAUDE_CONFIG_DIR: configDir });
     assertOnboarded(json, configDir);
     await trustClaudeWorkspace(options.dir, json);
   }
@@ -1259,7 +1260,7 @@ export async function moveClaude(
 ): Promise<boolean> {
   const configDir = route.env.CLAUDE_CONFIG_DIR || undefined;
   // Claude asks about a folder its config has not trusted, and the new account's config is another file.
-  await trustClaudeWorkspace(cwd, claudeConfig({ ...Bun.env, CLAUDE_CONFIG_DIR: configDir }).json);
+  await trustClaudeWorkspace(cwd, claudeConfig({ ...process.env, CLAUDE_CONFIG_DIR: configDir }).json);
   const conversation = claudeConversation(id);
   const resume = { id, codeMode: conversation?.codeMode === true, title: conversation?.title };
   const record = spawnRecord(name);
@@ -1310,7 +1311,7 @@ export function claudeRunHome(account: string | undefined, accounts: readonly Ac
     return found ? expandHome(found.home) : undefined;
   }
   if (account === defaultAccount && named.length) return claudeHome();
-  return Bun.env.CLAUDE_CONFIG_DIR ? expandHome(Bun.env.CLAUDE_CONFIG_DIR) : claudeHome();
+  return process.env.CLAUDE_CONFIG_DIR ? expandHome(process.env.CLAUDE_CONFIG_DIR) : claudeHome();
 }
 
 /** What a restarted child is told. */

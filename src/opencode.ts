@@ -229,7 +229,7 @@ const routes = {
  * Only a loopback address is accepted, so the password never leaves this machine.
  */
 export function opencodeService(
-  path = join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", "service.json"),
+  path = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", "service.json"),
 ): { url: string; authorization: string } {
   const { url, password } = JSON.parse(readFileSync(path, "utf8")) as { url?: unknown; password?: unknown };
   if (typeof url !== "string" || typeof password !== "string" || !password)

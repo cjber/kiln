@@ -12,7 +12,7 @@ import type { Agent } from "./sessions";
  * a run that ended on the provider's limit is the only evidence there is; the record also covers a number-less gap
  * for Codex and Claude between their usage reads. It lives in kiln's state directory and expires by itself.
  */
-const spentPath = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "spent.json");
+const spentPath = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "spent.json");
 
 const key = (agent: Agent, account: string | undefined) => `${agent}:${account ?? defaultAccount}`;
 

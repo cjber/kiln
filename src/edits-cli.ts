@@ -1,5 +1,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { blame } from "./blame";
 import {
@@ -131,7 +132,7 @@ export async function runEditsCli(command: "edits" | "blame", args: string[]): P
         }
       }
       first = false;
-      await Bun.sleep(2_000);
+      await sleep(2_000);
     }
   }
   if (positionals.length > 1) throw new Error(editsUsage);

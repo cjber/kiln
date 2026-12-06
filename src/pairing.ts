@@ -7,7 +7,8 @@ import type { PushTarget } from "./push";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const secret = () => randomBytes(32).toString("base64url");
-const statePath = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "devices.sqlite");
+const statePath = () =>
+  join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "devices.sqlite");
 export type Device = { id: string; name: string; createdAt: number };
 /** A session a phone started, kept so `kiln devices` can show what each phone did. */
 export type Start = { agent: string; directory: string; at: number };

@@ -149,7 +149,7 @@ write = false
 `;
 
 function settingsPath(): string {
-  const root = Bun.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+  const root = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
   return join(root, "kiln", "config.toml");
 }
 

@@ -72,7 +72,7 @@ const reads = new Map<string, { at: number; allowance: OpencodeAllowance | undef
 /** The Go allowance of the OpenCode login under `dataHome`, asked at most once a minute. */
 export async function opencodeAllowance(
   now: number,
-  dataHome = Bun.env.XDG_DATA_HOME || join(homedir(), ".local", "share"),
+  dataHome = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"),
 ): Promise<OpencodeAllowance | undefined> {
   const read = reads.get(dataHome);
   if (read && now - read.at < everyMs) return read.allowance;

@@ -20,7 +20,7 @@ export type Failover =
   | { kind: "stuck"; session: Session; reason: string }
   | { kind: "failed"; session: Session; to: string };
 
-const stateDir = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "failover");
+const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "failover");
 
 /**
  * Take `step` of one refusal for this process alone. The list and the phone server both watch the sessions, so each
@@ -160,7 +160,8 @@ export function failoverNotice(event: Failover): string {
   }
 }
 
-const limitedDir = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "accounts-limited");
+const limitedDir = () =>
+  join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "accounts-limited");
 
 /**
  * The accounts that have allowance again: each was seen at its limit, and the time the provider gave for it has now

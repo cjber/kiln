@@ -90,11 +90,11 @@ function realRoot(agent: AccountAgent): string {
     case "claude":
       return claudeHome();
     case "codex":
-      return Bun.env.CODEX_HOME ?? join(homedir(), ".codex");
+      return process.env.CODEX_HOME ?? join(homedir(), ".codex");
     case "muse":
-      return Bun.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+      return process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
     case "opencode":
-      return Bun.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+      return process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
   }
 }
 
@@ -196,7 +196,7 @@ export async function runLoginCli(args: readonly string[], settings: Settings): 
   if (!Bun.which(argv[0] ?? "")) throw new Error(`${argv[0]} is not on PATH`);
   prepareHome(account);
   const child = Bun.spawn(argv, {
-    env: { ...Bun.env, ...accountEnv(account) },
+    env: { ...process.env, ...accountEnv(account) },
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",

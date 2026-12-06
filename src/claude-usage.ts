@@ -63,7 +63,7 @@ export function claudeUsageSince(at: number): void {
   staleBefore = Math.max(staleBefore, at);
 }
 
-const stateDir = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "claude-usage");
+const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "claude-usage");
 
 function readFile(path: string): Read | undefined {
   try {
@@ -102,7 +102,7 @@ export async function askClaude(home: string): Promise<boolean | undefined> {
   if (!claude) return undefined;
   // `~/.claude` is Claude Code's home only with its variable unset. A launcher's own variable naming where the
   // credentials are kept would have Claude Code answer for that login instead, so it is not passed on.
-  const { CLAUDE_CONFIG_DIR: _own, CLAUDE_SECURESTORAGE_CONFIG_DIR: _stored, ...env } = Bun.env;
+  const { CLAUDE_CONFIG_DIR: _own, CLAUDE_SECURESTORAGE_CONFIG_DIR: _stored, ...env } = process.env;
   try {
     const child = Bun.spawn([claude, "auth", "status"], {
       env: sameHome(home) === sameHome(claudeHome()) ? env : { ...env, CLAUDE_CONFIG_DIR: home },
