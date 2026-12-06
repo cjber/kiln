@@ -433,7 +433,9 @@ test("a session quit in its kiln pane, even after a respawn, is recorded closed 
     tmux("set-option", "-w", "-t", "=agent:", "remain-on-exit", "off");
     // A person quits the agent; the server runs on long enough for the hook, then is killed before any discovery.
     tmux("send-keys", "-t", "=agent:", "Enter");
+    // The hook's kiln writes while this polls, so wait on its lock as the product's readers do.
     const db = new Database(path);
+    db.exec("PRAGMA busy_timeout=5000");
     const closed = () => db.query<{ pane: string }, []>("SELECT pane FROM closed").all();
     for (let tries = 0; closed().length === 0 && tries < 80; tries++) await Bun.sleep(50);
     expect(closed()).toEqual([{ pane: paneId as string }]);
