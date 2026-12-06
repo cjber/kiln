@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,7 +34,7 @@ import {
   spawnUsage,
   watchSpawnExit,
 } from "./spawn";
-import { ended, exists, kill, kiln as kilnPath, paneState, respawn, start } from "./tmux";
+import { ended, exists, kill, kiln as kilnPath, paneIdentity, paneState, respawn, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
 // A private tmux server, so these tests never touch the real sessions.
@@ -437,6 +438,29 @@ test("an exit before registration keeps the pane until the spawn is recorded", a
     expect(ended(name)).toBeUndefined();
   } finally {
     kill(name);
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+  }
+});
+
+test("a spawned run that quits cleanly is recorded closed in its pane, a failed one is not (#424)", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "closed-state");
+  const statuses = { "closed-child": "exit 0", "failed-child": "exit 3" };
+  try {
+    for (const [name, command] of Object.entries(statuses)) {
+      expect(start(name, paneDir, ["sh", "-c", command], name, true)).toBe(true);
+      for (let waited = 0; !ended(name) && waited < 2_000; waited += 20) await Bun.sleep(20);
+      recordSpawn({ agent: "codex", id: name, cwd: paneDir, startedAt: Date.now(), pane: name, ...paneIdentity(name) });
+    }
+    const quit = paneIdentity("closed-child")?.paneId;
+    for (const name of Object.keys(statuses)) await reportSpawnExit(name, "", "");
+    expect(ended("closed-child")).toBeUndefined();
+    const db = new Database(join(paneDir, "closed-state", "kiln", "sessions.sqlite"));
+    expect(db.query<{ pane: string }, []>("SELECT pane FROM closed").all()).toEqual([{ pane: quit as string }]);
+    db.close();
+  } finally {
+    for (const name of Object.keys(statuses)) kill(name);
     if (state === undefined) delete Bun.env.XDG_STATE_HOME;
     else Bun.env.XDG_STATE_HOME = state;
   }

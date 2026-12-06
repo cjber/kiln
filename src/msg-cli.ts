@@ -132,8 +132,8 @@ export async function runMsgCli(args: string[]): Promise<void> {
   }
   // A session `start` opened without an exit hook calls this from its pane-exited hook when its process exits.
   if (first === "closed") {
-    const [, pid, server] = args;
-    recordClosed(Number(pid), Number(server));
+    const [, pane, server] = args;
+    if (pane) recordClosed(pane, Number(server));
     return;
   }
   // A watcher the spawn started reports the same exit, and sweeps the same panes, when a tmux that lost the pane's SIGCHLD

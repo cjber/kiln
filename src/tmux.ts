@@ -172,24 +172,25 @@ export async function panePid(name: string): Promise<number | undefined> {
   return Number.isInteger(pid) && pid > 1 ? pid : undefined;
 }
 
-/** The pid of the tmux server that holds the session `name`. */
-export function paneServer(name: string): number | undefined {
-  const shown = Bun.spawnSync([...tmux(), "display-message", "-p", "-t", `=${name}:`, "#{pid}"], {
+/** The pid of the tmux server that holds the session `name`, and tmux's id for its pane. */
+export function paneIdentity(name: string): { server: number; paneId: string } | undefined {
+  const shown = Bun.spawnSync([...tmux(), "display-message", "-p", "-t", `=${name}:`, "#{pid} #{pane_id}"], {
     stdout: "pipe",
     stderr: "pipe",
   });
   if (shown.exitCode !== 0) return undefined;
-  const pid = Number(shown.stdout.toString().trim());
-  return Number.isInteger(pid) && pid > 1 ? pid : undefined;
+  const [pid, paneId = ""] = shown.stdout.toString().trim().split(" ");
+  const server = Number(pid);
+  return Number.isInteger(server) && server > 1 && paneId ? { server, paneId } : undefined;
 }
 
 /**
  * Every pane on kiln's server, dead ones included. Undefined when the server is there but did not answer, as a loaded
  * machine can keep it past the timeout: that says nothing about which sessions are in a pane, unlike no server at all.
- * `server` is the pid of the tmux server itself.
+ * `server` is the pid of the tmux server itself and `id` tmux's id for the pane, which a respawn keeps.
  */
-export async function panes(): Promise<{ name: string; pid: number; server: number }[] | undefined> {
-  const format = "#{pid} #{pane_pid} #{session_name}";
+export async function panes(): Promise<{ name: string; pid: number; server: number; id: string }[] | undefined> {
+  const format = "#{pid} #{pane_id} #{pane_pid} #{session_name}";
   const process = Bun.spawn([...tmux(), "list-panes", "-a", "-F", format], { stdout: "pipe", stderr: "ignore" });
   const timeout = setTimeout(() => process.kill(), 2_000);
   const [source, code] = await Promise.all([new Response(process.stdout).text(), process.exited]);
@@ -203,9 +204,10 @@ export async function panes(): Promise<{ name: string; pid: number; server: numb
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const [server, rest] = byFirstSpace(line);
-      const [pid, name] = byFirstSpace(rest);
-      return { name, pid: Number(pid), server: Number(server) };
+      const [server, afterServer] = byFirstSpace(line);
+      const [id, afterId] = byFirstSpace(afterServer);
+      const [pid, name] = byFirstSpace(afterId);
+      return { name, pid: Number(pid), server: Number(server), id };
     });
 }
 
@@ -410,8 +412,7 @@ export function start(
     return false;
   }
   const kept = keep ? [";", "set-option", "-w", "remain-on-exit", "on"] : [];
-  // Set with -F, so its formats are expanded now and name this pane's own process, which is gone once the hook fires.
-  const closed = onClose ? [";", "set-option", "-wF", "pane-exited", onClose] : [];
+  const closed = onClose ? [";", "set-option", "-w", "pane-exited", onClose] : [];
   return launched(argv, (command) =>
     runNew(
       "-f",

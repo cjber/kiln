@@ -32,6 +32,7 @@ import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes
 import { type Route, routed, routeNew, signIn } from "./routing";
 import {
   forget,
+  recordClosed,
   recordSpawn,
   restoreRow,
   type Saved,
@@ -60,9 +61,9 @@ import {
   hasExited,
   kill,
   kiln,
+  paneIdentity,
   paneOutput,
   panePid,
-  paneServer,
   paneState,
   reapEnded,
   respawn,
@@ -679,9 +680,10 @@ export function exitHook(argv: readonly string[]): string {
 
 /**
  * The `pane-exited` hook of a session `start` opens without an exit hook. It tells the saved sessions that the pane's
- * process exited while its server ran, which a server killed later cannot be read for. `start` expands its formats.
+ * run ended while its server ran, which a server killed later cannot be read for. tmux expands the formats when the hook
+ * fires: the pane's id, which a respawn keeps, and the server's pid.
  */
-export const closedHook = (): string => exitHook(exitReporter("closed", "#{pane_pid}", "#{pid}"));
+export const closedHook = (): string => exitHook(exitReporter("closed", "#{hook_pane}", "#{pid}"));
 
 /** What a spawned child's exit report says, naming the child and the reason its process printed, if any. */
 export function exitMessage(
@@ -1009,7 +1011,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
       parent,
       startedAt,
       pid,
-      server: paneServer(name),
+      ...paneIdentity(name),
       pane: name,
       ...account,
     });
@@ -1118,7 +1120,7 @@ export async function spawnAgent(options: SpawnOptions, parent?: string): Promis
     release();
     throw error;
   }
-  recordSpawn({ ...run, pid, server: paneServer(name) });
+  recordSpawn({ ...run, pid, ...paneIdentity(name) });
   watchInBackground(name, `${options.agent}:${id}`, parent ?? "", token);
   if (ended(name)) await reportSpawnExit(name, `${options.agent}:${id}`, parent ?? "", token);
   return `${options.agent}:${id}`;
@@ -1177,6 +1179,8 @@ export async function reportSpawnExit(name: string, _child: string, parent: stri
   // remain-on-exit removed it (#240). Reporters close a pane only once its report is posted, or when it has nobody to
   // report to, so a pane they closed had its status reported already, and this report, under the same id, is not posted.
   const ending = seen === "gone" ? undefined : seen;
+  // A run that quit on its own was closed, as a person closing it leaves it, so a server that dies later did not cut it off.
+  if (ending?.status === 0 && record.server !== undefined) recordClosed(ending.pane, record.server);
   // The hook, the watcher and the spawner can each reach here; only the one that posts the exit report restarts the child.
   const firstReport = !posted(exitReportId(record));
   if (to) {
@@ -1291,7 +1295,7 @@ export async function moveClaude(
     tried: tried.join(","),
     claudeHome: configDir ? expandHome(configDir) : claudeHome(),
     pid: await panePid(name),
-    server: paneServer(name),
+    ...paneIdentity(name),
   });
   watchInBackground(name, child, spawned.parent ?? "", token);
   return true;
