@@ -1514,6 +1514,45 @@ test("an exit watcher relays what a sandboxed child left in its outbox, as from 
   }
 });
 
+test("the host relays one handoff receipt from its successor's outbox while the process is live", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  const outbox = Bun.env.KILN_OUTBOX;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "handoff-receipt-state");
+  const name = `codex-${crypto.randomUUID()}`;
+  const peer = `@handoff:${name}`;
+  const alias = "1234:5678";
+  const body = "Scope: two tickets. First action: inspect CI.";
+  const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  let watching: Promise<void> | undefined;
+  try {
+    expect(start(name, paneDir, ["sleep", "60"], "handoff", true)).toBe(true);
+    recordSpawn({ agent: "codex", id: alias, cwd: paneDir, startedAt: Date.now(), pane: name });
+    mailbox.post("codex:other", peer, "normal message");
+    await runMsgCli(["handoff", peer, "--json"]);
+    expect(printed.mock.calls.at(-1)?.[0]).toBe("null");
+    Bun.env.KILN_OUTBOX = outboxPath("another-codex-spawn");
+    await expect(runMsgCli(["send", peer, "wrong sender"])).rejects.toThrow("only the Codex successor");
+    Bun.env.KILN_OUTBOX = outboxPath(name);
+    mkdirSync(Bun.env.KILN_OUTBOX, { recursive: true });
+    await runMsgCli(["send", peer, body]);
+    watching = watchSpawnExit(name, "", "", "", 20);
+    for (let waited = 0; !mailbox.handoffReceipt(peer) && waited < 2_000; waited += 20) await Bun.sleep(20);
+    await runMsgCli(["handoff", peer, "--json"]);
+    const receipt = JSON.parse(String(printed.mock.calls.at(-1)?.[0]));
+    expect(receipt).toMatchObject({ from: `codex:${alias}`, to: peer, body });
+  } finally {
+    kill(name);
+    await watching;
+    discovery.mockRestore();
+    printed.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    if (outbox === undefined) delete Bun.env.KILN_OUTBOX;
+    else Bun.env.KILN_OUTBOX = outbox;
+  }
+});
+
 test("a child's message to a headless run is returned to it, even one posted while discovery was down (#400)", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   Bun.env.XDG_STATE_HOME = join(paneDir, "outbox-refused-state");
