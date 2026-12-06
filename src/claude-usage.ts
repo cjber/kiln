@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -132,7 +133,7 @@ function sameHome(home: string): string {
 }
 
 const statePath = (home: string, dir: string) =>
-  join(dir, `${new Bun.CryptoHasher("sha256").update(sameHome(home)).digest("hex").slice(0, 16)}.json`);
+  join(dir, `${createHash("sha256").update(sameHome(home)).digest("hex").slice(0, 16)}.json`);
 
 function write(path: string, read: Read): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -143,7 +144,7 @@ function write(path: string, read: Read): void {
 }
 
 function tokenHash(token: string): string {
-  return new Bun.CryptoHasher("sha256").update(token).digest("hex");
+  return createHash("sha256").update(token).digest("hex");
 }
 
 /** The access token in `home`, if its credentials file holds one. */

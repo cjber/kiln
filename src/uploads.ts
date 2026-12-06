@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -48,6 +49,6 @@ export async function saveUpload(
   const directory = join(root, `${new Date(now).toISOString().slice(0, 10)}-${crypto.randomUUID().slice(0, 8)}`);
   mkdirSync(directory, { mode: 0o700 });
   const path = join(directory, uploadName(name));
-  await Bun.write(path, bytes);
+  await writeFile(path, new Uint8Array(bytes));
   return path;
 }

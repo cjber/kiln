@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
@@ -65,7 +66,7 @@ const notice = (text: string): Outcome => ({ kind: "notice", text });
 
 /** A phone matches a start response to its row by terminal, within the wire format's tmux name syntax. */
 export function remoteTerminal(remote: Remote, terminal: string): string {
-  return `remote-${new Bun.CryptoHasher("sha256").update(`${remote.name}\0${terminal}`).digest("hex").slice(0, 32)}`;
+  return `remote-${createHash("sha256").update(`${remote.name}\0${terminal}`).digest("hex").slice(0, 32)}`;
 }
 
 function attachRemote(remote: Remote, args: string[], reference: string, title: string): Outcome {
@@ -154,7 +155,7 @@ export async function openSession(session: Session, settings: Settings): Promise
           ? { kind: "done" }
           : notice("could not open this Claude cloud session in the browser");
       }
-      const name = `codex-cloud-${new Bun.CryptoHasher("sha256").update(place.id).digest("hex").slice(0, 16)}`;
+      const name = `codex-cloud-${createHash("sha256").update(place.id).digest("hex").slice(0, 16)}`;
       const command = [
         "sh",
         "-c",
@@ -256,7 +257,7 @@ export function agentCommand(
 
 /** kiln's tmux name for a session: a resumed conversation always gets the same one. */
 function sessionName(agent: Agent, resume?: string): string {
-  return `${agent}-${resume ? new Bun.CryptoHasher("sha256").update(resume).digest("hex").slice(0, 16) : crypto.randomUUID()}`;
+  return `${agent}-${resume ? createHash("sha256").update(resume).digest("hex").slice(0, 16) : crypto.randomUUID()}`;
 }
 
 /** Start an agent in a session on kiln's tmux server. A resumed conversation has one session, named after it, that a second open reuses. */
