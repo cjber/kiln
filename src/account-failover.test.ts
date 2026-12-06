@@ -320,11 +320,12 @@ test("a live Codex continuation starts with the transcript and leaves Claude's p
     command,
     [
       "#!/bin/sh",
-      'exec 3>"$1"',
+      'lock="$1"',
       'out="$2"',
       "shift 2",
       'for arg do prompt="$arg"; done',
       'printf "%s" "$prompt" > "$out"',
+      'exec 3>"$lock"',
       "exec sleep 30",
     ].join("\n"),
     { mode: 0o755 },
