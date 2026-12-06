@@ -152,3 +152,9 @@ exits, by the full name `kiln msg spawn` printed, so read a finished child's ans
 child is the exception: kiln cannot read its transcript, so its own message and exit report are
 its answer). Nebula uses its local device daemon
 as the bridge to these commands; kiln opens no extra network endpoint for peers.
+
+When a Claude-to-Codex launch prints a receipt address, run `kiln msg handoff <receipt> --json`.
+The address stays the same if Codex retries on another account. A receipt records the first
+successor to acknowledge the handoff, its stated scope, and its first action for up to seven days.
+Check the current run's progress before reporting a continuation as working. A missing receipt
+leaves continuation unconfirmed.

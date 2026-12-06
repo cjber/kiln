@@ -37,7 +37,7 @@ const cache = new Map<string, Progress>();
 const storePath = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kiln", "transcripts.sqlite");
 const stores = new Map<string, Database>();
 /** Raised when a new fact is read: a row already read past its record cannot supply it, and older rows expire unused. */
-const factsVersion = 3;
+const factsVersion = 4;
 const rowKey = (path: string) => `${factsVersion}:${path}`;
 const forgetAfterMs = 30 * 24 * 60 * 60 * 1000;
 
@@ -206,8 +206,13 @@ export function readTranscript(path: string): TranscriptDetails {
               if (note && !record.compactMetadata?.preservedMessages?.uuids?.includes(note.id)) note.dropped = true;
             }
             // A prompt or a tool result starts or continues a turn; a subagent's records are not the session's turn, and
-            // the summary Claude writes when it compacts the conversation, as it does while idle, is not a prompt.
-            else if (record.type === "user" && !record.isSidechain && !record.isCompactSummary) {
+            // Compact summaries and transcript-only queue entries do not start a turn.
+            else if (
+              record.type === "user" &&
+              !record.isSidechain &&
+              !record.isCompactSummary &&
+              record.queueTranscriptOnly !== true
+            ) {
               saved.turnEnded = false;
               saved.limited = undefined;
               // Claude Code marks its own notes on the record. A wrapped-up run answers later prompts and task

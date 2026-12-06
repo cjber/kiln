@@ -37,6 +37,7 @@ export type Saved = {
   account?: string;
   /** The prompt its spawn was given, kept so a run that stops on a usage limit can be restarted with it. */
   brief?: string;
+  handoffReceipt?: string;
   /** Accounts this brief already ran out of allowance on, comma separated, so a restart never returns to one. */
   tried?: string;
   /** Its spawn started the agent's full terminal UI, which stays open after a turn, rather than a headless run. */
@@ -78,7 +79,7 @@ function open(path: string): Database {
     db = new Database(path, { create: true, strict: true });
     chmodSync(path, 0o600);
     db.exec(
-      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, paneId TEXT, PRIMARY KEY (agent, id)); CREATE TABLE IF NOT EXISTS closed (boot TEXT NOT NULL, server INTEGER NOT NULL, serverStart INTEGER NOT NULL, pane TEXT NOT NULL, PRIMARY KEY (boot, server, serverStart, pane));",
+      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, handoffReceipt TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, paneId TEXT, PRIMARY KEY (agent, id)); CREATE TABLE IF NOT EXISTS closed (boot TEXT NOT NULL, server INTEGER NOT NULL, serverStart INTEGER NOT NULL, pane TEXT NOT NULL, PRIMARY KEY (boot, server, serverStart, pane));",
     );
     // Read and alter inside one immediate transaction, so two processes opening an old database at once
     // cannot both see a column missing and the second fail adding it.
@@ -88,6 +89,7 @@ function open(path: string): Database {
       ["runBound", "INTEGER"],
       ["account", "TEXT"],
       ["brief", "TEXT"],
+      ["handoffReceipt", "TEXT"],
       ["tried", "TEXT"],
       ["interactive", "INTEGER"],
       ["claudeHome", "TEXT"],
@@ -130,6 +132,7 @@ function fromRow(row: Row): Saved {
     runBound: row.runBound ? true : undefined,
     account: row.account ?? undefined,
     brief: row.brief ?? undefined,
+    handoffReceipt: row.handoffReceipt ?? undefined,
     tried: row.tried ?? undefined,
     interactive: row.interactive ? true : undefined,
     claudeHome: row.claudeHome ?? undefined,
@@ -232,6 +235,7 @@ export function reconcile(
       // What its spawn recorded for a restart on another account, which no listing carries.
       account: recorded?.account,
       brief: recorded?.brief,
+      handoffReceipt: recorded?.handoffReceipt,
       tried: recorded?.tried,
       interactive: recorded?.interactive,
       claudeHome: recorded?.claudeHome,
@@ -306,7 +310,7 @@ export function reconcile(
 /** Columns are named, so a state file a newer kiln gave more columns still takes this kiln's rows. */
 function insert(db: Database, item: Saved): void {
   db.query(
-    "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome, server, serverStart, paneId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, handoffReceipt, tried, interactive, claudeHome, server, serverStart, paneId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     item.agent,
     item.id,
@@ -322,6 +326,7 @@ function insert(db: Database, item: Saved): void {
     item.runBound ? 1 : null,
     item.account ?? null,
     item.brief ?? null,
+    item.handoffReceipt ?? null,
     item.tried ?? null,
     item.interactive ? 1 : null,
     item.claudeHome ?? null,
@@ -402,6 +407,7 @@ export function recordSpawn(
     runBound?: boolean;
     account?: string;
     brief?: string;
+    handoffReceipt?: string;
     tried?: string;
     interactive?: boolean;
     claudeHome?: string;
@@ -411,11 +417,11 @@ export function recordSpawn(
     paneId?: string;
   },
   path = statePath(),
-): void {
+): boolean {
   try {
     open(path)
       .query(
-        "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome, server, serverStart, paneId) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, id) DO UPDATE SET cwd = excluded.cwd, title = excluded.title, startedAt = excluded.startedAt, boot = excluded.boot, pid = excluded.pid, goneAt = NULL, parent = excluded.parent, pane = COALESCE(excluded.pane, sessions.pane), runBound = COALESCE(excluded.runBound, sessions.runBound), account = COALESCE(excluded.account, sessions.account), brief = COALESCE(excluded.brief, sessions.brief), tried = COALESCE(excluded.tried, sessions.tried), interactive = excluded.interactive, claudeHome = COALESCE(excluded.claudeHome, sessions.claudeHome), server = excluded.server, serverStart = excluded.serverStart, paneId = excluded.paneId",
+        "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, handoffReceipt, tried, interactive, claudeHome, server, serverStart, paneId) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, id) DO UPDATE SET cwd = excluded.cwd, title = excluded.title, startedAt = excluded.startedAt, boot = excluded.boot, pid = excluded.pid, goneAt = NULL, parent = excluded.parent, pane = COALESCE(excluded.pane, sessions.pane), runBound = COALESCE(excluded.runBound, sessions.runBound), account = COALESCE(excluded.account, sessions.account), brief = COALESCE(excluded.brief, sessions.brief), handoffReceipt = COALESCE(excluded.handoffReceipt, sessions.handoffReceipt), tried = COALESCE(excluded.tried, sessions.tried), interactive = excluded.interactive, claudeHome = COALESCE(excluded.claudeHome, sessions.claudeHome), server = excluded.server, serverStart = excluded.serverStart, paneId = excluded.paneId",
       )
       .run(
         item.agent,
@@ -430,6 +436,7 @@ export function recordSpawn(
         item.runBound ? 1 : null,
         item.account ?? null,
         item.brief ?? null,
+        item.handoffReceipt ?? null,
         item.tried ?? null,
         item.interactive ? 1 : null,
         item.claudeHome ?? null,
@@ -437,8 +444,10 @@ export function recordSpawn(
         (item.server === undefined ? undefined : processStartTicks(item.server)) ?? null,
         item.paneId ?? null,
       );
+    return true;
   } catch {
-    // The child still runs; only its recorded parent is lost.
+    // The child still runs. The caller can report which metadata could not be saved.
+    return false;
   }
 }
 

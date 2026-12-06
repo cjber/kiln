@@ -1,7 +1,17 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { conversationReader, endedConversationReader, type Page } from "./conversation";
-import { acknowledge, isPeer, peekUnread, peerName, post, takeUnread, writeOutbox } from "./mailbox";
+import {
+  acknowledge,
+  handoffBox,
+  handoffReceipt,
+  isPeer,
+  peekUnread,
+  peerName,
+  post,
+  takeUnread,
+  writeOutbox,
+} from "./mailbox";
 import { callerIdentity, findRecipient, flush, frame, interrupt, reachable, route, terminal } from "./messages";
 import { archiveOpencodeSession } from "./opencode";
 import { isRemoteName, remoteDirectory } from "./remotes";
@@ -37,6 +47,7 @@ const usage = `usage: kiln msg list [--json]          the sessions you can messa
                                    read the messages kiln could not deliver to you
        kiln msg ack <message-id...> [--as <@peer>]
                                    acknowledge messages after forwarding them
+       kiln msg handoff <receipt> [--json]  read the first acknowledgment for a Codex handoff
        kiln msg interrupt <name> [--json]  stop the session's turn in progress; follow with send to redirect it
        kiln msg view <name> [--json] [--cursor <cursor>]
                                    read a session transcript page
@@ -225,6 +236,18 @@ export async function runMsgCli(args: string[]): Promise<void> {
       if (rest.length !== (values.all ? 1 : 2) || text === undefined) break;
       const body = (text === "-" ? await Bun.stdin.text() : text).trim();
       if (!body) throw new Error("the message is empty");
+      const box = name && handoffBox(name);
+      if (box) {
+        const outbox = process.env.KILN_OUTBOX;
+        if (as || !outbox || process.env.KILN_HANDOFF_RECEIPT !== name)
+          throw new Error("only the Codex successor can acknowledge this handoff from its outbox");
+        writeOutbox(outbox, name, body);
+        const reason = "the host relay records the handoff receipt";
+        console.log(
+          values.json ? JSON.stringify([{ to: name, delivered: false, reason }]) : `${name}: queued; ${reason}`,
+        );
+        return;
+      }
       // A peer is not in the roster, so it is never typed into: the message waits in its mailbox.
       const peer = name !== undefined && isPeer(name) ? peerName(name) : undefined;
       if (peer !== undefined && peer === me) throw new Error("you cannot message yourself");
@@ -312,6 +335,28 @@ export async function runMsgCli(args: string[]): Promise<void> {
       if (values.json) console.log(JSON.stringify(messages, null, 2));
       else if (!messages.length) console.log("no new messages");
       else console.log(messages.map((message) => frame(message, sender(message.from))).join("\n\n---\n\n"));
+      return;
+    }
+    case "handoff": {
+      const [peer] = rest;
+      if (
+        rest.length !== 1 ||
+        values.all ||
+        values.peek ||
+        as ||
+        values.wait !== undefined ||
+        values.cursor !== undefined
+      )
+        break;
+      if (!handoffBox(peer)) throw new Error("expected the handoff receipt address from the launch notice");
+      const receipt = handoffReceipt(peer);
+      console.log(
+        values.json
+          ? JSON.stringify(receipt ?? null)
+          : receipt
+            ? `${receipt.from}\n${receipt.body}`
+            : "Continuation unconfirmed. No handoff receipt found.",
+      );
       return;
     }
     case "ack": {
