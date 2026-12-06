@@ -6,9 +6,9 @@ import { availableAgain, failOverLimited, failoverNotice } from "./account-failo
 import type { QuotaAccount } from "./quota";
 import type { Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
-import { moveClaude } from "./spawn";
+import { moveClaude, moveToCodex } from "./spawn";
 import { spentUntil } from "./spent";
-import { respawn, start } from "./tmux";
+import { exists, respawn, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
 // A private tmux server, so these tests never touch the real sessions.
@@ -129,8 +129,8 @@ test("a session no account can take is reported once and left in its pane", asyn
     place: { kind: "kiln", name: "claude-none" },
   };
   const settings: Settings = { ...defaults, accounts: [{ agent: "claude", name: "two", home: join(root, "two") }] };
-  const full = async (): Promise<never> => {
-    throw new Error("every claude account is at its limit");
+  const full = async (agent: string): Promise<never> => {
+    throw new Error(`every ${agent} account is at its limit`);
   };
   const moved: string[] = [];
   const move = async (name: string) => {
@@ -139,7 +139,9 @@ test("a session no account can take is reported once and left in its pane", asyn
   };
   const dir = join(root, "stuck-claims");
   const events = await failOverLimited([session], settings, now, dir, full, move, () => now);
-  expect(events.map(failoverNotice)).toEqual(["stuck reached its usage limit: every claude account is at its limit"]);
+  expect(events.map(failoverNotice)).toEqual([
+    "stuck reached its usage limit: every claude account is at its limit. Codex fallback unavailable: every codex account is at its limit",
+  ]);
   expect(await failOverLimited([session], settings, now, dir, full, move, () => now)).toEqual([]);
   // An account that opens later takes it on the next look.
   const open = async () => ({ name: "default", env: {} });
@@ -260,4 +262,80 @@ test("a full OpenCode Go window is never seen at its limit, a recorded limit is 
   expect(availableAgain([go({ spentUntil: at + 3_600_000 })], at, limited)).toEqual([]);
   expect(availableAgain([go()], at + 3_700_000, limited)).toEqual(["opencode"]);
   expect(availableAgain([go()], at + 3_800_000, limited)).toEqual([]);
+});
+
+test("a Claude login with no alternate accounts falls back to Codex once, unless the directory is pinned to Claude", async () => {
+  const now = Date.now();
+  const session: Session = {
+    agent: "claude",
+    id: "codex-fallback",
+    account: "default",
+    title: "task",
+    cwd: root,
+    startedAt: now,
+    limited: { resetsAt: now + 60_000, at: now },
+    place: { kind: "kiln", name: "claude-codex-fallback" },
+  };
+  const attempts: string[] = [];
+  const route = async (agent: string) => {
+    attempts.push(agent);
+    return { env: {} };
+  };
+  const move = async () => {
+    throw new Error("unexpected Claude restart");
+  };
+  const moveCodex = async () => true;
+  const dir = join(root, "codex-claims");
+  const failover = (settings: Settings, claims = dir) =>
+    failOverLimited([session], settings, now, claims, route, move, () => now, undefined, undefined, moveCodex);
+  expect((await failover(defaults)).map(failoverNotice)).toEqual([
+    "task reached its usage limit and moved to Codex account default",
+  ]);
+  expect(await failover(defaults)).toEqual([]);
+  expect(attempts.slice(0, 2)).toEqual(["claude", "codex"]);
+  attempts.length = 0;
+  expect(
+    (
+      await failover(
+        { ...defaults, pins: [{ agent: "claude", dir: root, account: "default" }] },
+        join(root, "pinned-claims"),
+      )
+    )[0]?.kind,
+  ).toBe("stuck");
+  expect(attempts).toEqual(["claude"]);
+});
+
+test("a live Codex continuation starts with the transcript and leaves Claude's pane available", async () => {
+  const id = "claude-transcript";
+  const name = "claude-original";
+  const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
+  mkdirSync(project, { recursive: true });
+  const transcript = join(project, `${id}.jsonl`);
+  writeFileSync(transcript, "");
+  const locks = join(root, "thread-writer-locks");
+  mkdirSync(locks, { recursive: true });
+  const received = join(root, "codex-prompt");
+  const command = join(root, "fake-codex");
+  writeFileSync(
+    command,
+    [
+      "#!/bin/sh",
+      'lock="$1"',
+      'out="$2"',
+      "shift 2",
+      'for arg do prompt="$arg"; done',
+      'printf "%s" "$prompt" > "$out"',
+      'exec 3>"$lock"',
+      "exec sleep 30",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+  const settings = {
+    ...defaults,
+    agents: { ...defaults.agents, codex: [command, join(locks, "abcd-1234.lock"), received] },
+  };
+  expect(await moveToCodex(name, id, root, { env: {} }, settings)).toBe(true);
+  expect(readFileSync(received, "utf8")).toContain(transcript);
+  expect(exists(name)).toBe(true);
 });

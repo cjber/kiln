@@ -123,3 +123,8 @@ test("a running Claude is named by its config dir, and one in an unlisted dir ha
   expect(accountOf("claude", {}, accounts)).toBe("default");
   expect(accountOf("claude", { CLAUDE_CONFIG_DIR: "/srv/elsewhere" }, accounts)).toBeUndefined();
 });
+
+test("a single Claude login is identified as default only in the default home", () => {
+  expect(accountOf("claude", {}, [])).toBe("default");
+  expect(accountOf("claude", { CLAUDE_CONFIG_DIR: "/srv/elsewhere" }, [])).toBeUndefined();
+});

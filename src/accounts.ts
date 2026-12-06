@@ -206,8 +206,8 @@ export async function runLoginCli(args: readonly string[], settings: Settings): 
 
 /**
  * The account a running agent process was started on, read from the environment it inherited: the config home of a
- * configured account, else the default. An agent with no configured accounts has no account to show, nor has a
- * Claude run in a config dir that is neither a configured account nor the default.
+ * configured account, else the default. Claude so identifies its default for usage failover even when it has only
+ * one account. A Claude config dir outside the configured and default homes remains unknown.
  */
 export function accountOf(
   agent: string,
@@ -216,8 +216,9 @@ export function accountOf(
 ): string | undefined {
   if (!isAccountAgent(agent)) return undefined;
   const own = accounts.filter((account) => account.agent === agent);
-  if (!own.length) return undefined;
-  const home = environment[Object.keys(accountEnv(own[0] as Account))[0] as string];
+  if (!own.length && agent !== "claude") return undefined;
+  const variable = agent === "claude" ? "CLAUDE_CONFIG_DIR" : (Object.keys(accountEnv(own[0] as Account))[0] as string);
+  const home = environment[variable];
   const found = own.find((account) => home !== undefined && resolve(expandHome(account.home)) === resolve(home));
   if (found) return found.name;
   // Claude's default is one known dir, so a run in some other dir is on a login kiln has no name for.
