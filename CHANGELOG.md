@@ -9,7 +9,7 @@ verbatim.
 
 ## [Unreleased]
 
-- **Terminal rendering uses tui.** The session list, edits and skills views use the same keyboard commands and terminal layout.
+- **The terminal UI is drawn with tui instead of OpenTUI and React.** The session list, edits and skills views keep their keys and layout, and the release binary is about 16 MB smaller.
 
 ## [0.39.1] - 2026-12-05
 

@@ -19,7 +19,5 @@ Nothing below is dead code, even when no TypeScript file calls it.
 
 Shapes that look like defects here but are not.
 
-- `useLatest` setters in hook dependency lists (`src/app.tsx`) are memoized and never change; listing them
-  satisfies Biome's `useExhaustiveDependencies`.
 - ` · ` and `…` in UI copy are the house separator and progress mark.
 - Awaiting `process.exited` before reading piped stdout does not deadlock: Bun buffers piped output itself.

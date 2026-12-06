@@ -804,7 +804,9 @@ export function runKilnApp(props: Omit<AppProps, "withTerminal" | "onQuit">) {
   function quit(code = 0) {
     quitting = true;
     app.stop();
-    terminal?.stop();
+    const running = terminal;
+    terminal = undefined;
+    running?.stop();
     finish(code);
   }
   const app = createApp({
