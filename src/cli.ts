@@ -279,9 +279,10 @@ export async function runCli(args: string[]): Promise<number | undefined> {
     try {
       console.log(await cachedStatus(async () => summarise(await listSessions({ kitty: false }))));
       return 0;
-    } catch (error) {
-      console.error(`kiln: ${error instanceof Error ? error.message : "status unavailable"}`);
-      return 2;
+    } catch {
+      // tmux still needs a status line when discovery cannot see the sessions.
+      console.log("kiln: unknown");
+      return 0;
     }
   }
   if (command === "--help" || command === "-h") {
