@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
-import Prism, { type Token } from "prismjs";
-import "prismjs/components/prism-jsx.js";
-import "prismjs/components/prism-typescript.js";
-import "prismjs/components/prism-tsx.js";
-import "prismjs/components/prism-markdown.js";
-import "prismjs/components/prism-zig.js";
+import { refractor } from "refractor/core";
+import jsx from "refractor/jsx";
+import markdown from "refractor/markdown";
+import tsx from "refractor/tsx";
+import zig from "refractor/zig";
 import { type Color, type Frame, inset, type Key, paint, split, text, truncate } from "tui";
 import { blame, type Owned } from "./blame";
 import {
@@ -34,6 +33,9 @@ export const agentColor: Record<Agent, Color> = {
 
 /** Line backgrounds: the turn being reviewed, lines written since the view opened, the cursor and a selection. */
 const shade = { turn: "#1f2a1c", fresh: "#33452a", cursor: "#2c2c2c", selected: "#2b2b45" } as const;
+
+// TSX registers JavaScript and TypeScript, and Markdown also uses the standalone JSX grammar.
+for (const grammar of [jsx, tsx, markdown, zig]) refractor.register(grammar);
 
 /** File types with syntax coloring; all other files show as plain text. */
 const filetypes: Record<string, string> = {
@@ -71,28 +73,32 @@ const syntax: Record<string, Color> = {
 type CodeSpan = { value: string; fg: Color };
 
 function codeSpans(file: string, lines: string[]): CodeSpan[][] {
-  const grammar = Prism.languages[filetypes[extname(file)]];
-  if (!grammar) return lines.map((value) => [{ value, fg: color.fg }]);
+  const language = filetypes[extname(file)];
+  if (!language) return lines.map((value) => [{ value, fg: color.fg }]);
 
   const rows: CodeSpan[][] = [[]];
   let row = rows[0];
-  function collect(tokens: (string | Token)[], fg: Color) {
-    for (const token of tokens) {
-      if (typeof token === "string") {
-        for (const [index, value] of token.split("\n").entries()) {
+  const tree = refractor.highlight(lines.join("\n"), language);
+  function collect(nodes: typeof tree.children, fg: Color) {
+    for (const node of nodes) {
+      if (node.type === "text") {
+        for (const [index, value] of node.value.split("\n").entries()) {
           if (index) {
             row = [];
             rows.push(row);
           }
           if (value) row.push({ value, fg });
         }
-      } else {
-        const content = Array.isArray(token.content) ? token.content : [token.content];
-        collect(content, syntax[token.type] ?? fg);
+      } else if (node.type === "element") {
+        const classes = node.properties.className;
+        const tokenColor = Array.isArray(classes)
+          ? classes.map((name) => syntax[String(name)]).find(Boolean)
+          : undefined;
+        collect(node.children, tokenColor ?? fg);
       }
     }
   }
-  collect(Prism.tokenize(lines.join("\n"), grammar), color.fg);
+  collect(tree.children, color.fg);
   return rows;
 }
 
