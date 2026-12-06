@@ -22,7 +22,16 @@ import { askClaude, claudeTokenHash, recordClaudeLoginFailure } from "./claude-u
 import { agentCommand, claudeCommand, promptArguments } from "./launcher";
 import { spendsAccount } from "./limit-scope";
 import { detectLimit } from "./limits";
-import { isPeer, outboxPath, pending, post, posted, release as releaseMessage } from "./mailbox";
+import {
+  handoffBox,
+  isPeer,
+  outboxPath,
+  pending,
+  post,
+  posted,
+  recordHandoffReceipt,
+  release as releaseMessage,
+} from "./mailbox";
 import { findRecipient, flush, route as messageRoute, reachable, spawnReportSender } from "./messages";
 import { afterMuseWord } from "./muse";
 import { codexThreadId } from "./native-sessions";
@@ -95,6 +104,8 @@ export type SpawnOptions = {
   account?: string;
   /** Accounts a run of this brief already used up, which the pick skips; set by a failover. */
   tried?: string[];
+  /** The generated pane and outbox name for a Claude-to-Codex handoff. */
+  handoffBox?: string;
   /** A Claude conversation to carry on, in the directory it was started in, instead of starting a new one. */
   resume?: { id: string; codeMode: boolean; title?: string };
 };
@@ -512,6 +523,15 @@ function drainOutbox(box: string, from: string, sessions: readonly Session[] | u
       // Only a finished write is renamed to .json, so one that does not parse is not a message.
     }
     if (typeof message.to === "string" && typeof message.body === "string") {
+      if (handoffBox(message.to)) {
+        try {
+          if (recordHandoffReceipt(box, from, message.to, message.body)) posted++;
+        } catch {
+          return posted;
+        }
+        rmSync(path, { force: true });
+        continue;
+      }
       let [sender, to, body] = [from, message.to, message.body];
       const full = isFullName(message.to) || isRemoteName(message.to);
       // Without discovery only a full name or a peer can be addressed; any other waits in the outbox for a pass that has
@@ -961,7 +981,7 @@ async function startSpawn(
   if (options.agent === "codex" || options.agent === "agy") {
     const agent = options.agent;
     // These agents name their own conversation only after they start, so the pane is named before the id is known.
-    const name = `${agent}-${crypto.randomUUID()}`;
+    const name = options.handoffBox ?? `${agent}-${crypto.randomUUID()}`;
     const { env, writable, release } = outbox(name);
     // The exit hook names the pane; the record made below supplies the id once the thread exists.
     const hook = exitHook(exitReporter("exit", name, "", parent ?? ""));
@@ -1313,21 +1333,25 @@ export async function moveClaude(
 }
 
 /** Give Codex the Claude transcript as context for a fresh conversation. */
-function codexHandoff(id: string, cwd: string, prompt?: string): string | undefined {
+function codexHandoff(id: string, cwd: string, prompt?: string) {
   const transcript = findClaudeTranscript(id, cwd);
   if (!prompt && !transcript) return undefined;
-  return [
+  const box = `codex-${crypto.randomUUID()}`;
+  const receipt = `@handoff:${box}`;
+  const brief = [
     prompt,
     "The Claude session reached its usage limit. Continue all unfinished work from the existing state.",
     transcript &&
       `Read the full Claude transcript in sections, including later user instructions and child reports: ${transcript}`,
-    "Reconstruct the outstanding scope, including child work, current blockers, and next checks. Restore the persistent goal if the harness supports it. Acknowledge the outstanding scope in your first progress update, then continue the work.",
+    "Reconstruct the outstanding scope, including child work, current blockers, and next checks. Restore the persistent goal if the harness supports it.",
+    `Acknowledge the outstanding scope in your first progress update. Pass the full outstanding scope and your first concrete next action on stdin to \`kiln msg send ${receipt} -\`, then continue the work.`,
   ]
     .filter(Boolean)
     .join("\n\n");
+  return { box, receipt, prompt: brief };
 }
 
-/** Start Codex in its own pane and return its identity. Starting a process does not confirm it took over the task. */
+/** Start Codex in its own pane and return the receipt address. Startup alone cannot confirm continuation. */
 export async function moveToCodex(
   name: string,
   id: string,
@@ -1339,12 +1363,13 @@ export async function moveToCodex(
   const record = spawnRecord(name);
   const handoff = codexHandoff(id, cwd, record?.brief);
   if (!handoff) return undefined;
-  const child = await startSpawn(
+  await startSpawn(
     {
       agent: "codex",
       dir: cwd,
       title: record?.title ?? claudeConversation(id)?.title,
-      prompt: handoff,
+      prompt: handoff.prompt,
+      handoffBox: handoff.box,
       interactive: true,
     },
     settings,
@@ -1356,14 +1381,14 @@ export async function moveToCodex(
       post(
         spawnReportSender(`claude:${id}`),
         record.parent,
-        `Child claude:${id} reached its usage limit. Codex handoff started as ${child}. Continuation unconfirmed.`,
+        `Child claude:${id} reached its usage limit. Codex handoff started. Continuation unconfirmed. Check with kiln msg handoff ${handoff.receipt}`,
       );
       await flush([]);
     } catch {
       // A report that could not be delivered does not undo the handoff.
     }
   }
-  return child;
+  return handoff.receipt;
 }
 
 /** When the Claude conversation `id` was refused on its usage limit, if nothing has been said to it since. */
@@ -1436,12 +1461,14 @@ async function restartOnNextAccount(
       ? { id: record.id, codeMode: conversation.codeMode, title: conversation.title }
       : undefined;
     const prompt = promptFor(resume !== undefined);
+    const handoff = switched ? codexHandoff(record.id, record.cwd, prompt) : undefined;
     const child = await startSpawn(
       {
         agent,
         dir: record.cwd,
         title: record.title,
-        prompt: switched ? (codexHandoff(record.id, record.cwd, prompt) ?? prompt) : prompt,
+        prompt: handoff?.prompt ?? prompt,
+        handoffBox: handoff?.box,
         tried: switched ? undefined : tried,
         resume,
         // A child a person may be watching comes back the way it was started.
@@ -1451,13 +1478,14 @@ async function restartOnNextAccount(
       to || undefined,
       route,
     );
-    report = `${stopped} Restarted on ${agentName(agent)} account ${route.name ?? defaultAccount} as ${child}: ${
-      resume
-        ? "the same conversation resumed, since Claude accounts share their transcripts"
-        : switched
-          ? "a fresh Codex handoff, continuation unconfirmed"
-          : "a fresh run given the original brief and the child's last output, since this agent keeps conversations per account"
-    }.`;
+    const account = `${agentName(agent)} account ${route.name ?? defaultAccount}`;
+    report = handoff
+      ? `${stopped} Handoff started on ${account}. Continuation unconfirmed. Check with kiln msg handoff ${handoff.receipt}`
+      : `${stopped} Restarted on ${account} as ${child}: ${
+          resume
+            ? "the same conversation resumed, since Claude accounts share their transcripts"
+            : "a fresh run given the original brief and the child's last output, since this agent keeps conversations per account"
+        }.`;
   } catch (error) {
     report = `${stopped} It was not restarted: ${notRestarted(error)}`;
   }

@@ -3,7 +3,19 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { acknowledge, claim, peekUnread, pending, post, posted, release, sendLimit, takeUnread } from "./mailbox";
+import {
+  acknowledge,
+  claim,
+  handoffReceipt,
+  peekUnread,
+  pending,
+  post,
+  posted,
+  recordHandoffReceipt,
+  release,
+  sendLimit,
+  takeUnread,
+} from "./mailbox";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -76,6 +88,24 @@ test("acknowledge is idempotent and cannot acknowledge delivered mail", () => {
   expect(acknowledge("@b", [deliveredMessage.id], path)).toBe(0);
   expect(acknowledge("@b", [pendingMessage.id], path)).toBe(1);
   expect(acknowledge("@b", [pendingMessage.id], path)).toBe(0);
+});
+
+test("a handoff receipt belongs to its Codex outbox and survives reads until mailbox expiry", () => {
+  const path = mailbox();
+  const box = "codex-00000000-0000-4000-8000-000000000001";
+  const peer = `@handoff:${box}`;
+  const now = 1_000;
+  const body = "Scope: two open branches. First action: inspect the failing check.";
+  post("codex:1234:5678", peer, "Ordinary mail", path, now);
+  expect(handoffReceipt(peer, path, now)).toBeUndefined();
+  expect(recordHandoffReceipt("other-outbox", "codex:other", peer, body, path, now)).toBeUndefined();
+  expect(recordHandoffReceipt(box, "claude:other", peer, body, path, now)).toBeUndefined();
+  expect(handoffReceipt(peer, path, now)).toBeUndefined();
+  recordHandoffReceipt(box, "codex:1234:5678", peer, body, path, now);
+  recordHandoffReceipt(box, "codex:identified-thread", peer, "Duplicate acknowledgment", path, now + 1);
+  expect(takeUnread(peer, path, now).map((message) => message.body)).toEqual(["Ordinary mail"]);
+  expect(handoffReceipt(peer, path, now)).toMatchObject({ from: "codex:1234:5678", body, to: peer });
+  expect(handoffReceipt(peer, path, now + 8 * 24 * 60 * 60 * 1000)).toBeUndefined();
 });
 
 test("old messages expire, a reader never creates the file, and a sender is stopped before a loop runs away", () => {
