@@ -631,7 +631,9 @@ export function createApp({
     const visible = visibleSessions(rows);
     const current = visible[resolveSelection(visible, selection).index];
     const footer = quotaFooter(quota, now);
-    const pageSize = Math.max(1, height - footer.length - (mode === "agent" ? 5 : 4) - (problem ? 1 : 0));
+    const bodyRows = height - footer.length - (mode === "agent" ? 5 : 4);
+    const warningRow = Boolean(problem && bodyRows > 1);
+    const pageSize = Math.max(1, bodyRows - Number(warningRow));
     const selectedRow = rows.findIndex((row) => row.kind === "session" && row.session === current);
     const shown = viewport(rows, Math.max(0, selectedRow), pageSize);
     // Drop the updated and status columns before the title on narrow terminals, so the columns never collide.
@@ -678,11 +680,15 @@ export function createApp({
       y++;
     };
     write("kiln", color.fgBright, color.bg, true);
-    write(header.summary, color.comment);
-    write(header.waiting, color.yellow);
-    write(header.query, color.peach);
+    if (problem && !warningRow) {
+      write(fit(` · ${problem}`, Math.max(1, width - 6), "end"), color.peach);
+    } else {
+      if (!problem || sessions.length) write(header.summary, color.comment);
+      write(header.waiting, color.yellow);
+      write(header.query, color.peach);
+    }
     nextLine();
-    if (problem) {
+    if (warningRow) {
       write(fit(problem, width - 2, "end"), color.peach);
       nextLine();
     }

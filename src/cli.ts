@@ -276,14 +276,16 @@ export async function runCli(args: string[]): Promise<number | undefined> {
   }
   if (command === "status") {
     // The counts need no terminal ownership, and every tmux client asks every few seconds.
-    try {
-      console.log(await cachedStatus(async () => summarise(await listSessions({ kitty: false }))));
-      return 0;
-    } catch {
-      // tmux still needs a status line when discovery cannot see the sessions.
-      console.log("kiln: unknown");
-      return 0;
-    }
+    const line = await cachedStatus(async () => {
+      try {
+        return summarise(await listSessions({ kitty: false }));
+      } catch {
+        // Cache unknown like a count so no client keeps seeing an expired count.
+        return "kiln: unknown";
+      }
+    });
+    console.log(line);
+    return 0;
   }
   if (command === "--help" || command === "-h") {
     console.log(usage);

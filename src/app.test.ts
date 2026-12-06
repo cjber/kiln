@@ -315,6 +315,40 @@ test("a session discovery failure keeps the navigation hints visible", async () 
     const frame = screen(setup);
     expect(frame).toContain("q quit");
     expect(frame).not.toContain("no agents running");
+    expect(frame).not.toContain("0 tasks");
+  } finally {
+    setup.stop();
+  }
+});
+
+test("a short stale session list keeps the selected row and footer visible", async () => {
+  const row: Session = {
+    agent: "codex",
+    cwd: "/tmp",
+    startedAt: Date.now(),
+    place: { kind: "cloud", id: "thread", title: "visible session" },
+  };
+  let first = true;
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => {
+        if (!first) throw new Error("unavailable");
+        first = false;
+        return [row];
+      },
+      loadQuota: async () => [],
+    },
+    { width: 100, height: 5 },
+  );
+  try {
+    await waitForFrame(setup, (frame) => frame.includes("visible session"));
+    setup.press("r");
+    await waitForFrame(setup, (frame) => frame.includes("Session discovery unavailable"));
+    const frame = screen(setup);
+    expect(frame).toContain("visible session");
+    expect(frame).toContain("q quit");
   } finally {
     setup.stop();
   }

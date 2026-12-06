@@ -15,6 +15,7 @@ import {
   finishedClaudeJobs,
   finishedOpencodeChildren,
   inheritedCodexParent,
+  isCodexExec,
   isInteractiveCodex,
   listNativeSessions,
   processStopped,
@@ -38,6 +39,17 @@ describe("isInteractiveCodex", () => {
   test("keeps a session whose opening prompt starts with a subcommand's name", () => {
     expect(isInteractiveCodex(["codex", "review the retry change"])).toBe(true);
     expect(isInteractiveCodex(["codex", "-m", "gpt-reserve", "review the retry change"])).toBe(true);
+  });
+
+  test("discovers headless runs with global options before exec (#432)", () => {
+    for (const command of [
+      ["codex", "--sandbox", "workspace-write", "exec", "run the sweep"],
+      ["codex", "-C", "/repo", "e", "run the sweep"],
+    ]) {
+      expect(isInteractiveCodex(command)).toBe(false);
+      expect(isCodexExec(command)).toBe(true);
+    }
+    expect(isCodexExec(["codex", "-m", "exec", "review these changes"])).toBe(false);
   });
 
   test("drops the non-session subcommands", () => {
