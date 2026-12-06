@@ -12,6 +12,7 @@ export const color = {
   comment: "#555555",
   orange: "#e78a53",
   teal: "#5f8787",
+  tealBright: "#659393",
   peach: "#fbcb97",
   yellow: "#e5c46b",
   red: "#c75a5a",

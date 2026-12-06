@@ -20,6 +20,7 @@ object Tui {
     val comment = Color(0xff555555)
     val orange = Color(0xffe78a53)
     val teal = Color(0xff5f8787)
+    val tealBright = Color(0xff659393)
     val peach = Color(0xfffbcb97)
     val yellow = Color(0xffe5c46b)
     val red = Color(0xffc75a5a)
@@ -97,7 +98,7 @@ fun activityColor(activity: Activity): Color =
     when (activity) {
         Activity.WORKING -> Tui.fg
         Activity.WAITING -> Tui.yellow
-        Activity.IDLE -> Tui.teal
+        Activity.IDLE -> Tui.tealBright
         Activity.COMPLETED -> Tui.green
         Activity.STOPPED,
         Activity.UNKNOWN -> Tui.fgDim
