@@ -305,9 +305,11 @@ export function forgetReads(): void {
   forgetMuseAllowances();
 }
 
-export type FooterSegment = { text: string; fg: string };
+type FooterColor = (typeof color)[keyof typeof color];
 
-function headroomColor(percent: number): string {
+export type FooterSegment = { text: string; fg: FooterColor };
+
+function headroomColor(percent: number): FooterColor {
   return percent >= 85 ? color.red : percent >= 60 ? color.yellow : color.green;
 }
 

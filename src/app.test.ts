@@ -2,13 +2,31 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { testRender } from "@opentui/react/test-utils";
-import { act, useEffect, useState } from "react";
-import { App, ageColor } from "./app";
+import { createTestApp } from "tui";
+import { ageColor, createApp } from "./app";
 import { pullRequests } from "./dashboard";
 import type { Session } from "./sessions";
 import { defaults } from "./settings";
 import { color } from "./tui";
+
+function render(props: Parameters<typeof createApp>[0], size: { width: number; height: number }) {
+  const app = createApp(props);
+  const setup = createTestApp({ ...app, columns: size.width, rows: size.height });
+  app.start(setup.frame.redraw);
+  return { ...setup, stop: app.stop };
+}
+
+function screen(app: ReturnType<typeof render>): string {
+  return app.screen().join("\n");
+}
+
+async function waitForFrame(app: ReturnType<typeof render>, match: (frame: string) => boolean) {
+  for (let tick = 0; tick < 100; tick++) {
+    if (match(screen(app))) return;
+    await Bun.sleep(10);
+  }
+  throw new Error(`Frame did not match:\n${screen(app)}`);
+}
 
 test("the compact task list advances elapsed update time while discovery is stalled", async () => {
   const now = Date.now();
@@ -25,34 +43,27 @@ test("the compact task list advances elapsed update time while discovery is stal
   ];
   const clock = spyOn(Date, "now").mockReturnValue(now);
   let loads = 0;
-  let setup!: Awaited<ReturnType<typeof testRender>>;
+  let setup!: ReturnType<typeof render>;
   try {
-    await act(async () => {
-      setup = await testRender(
-        <App
-          initialSettings={{ ...defaults, cloud: false }}
-          onQuit={() => {}}
-          loadSessions={async () => (++loads === 1 ? sessions : new Promise<Session[]>(() => {}))}
-          loadQuota={async () => []}
-        />,
-        { width: 70, height: 12 },
-      );
-    });
-    await setup.waitForFrame((frame) => frame.includes("8s"));
-    expect(setup.captureCharFrame()).toContain("Fix task discovery");
-    expect(setup.captureCharFrame()).not.toContain("where");
+    setup = render(
+      {
+        initialSettings: { ...defaults, cloud: false },
+        onQuit: () => {},
+        loadSessions: async () => (++loads === 1 ? sessions : new Promise<Session[]>(() => {})),
+        loadQuota: async () => [],
+      },
+      { width: 70, height: 12 },
+    );
+    await waitForFrame(setup, (frame) => frame.includes("8s"));
+    expect(screen(setup)).toContain("Fix task discovery");
+    expect(screen(setup)).not.toContain("where");
     clock.mockReturnValue(now + 65_000);
-    await act(async () => {
-      await setup.mockInput.pressKeys(["r"]);
-      await Bun.sleep(1_100);
-    });
-    await setup.waitForFrame((frame) => frame.includes("1m"));
+    setup.press("r");
+    await Bun.sleep(1_100);
+    await waitForFrame(setup, (frame) => frame.includes("1m"));
   } finally {
     clock.mockRestore();
-    if (setup)
-      await act(async () => {
-        setup.renderer.destroy();
-      });
+    if (setup) setup.stop();
   }
 });
 
@@ -63,31 +74,24 @@ test("the selected session stays visible when a cloud list is taller than the te
     startedAt: Date.now(),
     place: { kind: "cloud", id: `cse_${index}`, title: `cloud-row-${String(index).padStart(2, "0")}` },
   }));
-  let setup!: Awaited<ReturnType<typeof testRender>>;
-  await act(async () => {
-    setup = await testRender(
-      <App
-        initialSettings={{ ...defaults, cloud: false }}
-        onQuit={() => {}}
-        loadSessions={async () => sessions}
-        loadQuota={async () => []}
-      />,
-      { width: 90, height: 10 },
-    );
-  });
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => sessions,
+      loadQuota: async () => [],
+    },
+    { width: 90, height: 10 },
+  );
   try {
-    await setup.waitForFrame((frame) => frame.includes("cloud-row-00"));
-    await act(async () => {
-      await setup.mockInput.pressKeys(Array(20).fill("j"));
-    });
-    await setup.waitForFrame((frame) => frame.includes("cloud-row-20"));
-    const frame = setup.captureCharFrame();
+    await waitForFrame(setup, (frame) => frame.includes("cloud-row-00"));
+    for (const key of Array(20).fill("j")) setup.press(key);
+    await waitForFrame(setup, (frame) => frame.includes("cloud-row-20"));
+    const frame = screen(setup);
     expect(frame).not.toContain("cloud-row-00");
     expect(frame).toContain("q quit");
   } finally {
-    await act(async () => {
-      setup.renderer.destroy();
-    });
+    setup.stop();
   }
 });
 
@@ -103,30 +107,22 @@ test("time since latest activity fades from green to grey", () => {
 });
 
 async function frameAfter(sessions: Session[], size: { width: number; height: number }, keys: string[], until: string) {
-  let setup!: Awaited<ReturnType<typeof testRender>>;
-  await act(async () => {
-    setup = await testRender(
-      <App
-        initialSettings={{ ...defaults, cloud: false }}
-        onQuit={() => {}}
-        loadSessions={async () => sessions}
-        loadQuota={async () => []}
-      />,
-      size,
-    );
-  });
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => sessions,
+      loadQuota: async () => [],
+    },
+    size,
+  );
   try {
-    await setup.waitForFrame((frame) => frame.includes("kiln"));
-    await Bun.sleep(50);
-    await act(async () => {
-      for (const key of keys) await setup.mockInput.pressKeys([key]);
-    });
-    await setup.waitForFrame((frame) => frame.includes(until));
-    return setup.captureCharFrame();
+    if (sessions.length) await waitForFrame(setup, (frame) => frame.includes("harness"));
+    for (const key of keys) setup.press(key);
+    await waitForFrame(setup, (frame) => frame.includes(until));
+    return screen(setup);
   } finally {
-    await act(async () => {
-      setup.renderer.destroy();
-    });
+    setup.stop();
   }
 }
 
@@ -148,7 +144,7 @@ test("with nothing to select the hints drop row keys, and a kept filter offers e
   const unmatched = await frameAfter(
     [waitingSession],
     { width: 100, height: 8 },
-    ["/", "z", "z", "RETURN"],
+    ["/", "z", "z", "enter"],
     "no sessions match",
   );
   expect(unmatched).toContain("esc clear · n new · / filter · q quit");
@@ -185,44 +181,35 @@ test("Space expands children, turns the cursor into the open mark and gives both
       place: { kind: "kiln", name: "child" },
     },
   ];
-  let setup!: Awaited<ReturnType<typeof testRender>>;
-  await act(async () => {
-    setup = await testRender(
-      <App
-        initialSettings={{ ...defaults, cloud: false }}
-        onQuit={() => {}}
-        loadSessions={async () => sessions}
-        loadQuota={async () => []}
-      />,
-      { width: 100, height: 12 },
-    );
-  });
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => sessions,
+      loadQuota: async () => [],
+    },
+    { width: 100, height: 12 },
+  );
   try {
-    await setup.waitForFrame((frame) => frame.includes("Review changes"));
-    let frame = setup.captureCharFrame();
+    await waitForFrame(setup, (frame) => frame.includes("Review changes"));
+    let frame = screen(setup);
     expect(frame).not.toContain("Check tests");
     expect(frame.split("\n").find((line) => line.includes("Review changes"))).toMatch(/›.*Review changes 1/);
     expect(frame).not.toContain("no PR yet");
 
-    await act(async () => {
-      await setup.mockInput.pressKeys([" "]);
-    });
-    await setup.waitForFrame((frame) => frame.includes("Check tests"));
-    frame = setup.captureCharFrame();
+    setup.press("space");
+    await waitForFrame(setup, (frame) => frame.includes("Check tests"));
+    frame = screen(setup);
     expect(frame.split("\n").find((line) => line.includes("Review changes"))).toContain("⌄");
     // Only the expanded row shows its detail line; its collapsed child does not.
     expect(frame).toContain("    atlas · /tmp/atlas · no PR yet");
     expect(frame).not.toContain("      atlas · /tmp/atlas · no PR yet");
 
-    await act(async () => {
-      await setup.mockInput.pressKeys([" "]);
-    });
-    await setup.waitForFrame((frame) => !frame.includes("Check tests"));
-    expect(setup.captureCharFrame()).not.toContain("⌄");
+    setup.press("space");
+    await waitForFrame(setup, (frame) => !frame.includes("Check tests"));
+    expect(screen(setup)).not.toContain("⌄");
   } finally {
-    await act(async () => {
-      setup.renderer.destroy();
-    });
+    setup.stop();
   }
 });
 
@@ -259,56 +246,30 @@ test("rows on a branch with a pull request show its number and stage dot, the ex
         },
       ]),
   });
-  let setup!: Awaited<ReturnType<typeof testRender>>;
+  let setup!: ReturnType<typeof render>;
   try {
-    await act(async () => {
-      setup = await testRender(
-        <App
-          initialSettings={{ ...defaults, cloud: false }}
-          onQuit={() => {}}
-          loadSessions={async () => sessions}
-          loadQuota={async () => []}
-          prs={prs}
-        />,
-        { width: 100, height: 10 },
-      );
-    });
-    await act(async () => {
-      await Bun.sleep(50);
-      await setup.mockInput.pressKeys(["r"]);
-      await Bun.sleep(100);
-    });
-    await setup.waitForFrame((frame) => frame.includes("#212 ●"));
-    expect(setup.captureCharFrame()).toContain("PR #212 failing (1 passed, 1 failed)");
-    await act(async () => {
-      await setup.mockInput.pressKeys([" "]);
-    });
-    await setup.waitForFrame((frame) => frame.includes("· #212 ●"));
+    setup = render(
+      {
+        initialSettings: { ...defaults, cloud: false },
+        onQuit: () => {},
+        loadSessions: async () => sessions,
+        loadQuota: async () => [],
+        prs: prs,
+      },
+      { width: 100, height: 10 },
+    );
+    await Bun.sleep(50);
+    setup.press("r");
+    await Bun.sleep(100);
+    await waitForFrame(setup, (frame) => frame.includes("#212 ●"));
+    expect(screen(setup)).toContain("PR #212 failing (1 passed, 1 failed)");
+    setup.press("space");
+    await waitForFrame(setup, (frame) => frame.includes("· #212 ●"));
   } finally {
     rmSync(directory, { recursive: true, force: true });
-    if (setup)
-      await act(async () => {
-        setup.renderer.destroy();
-      });
+    if (setup) setup.stop();
   }
 });
-
-/** A parent that renders often and passes a new quota reader each time, as the default reader is on every render. */
-function Rerendering({ loadSessions }: { loadSessions: () => Promise<Session[]> }) {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const interval = setInterval(() => setTick((tick) => tick + 1), 20);
-    return () => clearInterval(interval);
-  }, []);
-  return (
-    <App
-      initialSettings={{ ...defaults, cloud: false }}
-      onQuit={() => {}}
-      loadSessions={loadSessions}
-      loadQuota={async () => []}
-    />
-  );
-}
 
 test("a render does not start another refresh", async () => {
   let loads = 0;
@@ -316,20 +277,19 @@ test("a render does not start another refresh", async () => {
     loads++;
     return [];
   };
-  let setup!: Awaited<ReturnType<typeof testRender>>;
-  await act(async () => {
-    setup = await testRender(<Rerendering loadSessions={loadSessions} />, { width: 70, height: 12 });
-  });
+  const setup = render(
+    { initialSettings: defaults, onQuit: () => {}, loadSessions, loadQuota: async () => [] },
+    { width: 70, height: 12 },
+  );
   try {
-    await act(async () => {
-      await Bun.sleep(1_000);
-    });
+    for (let tick = 0; tick < 10; tick++) {
+      setup.frame.redraw();
+      setup.settle();
+    }
     // The first refresh, and none other before the two-second interval.
     expect(loads).toBe(1);
   } finally {
-    await act(async () => {
-      setup.renderer.destroy();
-    });
+    setup.stop();
   }
 });
 
@@ -340,29 +300,22 @@ test("a refresh asked for during another reads again once that one ends", async 
     if (loads === 1) await Bun.sleep(300);
     return [];
   };
-  let setup!: Awaited<ReturnType<typeof testRender>>;
-  await act(async () => {
-    setup = await testRender(
-      <App
-        initialSettings={{ ...defaults, cloud: false }}
-        onQuit={() => {}}
-        loadSessions={loadSessions}
-        loadQuota={async () => []}
-      />,
-      { width: 70, height: 12 },
-    );
-  });
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions,
+      loadQuota: async () => [],
+    },
+    { width: 70, height: 12 },
+  );
   try {
-    await act(async () => {
-      await Bun.sleep(100);
-      await setup.mockInput.pressKeys(["r"]);
-      await Bun.sleep(600);
-    });
+    await Bun.sleep(100);
+    setup.press("r");
+    await Bun.sleep(600);
     // The first refresh, then the one "r" asked for, both before the two-second interval.
     expect(loads).toBe(2);
   } finally {
-    await act(async () => {
-      setup.renderer.destroy();
-    });
+    setup.stop();
   }
 });

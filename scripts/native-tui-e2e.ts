@@ -20,7 +20,7 @@ try {
     "TERM=xterm-256color",
     "--",
     "bun",
-    "scripts/native-tui-fixture.tsx",
+    "scripts/native-tui-fixture.ts",
   );
   await drive("wait", "Native conversation");
   await drive("press", "enter");

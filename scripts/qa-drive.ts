@@ -22,7 +22,7 @@ const pause = (ms: number) => Bun.sleep(ms);
 try {
   const state = join(scratch, "sessions.json");
   await Bun.write(state, JSON.stringify(sessions));
-  const fixture = resolve(import.meta.dir, "list-tui-fixture.tsx");
+  const fixture = resolve(import.meta.dir, "list-tui-fixture.ts");
   const environment = Object.entries({
     KILN_E2E_SESSIONS: state,
     XDG_CONFIG_HOME: join(scratch, "config"),

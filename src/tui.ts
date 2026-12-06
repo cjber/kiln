@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import type { KeyEvent } from "@opentui/core";
+import { type Key, widthOf } from "tui";
 
 /** The one palette every view draws from. */
 export const color = {
@@ -17,12 +17,11 @@ export const color = {
   red: "#c75a5a",
   green: "#6a9955",
   purple: "#9d7cd8",
-};
+} as const;
 
 /** Printable input for the modes that take text; everything else is a command key. */
-export function typed(key: KeyEvent): string | undefined {
-  if (key.ctrl || key.meta || key.name === "return" || key.name === "tab" || key.name === "escape") return undefined;
-  return key.sequence.length === 1 && key.sequence >= " " ? key.sequence : undefined;
+export function typed(key: Key): string | undefined {
+  return key.name === "char" && !key.ctrl && !key.alt ? key.text : undefined;
 }
 
 export function tilde(path: string): string {
@@ -35,9 +34,7 @@ export function untilde(path: string): string {
 }
 
 /** Terminal display width: CJK, Hangul, fullwidth and emoji characters take two columns. */
-export function displayWidth(value: string): number {
-  return Bun.stringWidth(value);
-}
+export const displayWidth = widthOf;
 
 /** Pad with spaces to a terminal column count, not a code-unit count. */
 export function padToWidth(value: string, width: number): string {

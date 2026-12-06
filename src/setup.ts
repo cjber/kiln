@@ -33,7 +33,7 @@ WantedBy=default.target
 }
 
 function kilnCommand(): string[] {
-  return process.execPath.endsWith("bun") ? [process.execPath, join(import.meta.dir, "index.tsx")] : [process.execPath];
+  return process.execPath.endsWith("bun") ? [process.execPath, join(import.meta.dir, "index.ts")] : [process.execPath];
 }
 
 export async function spawn(argv: string[]): Promise<{ code: number; output: string }> {

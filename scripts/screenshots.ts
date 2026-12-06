@@ -1,11 +1,10 @@
 /**
  * Render the README screenshots from the real UI with demo sessions.
  *
- *   bun scripts/screenshots.tsx
+ *   bun scripts/screenshots.ts
  *
- * OpenTUI's test renderer draws the App off-screen; each shot renders and presses its keys inside React's
- * act, then waits for the text that proves the requested panel is on screen before capturing it. Each
- * captured frame becomes an SVG of its cells, and rsvg-convert turns that into assets/<name>.png.
+ * tui draws each shot off-screen and presses the keys that open the requested panel. The script waits
+ * for text that identifies the panel before drawing its cells to SVG. rsvg-convert writes assets/<name>.png.
  * The fonts are JetBrains Mono where installed, else any monospace.
  */
 
@@ -14,24 +13,22 @@ import "./demo-home";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CapturedFrame, RGBA } from "@opentui/core";
-import { testRender } from "@opentui/react/test-utils";
-import { act, type ReactNode } from "react";
-import { App } from "../src/app";
+import { type AppOptions, type Color, createTestApp } from "tui";
+import { createApp } from "../src/app";
 import type { DashboardRow, DashboardSnapshot, PullRequest } from "../src/dashboard";
 import type { Ledger } from "../src/edits";
-import { EditsView } from "../src/edits-view";
+import { createEditsView } from "../src/edits-view";
 import type { QuotaAccount } from "../src/quota";
 import { nestSessions, type Session } from "../src/sessions";
 import { defaults } from "../src/settings";
 import type { Skill } from "../src/skills";
-import { SkillsView } from "../src/skills-view";
+import { createSkillsView } from "../src/skills-view";
+import { color } from "../src/tui";
 
 const cols = 92;
 const rows = 17;
 const cell = { width: 9, height: 20 };
 const pad = 20;
-const background = "#121113";
 const out = join(import.meta.dir, "..", "assets");
 const scratch = mkdtempSync(join(tmpdir(), "kiln-shots-"));
 const demoSkills: Skill[] = [
@@ -94,7 +91,8 @@ const demo: Session[] = [
     agent: "codex",
     account: "team",
     cwd: code("atlas"),
-    lastActiveAt: minutes(2),
+    // The remote row opens first in the list shot, where it belongs to a separate group.
+    lastActiveAt: minutes(2) - 1_000,
     startedAt: minutes(18),
     activity: "waiting",
     branch: "fix/retry-backoff",
@@ -170,87 +168,85 @@ const demo: Session[] = [
   },
 ];
 
-const hex = (color: RGBA) =>
-  `#${color
-    .toInts()
-    .slice(0, 3)
-    .map((part) => part.toString(16).padStart(2, "0"))
-    .join("")}`;
 const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const cssColor = (value: Color, fallback: string) =>
+  typeof value === "string" && value.startsWith("#") ? value : fallback;
 
-function svg(frame: CapturedFrame): string {
+type Setup = ReturnType<typeof createTestApp>;
+type View = Pick<AppOptions, "view" | "keys"> & {
+  start?: (invalidate: () => void) => void;
+  stop?: () => void;
+};
+
+function svg(setup: Setup, rows: number): string {
   const width = cols * cell.width + pad * 2;
-  const height = frame.lines.length * cell.height + pad * 2;
-  const shapes: string[] = [];
-  frame.lines.forEach((line, row) => {
-    let col = 0;
+  const height = rows * cell.height + pad * 2;
+  const backgrounds: string[] = [];
+  const glyphs: string[] = [];
+  for (let row = 0; row < rows; row++) {
     const y = pad + row * cell.height;
-    for (const span of line.spans) {
+    for (let col = 0; col < cols; col++) {
       const x = pad + col * cell.width;
-      const fill = hex(span.bg);
-      if (span.bg.a > 0 && fill !== background) {
-        shapes.push(
-          `<rect x="${x}" y="${y}" width="${span.width * cell.width}" height="${cell.height}" fill="${fill}"/>`,
+      const { text, fg, bg, bold } = setup.cell(col, row);
+      const fill = cssColor(bg, color.bg);
+      if (fill !== color.bg) {
+        backgrounds.push(`<rect x="${x}" y="${y}" width="${cell.width}" height="${cell.height}" fill="${fill}"/>`);
+      }
+      if (text.trim()) {
+        const weight = bold ? ' font-weight="bold"' : "";
+        glyphs.push(
+          `<text x="${x}" y="${y + 15}" fill="${cssColor(fg, color.fg)}"${weight} xml:space="preserve">${escapeXml(text)}</text>`,
         );
       }
-      if (span.text.trim()) {
-        const weight = span.attributes & 1 ? ' font-weight="bold"' : "";
-        shapes.push(
-          `<text x="${x}" y="${y + 15}" fill="${hex(span.fg)}"${weight} xml:space="preserve">${escapeXml(span.text)}</text>`,
-        );
-      }
-      col += span.width;
     }
-  });
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" font-family="JetBrainsMono Nerd Font Mono, JetBrains Mono, monospace" font-size="15">
-<rect width="100%" height="100%" rx="10" fill="${background}"/>
-${shapes.join("\n")}
+<rect width="100%" height="100%" rx="10" fill="${color.bg}"/>
+${backgrounds.join("\n")}
+${glyphs.join("\n")}
 </svg>
 `;
 }
 
-type Setup = Awaited<ReturnType<typeof testRender>>;
-
-/** A missing state must fail instead of parking on a renderer kept awake by the app's refresh timer. */
-const stateDeadlineMs = 10_000;
-
-/** Render inside act so effects and the seeded session load settle before the first key. */
-async function render(node: ReactNode, size: { width: number; height: number }): Promise<Setup> {
-  let setup!: Setup;
-  await act(async () => {
-    setup = await testRender(node, size);
-  });
-  return setup;
-}
-
-/** Press keys inside act, then require the state the shot asked for; a stale list is a failure, not a screenshot. */
+/** Require the state the shot asked for so a stale list fails the run. */
 async function reach(setup: Setup, shot: string, keys: string[], expected: readonly string[]): Promise<void> {
-  for (const key of keys)
-    await act(async () => {
-      await setup.mockInput.pressKeys([key]);
-    });
-  const wanted = expected.map((text) => JSON.stringify(text)).join(", ");
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    deadline = setTimeout(() => reject(new Error(`no matching frame within ${stateDeadlineMs} ms`)), stateDeadlineMs);
-  });
-  try {
-    await Promise.race([setup.waitForFrame((frame) => expected.every((text) => frame.includes(text))), expired]);
-  } catch {
-    const how = keys.length ? ` after ${keys.join(" ")}` : " after render";
-    const saw = setup.captureCharFrame();
-    await close(setup);
-    throw new Error(`${shot}: expected ${wanted}${how}, saw:\n${saw}`);
-  } finally {
-    clearTimeout(deadline);
+  for (const key of keys) setup.press(key);
+  const deadline = performance.now() + 10_000;
+  while (true) {
+    const screen = setup.screen().join("\n");
+    if (expected.every((text) => screen.includes(text))) return;
+    if (performance.now() >= deadline) {
+      const wanted = expected.map((text) => JSON.stringify(text)).join(", ");
+      const how = keys.length ? ` after ${keys.join(" ")}` : " after render";
+      throw new Error(`${shot}: expected ${wanted}${how}, saw:\n${screen}`);
+    }
+    await Bun.sleep(10);
   }
 }
 
-/** Unmount inside act, as the keys were pressed, so the last updates stay out of React's act warnings. */
-async function close(setup: Setup): Promise<void> {
-  await act(async () => {
-    setup.renderer.destroy();
+async function capture(
+  app: View,
+  name: string,
+  keys: string[],
+  expected: readonly string[],
+  initial: string,
+  rows: number,
+) {
+  const setup = createTestApp({ view: app.view, keys: app.keys, columns: cols, rows });
+  const path = join(scratch, `${name}.svg`);
+  try {
+    app.start?.(() => setup.frame.redraw());
+    await reach(setup, name, [], [initial]);
+    await reach(setup, name, keys, expected);
+    await Bun.write(path, svg(setup, rows));
+  } finally {
+    app.stop?.();
+  }
+  const png = Bun.spawnSync(["rsvg-convert", "--zoom", "2", "-o", join(out, `${name}.png`), path], {
+    stderr: "inherit",
   });
+  if (png.exitCode !== 0) throw new Error(`rsvg-convert failed for ${name}`);
+  console.log(`assets/${name}.png`);
 }
 
 async function shoot(
@@ -259,74 +255,61 @@ async function shoot(
   expected: readonly string[],
   initial = "kiln 9 tasks",
 ): Promise<void> {
-  const setup = await render(
-    name === "skills" ? (
-      <SkillsView project={code("atlas")} onBack={() => {}} edit={async () => {}} loadSkills={() => demoSkills} />
-    ) : (
-      <App
-        initialSettings={defaults}
-        onQuit={() => {}}
-        loadQuota={async () => demoQuota}
-        loadSessions={async () =>
-          nestSessions(
-            name === "unavailable"
-              ? demo.map((session, index) => (index ? session : { ...session, activity: undefined }))
-              : name === "archive"
-                ? demo.map((session, index) =>
-                    index === 1
-                      ? {
-                          ...session,
-                          place: {
-                            kind: "thread" as const,
-                            id: "019a7c",
-                            attach: ["codex", "resume", "019a7c"],
-                          },
-                        }
-                      : session,
-                  )
-                : name === "list"
+  const view =
+    name === "skills"
+      ? createSkillsView({
+          project: code("atlas"),
+          onBack: () => {},
+          edit: async () => {},
+          loadSkills: () => demoSkills,
+        })
+      : createApp({
+          initialSettings: defaults,
+          onQuit: () => {},
+          loadQuota: async () => demoQuota,
+          loadSessions: async () =>
+            nestSessions(
+              name === "unavailable"
+                ? demo.map((session, index) => (index ? session : { ...session, activity: undefined }))
+                : name === "archive"
                   ? demo.map((session, index) =>
-                      index === 0
+                      index === 1
                         ? {
                             ...session,
-                            pid: undefined,
-                            cwd: "/srv/atlas",
-                            place: { kind: "remote" },
-                            remote: {
-                              device: {
-                                name: "cloud-dev",
-                                device: "dev",
-                                paths: [code("atlas")],
-                                remoteRoot: "/srv/atlas",
-                                transport: ["nebula-ai", "devices", "ssh"],
-                              },
-                              name: "claude:map-tiles",
-                              repository: "/srv/atlas",
+                            place: {
+                              kind: "thread" as const,
+                              id: "019a7c",
+                              attach: ["codex", "resume", "019a7c"],
                             },
                           }
                         : session,
                     )
-                  : demo,
-          )
-        }
-      />
-    ),
-    {
-      width: cols,
-      height: rows,
-    },
-  );
-  await reach(setup, name, [], [initial]);
-  await reach(setup, name, keys, expected);
-  const path = join(scratch, `${name}.svg`);
-  const image = svg(setup.captureSpans());
-  await close(setup);
-  await Bun.write(path, image);
-  const png = Bun.spawnSync(["rsvg-convert", "--zoom", "2", "-o", join(out, `${name}.png`), path], {
-    stderr: "inherit",
-  });
-  if (png.exitCode !== 0) throw new Error(`rsvg-convert failed for ${name}`);
-  console.log(`assets/${name}.png`);
+                  : name === "list"
+                    ? demo.map((session, index) =>
+                        index === 0
+                          ? {
+                              ...session,
+                              pid: undefined,
+                              cwd: "/srv/atlas",
+                              place: { kind: "remote" },
+                              remote: {
+                                device: {
+                                  name: "cloud-dev",
+                                  device: "dev",
+                                  paths: [code("atlas")],
+                                  remoteRoot: "/srv/atlas",
+                                  transport: ["nebula-ai", "devices", "ssh"],
+                                },
+                                name: "claude:map-tiles",
+                                repository: "/srv/atlas",
+                              },
+                            }
+                          : session,
+                      )
+                    : demo,
+            ),
+        });
+  await capture(view, name, keys, expected, initial, rows);
 }
 
 /** The edits view over a demo checkout: one prompt by Claude, a later doc comment by Codex. */
@@ -452,28 +435,15 @@ async function shootEdits(
       },
     ],
   };
-  const setup = await render(
-    <EditsView
-      session={tiles}
-      sessions={[tiles, { ...backoff, id: "019a7c", cwd: code("atlas") }]}
-      read={(session) => (session === tiles ? claude : codex)}
-      readText={() => text}
-      ask={async () => ""}
-      onBack={() => {}}
-    />,
-    { width: cols, height: rows + 4 },
-  );
-  await reach(setup, name, [], [initial]);
-  await reach(setup, name, keys, expected);
-  const path = join(scratch, `${name}.svg`);
-  const image = svg(setup.captureSpans());
-  await close(setup);
-  await Bun.write(path, image);
-  const png = Bun.spawnSync(["rsvg-convert", "--zoom", "2", "-o", join(out, `${name}.png`), path], {
-    stderr: "inherit",
+  const view = createEditsView({
+    session: tiles,
+    sessions: [tiles, { ...backoff, id: "019a7c", cwd: code("atlas") }],
+    read: (session) => (session === tiles ? claude : codex),
+    readText: () => text,
+    ask: async () => "",
+    onBack: () => {},
   });
-  if (png.exitCode !== 0) throw new Error(`rsvg-convert failed for ${name}`);
-  console.log(`assets/${name}.png`);
+  await capture(view, name, keys, expected, initial, rows + 4);
 }
 
 async function shootDashboard(): Promise<void> {
@@ -765,13 +735,14 @@ async function shootDashboard(): Promise<void> {
           socket.send(JSON.stringify({ id, method, params }));
         });
       // The first event stream frame draws the cards; wait for it before taking the picture.
-      for (let tries = 0; tries < 100; tries++) {
+      for (let tries = 0; ; tries++) {
         const evaluated = await send("Runtime.evaluate", {
           expression: "document.querySelectorAll('.card').length",
           returnByValue: true,
         });
         const result = evaluated.result as { result?: { value?: number } } | undefined;
         if ((result?.result?.value ?? 0) > 0) break;
+        if (tries === 99) throw new Error("Dashboard did not render any session cards");
         await Bun.sleep(50);
       }
       await Bun.sleep(250);
@@ -797,7 +768,7 @@ try {
   await shoot("new", ["n", "l"], ["[Codex]", "h/l or j/k pick agent"]);
   await shoot("skills", ["p"], ["kiln skills · project"], "kiln skills");
   await shootEdits("edits", [], ["f follow newest edit"]);
-  await shootEdits("edits-file", ["\r"], ["]/[ next change"]);
+  await shootEdits("edits-file", ["enter"], ["]/[ next change"]);
   await shootDashboard();
 } finally {
   rmSync(scratch, { recursive: true, force: true });
