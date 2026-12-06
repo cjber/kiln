@@ -15,7 +15,8 @@ import { recordSpent } from "./spent";
 
 /** What became of a Claude session found stopped on its account's usage limit. */
 export type Failover =
-  | { kind: "moved"; session: Session; to: string; agent?: "codex" }
+  | { kind: "moved"; session: Session; to: string }
+  | { kind: "codex-started"; session: Session; to: string; child: string }
   /** No other account could take it; `reason` says when one has allowance again. */
   | { kind: "stuck"; session: Session; reason: string }
   | { kind: "failed"; session: Session; to: string; agent?: "codex" };
@@ -139,15 +140,17 @@ export async function failOverLimited(
       }
       // A folder kiln never trusts for Claude, such as the home directory, cannot be restarted unattended.
       const codex = next.agent === "codex";
-      const destination = { to: next.route.name ?? defaultAccount, ...(codex ? { agent: "codex" as const } : {}) };
+      const to = next.route.name ?? defaultAccount;
       const moved = await (codex ? moveCodex : move)(place.name, id, session.cwd, next.route, settings).catch(
         () => false,
       );
-      if (moved) events.push({ kind: "moved", session, ...destination });
+      if (typeof moved === "string") events.push({ kind: "codex-started", session, to, child: moved });
+      else if (moved) events.push({ kind: "moved", session, to });
       else {
         // A restart that failed is tried again on the next call, and reported once.
         rmSync(join(dir, `${id}.${limited.at}.moved`), { force: true });
-        if (claim(dir, id, limited.at, "failed")) events.push({ kind: "failed", session, ...destination });
+        if (claim(dir, id, limited.at, "failed"))
+          events.push({ kind: "failed", session, to, ...(codex ? { agent: "codex" } : {}) });
       }
     }
   } finally {
@@ -160,14 +163,17 @@ export async function failOverLimited(
 export function failoverNotice(event: Failover): string {
   const title = event.session.title || "A Claude session";
   const limit = event.session.limited?.limit?.label ?? "usage limit";
-  const destination = event.kind !== "stuck" && `${event.agent === "codex" ? "Codex" : "Claude"} account ${event.to}`;
   switch (event.kind) {
     case "moved":
-      return `${title} reached its ${limit} and moved to ${destination}`;
+      return `${title} reached its ${limit} and moved to Claude account ${event.to}`;
+    case "codex-started":
+      return `${title} reached its ${limit}. Codex handoff started as ${event.child} on account ${event.to}. Continuation unconfirmed.`;
     case "stuck":
       return `${title} reached its ${limit}${event.reason ? `: ${event.reason}` : ""}`;
-    case "failed":
+    case "failed": {
+      const destination = `${event.agent === "codex" ? "Codex" : "Claude"} account ${event.to}`;
       return `${title} reached its ${limit} and could not be restarted on ${destination}`;
+    }
   }
 }
 
