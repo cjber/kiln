@@ -35,10 +35,11 @@ import {
   processStartedAt,
   processStartTicks,
   type Session,
+  SessionDiscoveryUnavailable,
   sessionIdentity,
 } from "./sessions";
 import { loadSettings } from "./settings";
-import { panes, screen } from "./tmux";
+import { panes, screen, sessionsHidden } from "./tmux";
 import { readTranscript } from "./transcript";
 
 /**
@@ -368,24 +369,30 @@ async function claudeSessions(
   };
 }
 
-/** Decided on argv, so a quoted prompt that begins with a subcommand's name is still one argument. */
-export function isInteractiveCodex(args: readonly string[]): boolean {
-  let word: string | undefined;
+/** A quoted prompt that begins with a subcommand's name is one argument. */
+function codexCommand(args: readonly string[]): string | undefined {
   for (let index = 1; index < args.length; index++) {
     const arg = args[index] as string;
-    if (!arg.startsWith("-")) {
-      word = arg;
-      break;
-    }
+    if (arg === "--") return undefined;
+    if (!arg.startsWith("-")) return arg;
     // `-c key=value app-server`: the value of an option is not the subcommand.
     if (codexValueOptions.has(arg)) index++;
   }
+}
+
+export function isInteractiveCodex(args: readonly string[]): boolean {
+  const word = codexCommand(args);
   return !word || !["exec", "e", "review", "agents", "app-server", "exec-server", "mcp", "cloud"].includes(word);
+}
+
+export function isCodexExec(args: readonly string[]): boolean {
+  const word = codexCommand(args);
+  return word === "exec" || word === "e";
 }
 
 /** Codex's global options that take their value as the next argument, from `codex --help`. */
 const codexValueOptions = new Set(
-  "-c --config --enable --disable --remote --remote-auth-token-env -i --image -m --model --local-provider -p --profile -s --sandbox -C --cd --add-dir -a --ask-for-approval".split(
+  "-c --config --enable --disable --remote --remote-auth-token-env --env -i --image -m --model --local-provider -p --profile -s --sandbox -C --cd --add-dir -a --ask-for-approval".split(
     " ",
   ),
 );
@@ -413,7 +420,7 @@ async function codexExecProcesses(): Promise<AgentProcess[]> {
   return (await pidsNamed("codex")).flatMap((pid) => {
     const cwd = processCwd(pid);
     const args = processArgs(pid);
-    if (!cwd || !args || args[1] !== "exec" || isDaemon(pid)) return [];
+    if (!cwd || !args || !isCodexExec(args) || isDaemon(pid)) return [];
     return [codexExecProcess(pid, cwd, startedAt(pid), openFiles(pid))];
   });
 }
@@ -821,6 +828,9 @@ export async function listNativeSessions({
     const threads = await codexThreads(processes.flatMap((process) => (process.threadId ? [process.threadId] : [])));
     return withCodexThreads(processes, threads);
   };
+  // A sandbox can reach tmux without seeing the host processes referenced by saved sessions.
+  const hidden = await sessionsHidden();
+  if (hidden) throw new SessionDiscoveryUnavailable(hidden);
   const ownedPanes = panes();
   const [claude, owned, windows, codex, codexExec, pi, opencode, muse, agy] = await Promise.all([
     claudeSessions(ownedPanes.then((found) => found ?? [])),

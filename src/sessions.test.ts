@@ -5,6 +5,7 @@ import {
   openable,
   processStartedAt,
   type Session,
+  SessionDiscoveryUnavailable,
   sessionAliases,
   sessionIdentity,
   sessionParents,
@@ -222,4 +223,29 @@ test("a process's start time is when it started, read the same each time", async
     await child.exited;
   }
   expect(processStartedAt(child.pid)).toBeUndefined();
+});
+
+test("discovery keeps the last rows with unknown activity until fresh status arrives", async () => {
+  const row: Session = {
+    agent: "codex",
+    id: "t",
+    cwd: "/repo",
+    startedAt: 1,
+    place: { kind: "kiln", name: "codex" },
+    activity: "idle",
+    turnEnded: true,
+  };
+  const read = keepLast(async (state: "idle" | "hidden" | "working") => {
+    if (state === "hidden") throw new SessionDiscoveryUnavailable("session processes are hidden");
+    return [{ ...row, activity: state, turnEnded: state === "idle" }];
+  }, "Native discovery");
+
+  expect((await read("idle")).sessions).toEqual([row]);
+  expect(await read("hidden")).toEqual({
+    sessions: [{ ...row, activity: undefined, turnEnded: undefined }],
+    problem: "session processes are hidden",
+    stale: true,
+    missing: { reason: "session processes are hidden" },
+  });
+  expect((await read("working")).sessions).toEqual([{ ...row, activity: "working", turnEnded: false }]);
 });
