@@ -373,6 +373,7 @@ async function claudeSessions(
 function codexCommand(args: readonly string[]): string | undefined {
   for (let index = 1; index < args.length; index++) {
     const arg = args[index] as string;
+    if (arg === "--") return undefined;
     if (!arg.startsWith("-")) return arg;
     // `-c key=value app-server`: the value of an option is not the subcommand.
     if (codexValueOptions.has(arg)) index++;
@@ -391,7 +392,7 @@ export function isCodexExec(args: readonly string[]): boolean {
 
 /** Codex's global options that take their value as the next argument, from `codex --help`. */
 const codexValueOptions = new Set(
-  "-c --config --enable --disable --remote --remote-auth-token-env -i --image -m --model --local-provider -p --profile -s --sandbox -C --cd --add-dir -a --ask-for-approval".split(
+  "-c --config --enable --disable --remote --remote-auth-token-env --env -i --image -m --model --local-provider -p --profile -s --sandbox -C --cd --add-dir -a --ask-for-approval".split(
     " ",
   ),
 );

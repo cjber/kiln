@@ -45,11 +45,16 @@ describe("isInteractiveCodex", () => {
     for (const command of [
       ["codex", "--sandbox", "workspace-write", "exec", "run the sweep"],
       ["codex", "-C", "/repo", "e", "run the sweep"],
+      ["codex", "--env", "sample", "exec", "run the sweep"],
     ]) {
       expect(isInteractiveCodex(command)).toBe(false);
       expect(isCodexExec(command)).toBe(true);
     }
     expect(isCodexExec(["codex", "-m", "exec", "review these changes"])).toBe(false);
+    for (const prompt of ["exec", "e"]) {
+      expect(isInteractiveCodex(["codex", "--", prompt])).toBe(true);
+      expect(isCodexExec(["codex", "--", prompt])).toBe(false);
+    }
   });
 
   test("drops the non-session subcommands", () => {

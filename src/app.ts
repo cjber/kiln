@@ -681,7 +681,8 @@ export function createApp({
     };
     write("kiln", color.fgBright, color.bg, true);
     if (problem && !warningRow) {
-      write(fit(` · ${problem}`, Math.max(1, width - 6), "end"), color.peach);
+      write(header.query, color.peach);
+      write(fit(` · ${problem}`, Math.max(0, area.x + area.columns - x), "end"), color.peach);
     } else {
       if (!problem || sessions.length) write(header.summary, color.comment);
       write(header.waiting, color.yellow);
