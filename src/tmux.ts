@@ -350,7 +350,9 @@ export function exists(name: string): boolean {
  * quit at launch; the option is set in the same tmux call that creates the session, before the command can exit.
  * `onExit` is a tmux hook command run from the kept pane after it dies, which is how a spawned child reports itself.
  * `env` is set over what kiln's tmux server has; without `onExit` it stays in the session's environment for later respawns.
- * `onClose` is a tmux hook command run when the pane exits without `onExit`, as when a person quits the agent.
+ * `onClose` is a tmux hook command run when a pane of the server exits without `onExit`, as when a person quits the
+ * agent. It is a global hook: tmux before 3.8 runs no window or session `pane-exited` hook for a pane that closes, and
+ * none at all for the pane of the server's last session.
  */
 export function start(
   name: string,
@@ -412,7 +414,7 @@ export function start(
     return false;
   }
   const kept = keep ? [";", "set-option", "-w", "remain-on-exit", "on"] : [];
-  const closed = onClose ? [";", "set-option", "-w", "pane-exited", onClose] : [];
+  const closed = onClose ? [";", "set-hook", "-g", "pane-exited", onClose] : [];
   return launched(argv, (command) =>
     runNew(
       "-f",

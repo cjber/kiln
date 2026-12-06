@@ -680,8 +680,8 @@ export function exitHook(argv: readonly string[]): string {
 }
 
 /**
- * The `pane-exited` hook of a session `start` opens without an exit hook. It tells the saved sessions that the pane's
- * run ended while its server ran, which a server killed later cannot be read for. tmux expands the formats when the hook
+ * The server's `pane-exited` hook, which `start` sets for a session it opens without an exit hook. It tells the saved
+ * sessions that a pane's run ended while its server ran, which a server killed later cannot be read for. tmux expands the formats when the hook
  * fires: the pane's id, which a respawn keeps, and the server's pid.
  */
 export const closedHook = (): string => exitHook(exitReporter("closed", "#{hook_pane}", "#{pid}"));

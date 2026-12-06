@@ -322,7 +322,7 @@ test("a session quit before its server was killed stays closed, though no discov
     restartStopped(listing, new Set(["claude-1", "claude-2"]), path, { server: server.pid, paneIds });
     quit.kill();
     await quit.exited;
-    // Its pane's pane-exited hook reports the exit at once; the server is killed before any discovery runs.
+    // The server's pane-exited hook reports the exit at once; the server is killed before any discovery runs.
     recordClosed("%1", server.pid, path);
     server.kill("SIGKILL");
     cut.kill("SIGHUP");
@@ -394,7 +394,7 @@ test("a session quit before a restart is not offered after it (#424)", () => {
   expect(reconcile(saved, [], "boot-2", 0, dead, unknown).stopped).toHaveLength(1);
 });
 
-test("a session quit in its kiln pane, even after a respawn, is recorded closed by the pane's own hook (#424)", async () => {
+test("a session quit in its kiln pane, even after a respawn, is recorded closed by the server's pane-exited hook (#424)", async () => {
   const state = mkdtempSync(join(tmpdir(), "kiln-saved-"));
   const path = join(state, "kiln", "sessions.sqlite");
   const server = `kiln-closed-${process.pid}`;
@@ -418,6 +418,8 @@ test("a session quit in its kiln pane, even after a respawn, is recorded closed 
     expect(kilnRun(`start("agent", "/", ["sh", "-c", "read line"], "agent", false, undefined, {}, closedHook())`)).toBe(
       0,
     );
+    // Another session stays open, as one usually is: tmux before 3.8 runs no hook for the last session's pane.
+    tmux("new-session", "-d", "-s", "other", "sleep", "600");
     const [serverPid, paneId] = tmux("display-message", "-p", "-t", "=agent:", "#{pid} #{pane_id}").split(" ");
     // The row holds whatever process discovery listed, which need not be the pane's own.
     restartStopped(
@@ -443,7 +445,6 @@ test("a session quit in its kiln pane, even after a respawn, is recorded closed 
     killServer(server);
   }
 });
-
 test("a session its tmux server took down is listed stopped from the state file (#423)", async () => {
   const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
   // Stand-ins for kiln's tmux server and the agents in its panes.
