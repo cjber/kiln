@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Hidden session processes no longer appear stopped.** When a sandbox hides the processes kiln needs to check, the CLI reports why it cannot list them and live views retain the last verified sessions with activity unknown. Status updates resume when discovery succeeds again.
+
 ## [0.40.2] - 2026-12-06
 
 - **A session you quit stays closed on tmux 3.4 and other versions before 3.8.** kiln now hears the quit there too, so a tmux server that dies later does not offer the session again. With tmux before 3.8, a quit in the server's last session still goes unheard.

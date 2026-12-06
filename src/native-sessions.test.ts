@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import {
   finishedOpencodeChildren,
   inheritedCodexParent,
   isInteractiveCodex,
+  listNativeSessions,
   processStopped,
   resumedCodexThread,
   sessionLocation,
@@ -25,6 +26,7 @@ import {
 } from "./native-sessions";
 import { attachParents, recordSpawn } from "./saved-sessions";
 import type { Place, Session } from "./sessions";
+import * as tmux from "./tmux";
 
 describe("isInteractiveCodex", () => {
   test("keeps a plain session, a resume, and flags that merely contain a subcommand name", () => {
@@ -588,5 +590,16 @@ test("a process stopped by SIGSTOP reads as stopped until it is continued (#280)
   } finally {
     child.kill("SIGKILL");
     await child.exited;
+  }
+});
+
+test("a reachable tmux server with hidden processes cannot mark sessions stopped", async () => {
+  const panes = spyOn(tmux, "panes").mockResolvedValue([{ name: "hidden", pid: 0, server: 0, id: "%0" }]);
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue("session processes are hidden");
+  try {
+    await expect(listNativeSessions({ kitty: false })).rejects.toThrow("session processes are hidden");
+  } finally {
+    hidden.mockRestore();
+    panes.mockRestore();
   }
 });

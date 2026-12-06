@@ -35,10 +35,11 @@ import {
   processStartedAt,
   processStartTicks,
   type Session,
+  SessionDiscoveryUnavailable,
   sessionIdentity,
 } from "./sessions";
 import { loadSettings } from "./settings";
-import { panes, screen } from "./tmux";
+import { panes, screen, sessionsHidden } from "./tmux";
 import { readTranscript } from "./transcript";
 
 /**
@@ -279,7 +280,7 @@ export function claudeListing(
 }
 
 async function claudeSessions(
-  owned: Promise<{ name: string; pid: number }[]>,
+  owned: readonly { name: string; pid: number }[],
 ): Promise<{ processes: AgentProcess[]; finished: Session[]; kept: boolean }> {
   if (!Bun.which("claude")) return { processes: [], finished: [], kept: false };
   const process = Bun.spawn(["claude", "agents", "--json", "--all"], { stdout: "pipe", stderr: "ignore" });
@@ -287,7 +288,7 @@ async function claudeSessions(
   const [source, code] = await Promise.all([new Response(process.stdout).text(), process.exited]);
   clearTimeout(timeout);
   const { agents: listed, kept } = claudeListing(code ? undefined : source);
-  const kilnPanes = new Map((await owned).map((pane) => [pane.pid, pane.name]));
+  const kilnPanes = new Map(owned.map((pane) => [pane.pid, pane.name]));
   const claudePids = new Set(listed.map((item) => item.pid));
   // The kiln pane a Claude runs in, as its own process or under a wrapper; never the pane of another session above it.
   const paneOf = (pid: number) => {
@@ -821,10 +822,16 @@ export async function listNativeSessions({
     const threads = await codexThreads(processes.flatMap((process) => (process.threadId ? [process.threadId] : [])));
     return withCodexThreads(processes, threads);
   };
-  const ownedPanes = panes();
-  const [claude, owned, windows, codex, codexExec, pi, opencode, muse, agy] = await Promise.all([
-    claudeSessions(ownedPanes.then((found) => found ?? [])),
-    ownedPanes,
+  const owned = await panes();
+  const server = owned?.[0]?.server;
+  // A sandbox can reach tmux but see none of its processes. A private tmux server started inside
+  // the same namespace is observable, so its sessions can still be discovered.
+  if (server === undefined || processStartTicks(server) === undefined) {
+    const hidden = await sessionsHidden();
+    if (hidden) throw new SessionDiscoveryUnavailable(hidden);
+  }
+  const [claude, windows, codex, codexExec, pi, opencode, muse, agy] = await Promise.all([
+    claudeSessions(owned ?? []),
     kitty ? kittyWindows() : [],
     readCodex(),
     codexExecProcesses().then((processes) => processes.map(stamped)),
@@ -900,7 +907,6 @@ export async function listNativeSessions({
   let stopped: Session[] = [];
   let problem = "";
   try {
-    const server = owned?.[0]?.server;
     stopped = restartStopped(
       listed,
       owned && new Set(owned.map((pane) => pane.name)),
