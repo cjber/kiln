@@ -130,7 +130,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
     await reapUnclaimed();
     return;
   }
-  // A session `start` opened without an exit hook calls this from its pane-exited hook when its process exits.
+  // The server's pane-exited hook, which `start` sets, calls this when the process in a pane without an exit hook exits.
   if (first === "closed") {
     const [, pane, server] = args;
     if (pane) recordClosed(pane, Number(server));
