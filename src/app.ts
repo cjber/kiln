@@ -631,7 +631,7 @@ export function createApp({
     const visible = visibleSessions(rows);
     const current = visible[resolveSelection(visible, selection).index];
     const footer = quotaFooter(quota, now);
-    const pageSize = Math.max(1, height - footer.length - (mode === "agent" ? 5 : 4));
+    const pageSize = Math.max(1, height - footer.length - (mode === "agent" ? 5 : 4) - (problem ? 1 : 0));
     const selectedRow = rows.findIndex((row) => row.kind === "session" && row.session === current);
     const shown = viewport(rows, Math.max(0, selectedRow), pageSize);
     // Drop the updated and status columns before the title on narrow terminals, so the columns never collide.
@@ -682,6 +682,10 @@ export function createApp({
     write(header.waiting, color.yellow);
     write(header.query, color.peach);
     nextLine();
+    if (problem) {
+      write(fit(problem, width - 2, "end"), color.peach);
+      nextLine();
+    }
 
     if (visible.length) {
       write(
@@ -744,7 +748,7 @@ export function createApp({
           nextLine();
         }
       }
-    } else {
+    } else if (!problem || sessions.length) {
       write(filter ? "no sessions match" : "no agents running · n to start one", color.comment);
     }
 
@@ -782,10 +786,10 @@ export function createApp({
     write(
       mode === "confirm"
         ? hints(mode, pendingSession, width - 2, filter)
-        : notice || problem
-          ? fit(notice || problem, width - 2, "end")
+        : notice
+          ? fit(notice, width - 2, "end")
           : hints(mode, current, width - 2, filter),
-      notice || problem ? color.peach : color.comment,
+      notice ? color.peach : color.comment,
     );
   }
 

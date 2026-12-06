@@ -297,3 +297,25 @@ test("a refresh asked for during another reads again once that one ends", async 
     setup.stop();
   }
 });
+
+test("a session discovery failure keeps the navigation hints visible", async () => {
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => {
+        throw new Error("unavailable");
+      },
+      loadQuota: async () => [],
+    },
+    { width: 100, height: 20 },
+  );
+  try {
+    await waitForFrame(setup, (frame) => frame.includes("Session discovery unavailable"));
+    const frame = screen(setup);
+    expect(frame).toContain("q quit");
+    expect(frame).not.toContain("no agents running");
+  } finally {
+    setup.stop();
+  }
+});
