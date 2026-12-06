@@ -105,7 +105,7 @@ export type SpawnOptions = {
   /** Accounts a run of this brief already used up, which the pick skips; set by a failover. */
   tried?: string[];
   /** The generated pane and outbox name for a Claude-to-Codex handoff. */
-  handoffBox?: string;
+  handoffReceipt?: string;
   /** A Claude conversation to carry on, in the directory it was started in, instead of starting a new one. */
   resume?: { id: string; codeMode: boolean; title?: string };
 };
@@ -512,8 +512,10 @@ function outboxFiles(box: string): string[] {
  * is resolved here, against `sessions`; one that finds no session now waits under the name as given. Each file posts
  * under its own id, so the watcher and the exit hook relaying it together post it once.
  */
-function drainOutbox(box: string, from: string, sessions: readonly Session[] | undefined): number {
+function drainOutbox(box: string, from: string, sessions: readonly Session[] | undefined, record?: Saved) {
   let posted = 0;
+  let receiptPending = false;
+  let ordinaryBlocked = false;
   for (const file of outboxFiles(box)) {
     const path = join(outboxPath(box), file);
     let message: { to?: unknown; body?: unknown } = {};
@@ -524,14 +526,18 @@ function drainOutbox(box: string, from: string, sessions: readonly Session[] | u
     }
     if (typeof message.to === "string" && typeof message.body === "string") {
       if (handoffBox(message.to)) {
-        try {
-          if (recordHandoffReceipt(box, from, message.to, message.body)) posted++;
-        } catch {
-          return posted;
+        if (record?.agent === "codex" && record.pane === box && record.handoffReceipt) {
+          try {
+            if (recordHandoffReceipt(record.handoffReceipt, `codex:${record.id}`, message.to, message.body)) posted++;
+          } catch {
+            receiptPending = true;
+            continue;
+          }
         }
         rmSync(path, { force: true });
         continue;
       }
+      if (ordinaryBlocked) continue;
       let [sender, to, body] = [from, message.to, message.body];
       const full = isFullName(message.to) || isRemoteName(message.to);
       // Without discovery only a full name or a peer can be addressed; any other waits in the outbox for a pass that has
@@ -558,13 +564,14 @@ function drainOutbox(box: string, from: string, sessions: readonly Session[] | u
         post(sender, to, body, undefined, undefined, `outbox:${box}:${file}`);
       } catch {
         // A send limit or a locked mailbox leaves it, and the rest after it, for the next pass.
-        return posted;
+        ordinaryBlocked = true;
+        continue;
       }
       posted++;
     }
     rmSync(path, { force: true });
   }
-  return posted;
+  return { posted, receiptPending };
 }
 
 /** What a child that sent from its outbox hears back when its message reached no one: the reason, then what it sent. */
@@ -605,7 +612,7 @@ function returnRefused(boxes: readonly string[], sessions: readonly Session[]): 
  * Relay a child's outbox and deliver what it sent. Returns whether anything still waits: a message the mailbox refused,
  * or one to a parent that is answering a question, so the watcher tries again later.
  */
-async function relayOutbox(boxes: readonly string[], from: string): Promise<boolean> {
+async function relayOutbox(boxes: readonly string[], from: string, name: string, run: string): Promise<boolean> {
   let sessions: Session[] | undefined;
   try {
     // Only a whole list: a name that a failed listing left out would be called unknown to the child that sent to it.
@@ -618,7 +625,11 @@ async function relayOutbox(boxes: readonly string[], from: string): Promise<bool
   } catch {
     // The messages stay in the outbox for the next pass.
   }
-  for (const box of boxes) drainOutbox(box, from, sessions);
+  const record = runRecord(name, run);
+  for (const box of boxes) {
+    // A mailbox write failed. Leave the receipt in its outbox and retry before touching the mailbox again.
+    if (drainOutbox(box, from, sessions, record).receiptPending) return true;
+  }
   if (sessions) returnRefused(boxes, sessions);
   for (const box of boxes.slice(1)) releaseOutbox(box);
   // Only what these outboxes posted: an earlier run's exit report to a parent that is gone is not this watcher's to retry.
@@ -901,21 +912,20 @@ export async function watchSpawnExit(
     // A pane's session can be gone before its exit is read: a person closed it, tmux restarted, or a tmux without
     // remain-on-exit removed it as its command ended. The record still names the child and its parent, so the watcher
     // reports it as ended instead of returning silently (#240).
-    if (seen === "gone") {
-      await reportSpawnExit(name, child, parent, run);
-      return;
-    }
     // A respawn drops the pane's hook and gives it a command that belongs to whoever respawned it, so it is left alone.
-    generation ??= seen.generation;
-    if (seen.generation !== generation) return;
-    if (!("waiting" in seen)) {
-      await reportSpawnExit(name, child, parent, run);
-      return;
+    if (seen !== "gone") {
+      generation ??= seen.generation;
+      if (seen.generation !== generation) return;
+    }
+    if (seen === "gone" || !("waiting" in seen)) {
+      if ((await reportSpawnExit(name, child, parent, run)) !== "retry") return;
+      await sleep(relayRetryMs);
+      continue;
     }
     // The child runs in its agent's sandbox, which hides the sessions, so this watcher, outside it, delivers for it.
     // A failed pass waits out its retry delay rather than running discovery on every tick.
     if (from && (retryAt === undefined ? boxes.some((box) => outboxFiles(box).length > 0) : Date.now() >= retryAt))
-      retryAt = (await relayOutbox(boxes, from)) ? Date.now() + relayRetryMs : undefined;
+      retryAt = (await relayOutbox(boxes, from, name, run)) ? Date.now() + relayRetryMs : undefined;
     await sleep(intervalMs);
   }
 }
@@ -965,6 +975,7 @@ async function startSpawn(
   const account = {
     account: route.name,
     brief: options.prompt,
+    handoffReceipt: options.handoffReceipt,
     tried: options.tried?.length ? options.tried.join(",") : undefined,
   };
   // A child in its agent's sandbox cannot see the sessions, so what it sends waits in an outbox its spawn relays.
@@ -973,7 +984,7 @@ async function startSpawn(
     const made = mkdirSync(outboxPath(box), { recursive: true, mode: 0o700 }) !== undefined;
     return {
       release: () => made && releaseOutbox(box),
-      env: { ...route.env, KILN_OUTBOX: outboxPath(box) },
+      env: { ...route.env, KILN_OUTBOX: outboxPath(box), KILN_HANDOFF_RECEIPT: options.handoffReceipt ?? "" },
       writable: spawnGrants(options.agent, options.dir, outboxPath(box)),
     };
   };
@@ -981,7 +992,7 @@ async function startSpawn(
   if (options.agent === "codex" || options.agent === "agy") {
     const agent = options.agent;
     // These agents name their own conversation only after they start, so the pane is named before the id is known.
-    const name = options.handoffBox ?? `${agent}-${crypto.randomUUID()}`;
+    const name = `${agent}-${crypto.randomUUID()}`;
     const { env, writable, release } = outbox(name);
     // The exit hook names the pane; the record made below supplies the id once the thread exists.
     const hook = exitHook(exitReporter("exit", name, "", parent ?? ""));
@@ -1174,7 +1185,12 @@ function runRecord(name: string, run: string, lookup = spawnRecord): Saved | und
  * close the pane kept for this report. The parent may be gone too; the message then waits in the mailbox. `run` is the
  * start time of the run the hook or watcher was made for; a Codex pane is named per run, so its reporters carry none.
  */
-export async function reportSpawnExit(name: string, _child: string, parent: string, run = ""): Promise<void> {
+export async function reportSpawnExit(
+  name: string,
+  _child: string,
+  parent: string,
+  run = "",
+): Promise<"retry" | undefined> {
   const reported = runRecord(name, run);
   if (!reported) return;
   // A spawn from a shell, a timer or a detached worker records no caller, but the parent found for it later by process
@@ -1204,7 +1220,11 @@ export async function reportSpawnExit(name: string, _child: string, parent: stri
   if (seen !== "gone" && "waiting" in seen) return;
   // What the child sent before it exited goes ahead of its exit report.
   let relayed = 0;
-  for (const box of boxes) relayed += drainOutbox(box, identity, recipients);
+  for (const box of boxes) {
+    const result = drainOutbox(box, identity, recipients, record);
+    if (result.receiptPending) return "retry";
+    relayed += result.posted;
+  }
   if (recipients) returnRefused(boxes, recipients);
   // A pane whose session is gone has no exit left to read: a person closed it, tmux restarted, or a tmux without
   // remain-on-exit removed it (#240). Reporters close a pane only once its report is posted, or when it has nobody to
@@ -1336,8 +1356,7 @@ export async function moveClaude(
 function codexHandoff(id: string, cwd: string, prompt?: string) {
   const transcript = findClaudeTranscript(id, cwd);
   if (!prompt && !transcript) return undefined;
-  const box = `codex-${crypto.randomUUID()}`;
-  const receipt = `@handoff:${box}`;
+  const receipt = `@handoff:codex-${crypto.randomUUID()}`;
   const brief = [
     prompt,
     "The Claude session reached its usage limit. Continue all unfinished work from the existing state.",
@@ -1348,7 +1367,7 @@ function codexHandoff(id: string, cwd: string, prompt?: string) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  return { box, receipt, prompt: brief };
+  return { receipt, prompt: brief };
 }
 
 /** Start Codex in its own pane and return the receipt address. Startup alone cannot confirm continuation. */
@@ -1363,13 +1382,13 @@ export async function moveToCodex(
   const record = spawnRecord(name);
   const handoff = codexHandoff(id, cwd, record?.brief);
   if (!handoff) return undefined;
-  await startSpawn(
+  const child = await startSpawn(
     {
       agent: "codex",
       dir: cwd,
       title: record?.title ?? claudeConversation(id)?.title,
       prompt: handoff.prompt,
-      handoffBox: handoff.box,
+      handoffReceipt: handoff.receipt,
       interactive: true,
     },
     settings,
@@ -1381,7 +1400,7 @@ export async function moveToCodex(
       post(
         spawnReportSender(`claude:${id}`),
         record.parent,
-        `Child claude:${id} reached its usage limit. Codex handoff started. Continuation unconfirmed. Check with kiln msg handoff ${handoff.receipt}`,
+        `Child claude:${id} reached its usage limit. Codex handoff started as ${child}. Continuation unconfirmed. Check with kiln msg handoff ${handoff.receipt}`,
       );
       await flush([]);
     } catch {
@@ -1462,13 +1481,14 @@ async function restartOnNextAccount(
       : undefined;
     const prompt = promptFor(resume !== undefined);
     const handoff = switched ? codexHandoff(record.id, record.cwd, prompt) : undefined;
+    const receipt = handoff?.receipt ?? record.handoffReceipt;
     const child = await startSpawn(
       {
         agent,
         dir: record.cwd,
         title: record.title,
         prompt: handoff?.prompt ?? prompt,
-        handoffBox: handoff?.box,
+        handoffReceipt: receipt,
         tried: switched ? undefined : tried,
         resume,
         // A child a person may be watching comes back the way it was started.
@@ -1479,8 +1499,8 @@ async function restartOnNextAccount(
       route,
     );
     const account = `${agentName(agent)} account ${route.name ?? defaultAccount}`;
-    report = handoff
-      ? `${stopped} Handoff started on ${account}. Continuation unconfirmed. Check with kiln msg handoff ${handoff.receipt}`
+    report = receipt
+      ? `${stopped} Handoff started on ${account} as ${child}. This run's progress is unconfirmed. Check the first acknowledgment for this handoff with kiln msg handoff ${receipt}`
       : `${stopped} Restarted on ${account} as ${child}: ${
           resume
             ? "the same conversation resumed, since Claude accounts share their transcripts"

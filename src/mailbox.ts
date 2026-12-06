@@ -49,21 +49,22 @@ export function isPeer(name: string): boolean {
   return name.startsWith("@");
 }
 
-/** A receipt address names one Codex spawn's outbox, independently of its process or thread id. */
+/** A receipt address names a handoff across successive Codex runs. */
 export function handoffBox(peer: string): string | undefined {
   return /^@handoff:(codex-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(peer)?.[1];
 }
 
-/** Only the host relay supplies the outbox and sender. The child supplies the scope and next action. */
+/** Only the host relay supplies the authorized address and sender. The child supplies the scope and next action. */
 export function recordHandoffReceipt(
-  box: string,
+  authorized: string,
   from: string,
   to: string,
   body: string,
   path = mailboxPath(),
   now = Date.now(),
 ): Message | undefined {
-  if (handoffBox(to) !== box || !from.startsWith("codex:") || !body.trim()) return undefined;
+  const box = handoffBox(to);
+  if (!box || authorized !== to || !from.startsWith("codex:") || !body.trim()) return undefined;
   const receipt = post(from, to, body, path, now, `handoff:${box}`);
   // A receipt is read by id; it never waits for delivery to a peer.
   claim(receipt.id, path, now);

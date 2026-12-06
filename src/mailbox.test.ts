@@ -99,10 +99,10 @@ test("a handoff receipt belongs to its Codex outbox and survives reads until mai
   post("codex:1234:5678", peer, "Ordinary mail", path, now);
   expect(handoffReceipt(peer, path, now)).toBeUndefined();
   expect(recordHandoffReceipt("other-outbox", "codex:other", peer, body, path, now)).toBeUndefined();
-  expect(recordHandoffReceipt(box, "claude:other", peer, body, path, now)).toBeUndefined();
+  expect(recordHandoffReceipt(peer, "claude:other", peer, body, path, now)).toBeUndefined();
   expect(handoffReceipt(peer, path, now)).toBeUndefined();
-  recordHandoffReceipt(box, "codex:1234:5678", peer, body, path, now);
-  recordHandoffReceipt(box, "codex:identified-thread", peer, "Duplicate acknowledgment", path, now + 1);
+  recordHandoffReceipt(peer, "codex:1234:5678", peer, body, path, now);
+  recordHandoffReceipt(peer, "codex:identified-thread", peer, "Duplicate acknowledgment", path, now + 1);
   expect(takeUnread(peer, path, now).map((message) => message.body)).toEqual(["Ordinary mail"]);
   expect(handoffReceipt(peer, path, now)).toMatchObject({ from: "codex:1234:5678", body, to: peer });
   expect(handoffReceipt(peer, path, now + 8 * 24 * 60 * 60 * 1000)).toBeUndefined();

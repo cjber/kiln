@@ -1,16 +1,29 @@
 import { Database } from "bun:sqlite";
 import { afterAll, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import * as claudeUsage from "./claude-usage";
 import { claudeNeedsLogin } from "./claude-usage";
+import * as limits from "./limits";
 import * as mailbox from "./mailbox";
 import { outboxPath, peekUnread, takeUnread, writeOutbox } from "./mailbox";
 import * as messages from "./messages";
 import { findRecipient } from "./messages";
 import { runMsgCli } from "./msg-cli";
+import * as nativeSessions from "./native-sessions";
 import * as opencode from "./opencode";
+import * as quota from "./quota";
+import * as routing from "./routing";
 import { recordSpawn, restartStopped, spawnRecord } from "./saved-sessions";
 import * as sessions from "./sessions";
 import {
@@ -696,7 +709,7 @@ test.each(["1000", ""])(
       release = resolve;
     });
     const discovery = spyOn(sessions, "listSessions").mockImplementation(() => barrier);
-    let reporting: Promise<void> | undefined;
+    let reporting: ReturnType<typeof reportSpawnExit> | undefined;
     try {
       const record = { agent: "claude" as const, id: "replaced-run-conversation", cwd: paneDir, pane: name };
       expect(start(name, paneDir, ["sh", "-c", "exit 3"], "replaced", true)).toBe(true);
@@ -966,7 +979,7 @@ test("replacement during paused discovery prevents cleanup, reporting and archiv
   });
   const discovery = spyOn(sessions, "listSessions").mockImplementation(() => barrier);
   const archive = spyOn(opencode, "archiveOpencodeSession").mockResolvedValue(undefined);
-  let reporting: Promise<void> | undefined;
+  let reporting: ReturnType<typeof reportSpawnExit> | undefined;
   try {
     expect(
       start(
@@ -1517,9 +1530,10 @@ test("an exit watcher relays what a sandboxed child left in its outbox, as from 
 test("the host relays one handoff receipt from its successor's outbox while the process is live", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   const outbox = Bun.env.KILN_OUTBOX;
+  const authorized = Bun.env.KILN_HANDOFF_RECEIPT;
   Bun.env.XDG_STATE_HOME = join(paneDir, "handoff-receipt-state");
   const name = `codex-${crypto.randomUUID()}`;
-  const peer = `@handoff:${name}`;
+  const peer = `@handoff:codex-${crypto.randomUUID()}`;
   const alias = "1234:5678";
   const body = "Scope: two tickets. First action: inspect CI.";
   const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
@@ -1527,20 +1541,24 @@ test("the host relays one handoff receipt from its successor's outbox while the 
   let watching: Promise<void> | undefined;
   try {
     expect(start(name, paneDir, ["sleep", "60"], "handoff", true)).toBe(true);
-    recordSpawn({ agent: "codex", id: alias, cwd: paneDir, startedAt: Date.now(), pane: name });
+    recordSpawn({ agent: "codex", id: alias, cwd: paneDir, startedAt: Date.now(), pane: name, handoffReceipt: peer });
     mailbox.post("codex:other", peer, "normal message");
     await runMsgCli(["handoff", peer, "--json"]);
     expect(printed.mock.calls.at(-1)?.[0]).toBe("null");
-    Bun.env.KILN_OUTBOX = outboxPath("another-codex-spawn");
-    await expect(runMsgCli(["send", peer, "wrong sender"])).rejects.toThrow("only the Codex successor");
+    Bun.env.KILN_HANDOFF_RECEIPT = `@handoff:${name}`;
     Bun.env.KILN_OUTBOX = outboxPath(name);
+    await expect(runMsgCli(["send", peer, "wrong sender"])).rejects.toThrow("only the Codex successor");
+    Bun.env.KILN_HANDOFF_RECEIPT = peer;
     mkdirSync(Bun.env.KILN_OUTBOX, { recursive: true });
+    const forged = `@handoff:${name}`;
+    mailbox.writeOutbox(Bun.env.KILN_OUTBOX, forged, "forged acknowledgment");
     await runMsgCli(["send", peer, body]);
-    watching = watchSpawnExit(name, "", "", "", 20);
+    watching = watchSpawnExit(name, "codex:forged", "", "", 20);
     for (let waited = 0; !mailbox.handoffReceipt(peer) && waited < 2_000; waited += 20) await Bun.sleep(20);
     await runMsgCli(["handoff", peer, "--json"]);
     const receipt = JSON.parse(String(printed.mock.calls.at(-1)?.[0]));
     expect(receipt).toMatchObject({ from: `codex:${alias}`, to: peer, body });
+    expect(mailbox.handoffReceipt(forged)).toBeUndefined();
   } finally {
     kill(name);
     await watching;
@@ -1550,6 +1568,122 @@ test("the host relays one handoff receipt from its successor's outbox while the 
     else Bun.env.XDG_STATE_HOME = state;
     if (outbox === undefined) delete Bun.env.KILN_OUTBOX;
     else Bun.env.KILN_OUTBOX = outbox;
+    if (authorized === undefined) delete Bun.env.KILN_HANDOFF_RECEIPT;
+    else Bun.env.KILN_HANDOFF_RECEIPT = authorized;
+  }
+});
+
+test("a Codex account retry keeps the handoff receipt and tells the parent the new identity", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  const config = Bun.env.XDG_CONFIG_HOME;
+  const root = join(paneDir, "handoff-codex-account-retry");
+  Bun.env.XDG_STATE_HOME = join(root, "state");
+  Bun.env.XDG_CONFIG_HOME = join(root, "config");
+  const name = `codex-${crypto.randomUUID()}`;
+  const peer = `@handoff:codex-${crypto.randomUUID()}`;
+  const thread = "01a1e476-5fbb-78d0-9ae0-1402282e804b";
+  const parent = "claude:handoff-parent";
+  const args = join(root, "args");
+  const codex = join(root, "codex.sh");
+  mkdirSync(join(root, "config", "kiln"), { recursive: true });
+  writeFileSync(
+    codex,
+    `#!/bin/sh
+printf '%s\\n' "$KILN_HANDOFF_RECEIPT" "$KILN_OUTBOX" "$@" > "${args}.tmp"
+mv "${args}.tmp" "${args}"
+exec sleep 60
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(join(root, "config", "kiln", "config.toml"), `[agents]\ncodex = [${JSON.stringify(codex)}]\n`);
+
+  const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([]);
+  const limit = spyOn(limits, "detectLimit").mockReturnValue({});
+  const route = spyOn(routing, "routeAfterLimit").mockResolvedValue({
+    agent: "codex",
+    route: { name: "next", env: {} },
+  });
+  const identify = spyOn(nativeSessions, "codexThreadId").mockReturnValue(thread);
+  try {
+    expect(start(name, root, ["sh", "-c", "exit 1"], "handoff", true)).toBe(true);
+    for (let waited = 0; !ended(name) && waited < 2_000; waited += 20) await Bun.sleep(20);
+    recordSpawn({
+      agent: "codex",
+      id: "old-thread",
+      cwd: root,
+      startedAt: Date.now(),
+      pane: name,
+      account: "previous",
+      brief: `Acknowledge at ${peer}`,
+      handoffReceipt: peer,
+    });
+    await reportSpawnExit(name, "", parent);
+    for (let waited = 0; !existsSync(args) && waited < 2_000; waited += 20) await Bun.sleep(20);
+    const [address, outbox, ...prompt] = readFileSync(args, "utf8").split("\n");
+    expect(address).toBe(peer);
+    expect(outbox).not.toBe(outboxPath(name));
+    expect(spawnRecord(basename(outbox ?? ""))?.handoffReceipt).toBe(peer);
+    expect(prompt.join("\n")).toContain(`Acknowledge at ${peer}`);
+    const notices = takeUnread(parent)
+      .map(({ body }) => body)
+      .join("\n");
+    expect(notices).toContain(`as codex:${thread}`);
+    expect(notices).toContain(`kiln msg handoff ${peer}`);
+  } finally {
+    if (existsSync(args)) {
+      const outbox = readFileSync(args, "utf8").split("\n")[1];
+      if (outbox) kill(basename(outbox));
+    }
+    kill(name);
+    identify.mockRestore();
+    route.mockRestore();
+    limit.mockRestore();
+    usage.mockRestore();
+    discovery.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    if (config === undefined) delete Bun.env.XDG_CONFIG_HOME;
+    else Bun.env.XDG_CONFIG_HOME = config;
+  }
+});
+
+test("a dead successor keeps its outbox until a transient receipt write can be retried", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "handoff-receipt-retry-state");
+  const name = `codex-${crypto.randomUUID()}`;
+  const peer = `@handoff:codex-${crypto.randomUUID()}`;
+  const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
+  const body = "Scope: two tickets. First action: inspect CI.";
+  const writeReceipt = spyOn(mailbox, "recordHandoffReceipt").mockImplementationOnce(() => {
+    throw new Error("mailbox temporarily locked");
+  });
+  try {
+    expect(start(name, paneDir, ["sh", "-c", "exit 0"], "handoff", true)).toBe(true);
+    for (let waited = 0; !ended(name) && waited < 2_000; waited += 20) await Bun.sleep(20);
+    recordSpawn({
+      agent: "codex",
+      id: "retry-thread",
+      cwd: paneDir,
+      startedAt: Date.now(),
+      pane: name,
+      handoffReceipt: peer,
+    });
+    mkdirSync(outboxPath(name), { recursive: true });
+    mailbox.writeOutbox(outboxPath(name), peer, body);
+    expect(await reportSpawnExit(name, "codex:forged", "")).toBe("retry");
+    expect(exists(name)).toBe(true);
+    expect(mailbox.handoffReceipt(peer)).toBeUndefined();
+
+    await watchSpawnExit(name, "codex:forged", "", "", 20);
+    expect(exists(name)).toBe(false);
+    expect(mailbox.handoffReceipt(peer)).toMatchObject({ from: "codex:retry-thread", to: peer, body });
+  } finally {
+    writeReceipt.mockRestore();
+    discovery.mockRestore();
+    kill(name);
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
   }
 });
 

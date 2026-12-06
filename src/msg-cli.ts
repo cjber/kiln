@@ -1,4 +1,3 @@
-import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { conversationReader, endedConversationReader, type Page } from "./conversation";
@@ -48,7 +47,7 @@ const usage = `usage: kiln msg list [--json]          the sessions you can messa
                                    read the messages kiln could not deliver to you
        kiln msg ack <message-id...> [--as <@peer>]
                                    acknowledge messages after forwarding them
-       kiln msg handoff <receipt> [--json]  read a Codex handoff receipt
+       kiln msg handoff <receipt> [--json]  read the first acknowledgment for a Codex handoff
        kiln msg interrupt <name> [--json]  stop the session's turn in progress; follow with send to redirect it
        kiln msg view <name> [--json] [--cursor <cursor>]
                                    read a session transcript page
@@ -240,7 +239,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
       const box = name && handoffBox(name);
       if (box) {
         const outbox = process.env.KILN_OUTBOX;
-        if (as || !outbox || basename(outbox) !== box)
+        if (as || !outbox || process.env.KILN_HANDOFF_RECEIPT !== name)
           throw new Error("only the Codex successor can acknowledge this handoff from its outbox");
         writeOutbox(outbox, name, body);
         const reason = "the host relay records the handoff receipt";
