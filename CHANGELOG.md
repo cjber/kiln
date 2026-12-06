@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **`kiln resume` lists sessions cut off when kiln's tmux server dies.** When the server was killed without a reboot, as an out-of-memory kill does, its sessions were taken as closed and dropped after two minutes. kiln now records which server each session ran in, and a session whose server is gone comes back stopped, as after a restart.
+
 ## [0.40.0] - 2026-12-06
 
 - **The terminal UI is drawn with tui instead of OpenTUI and React.** The session list, edits and skills views keep their keys and layout, and the release binary is about 16 MB smaller.

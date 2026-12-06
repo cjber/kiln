@@ -21,6 +21,12 @@ export type Saved = {
   pid?: number;
   /** When its process was first found gone during that boot. */
   goneAt?: number;
+  /**
+   * The pid and start time of the kiln tmux server it last ran in. kiln's server never exits on its own (`exit-empty
+   * off`), so a session whose server is gone was cut off with it, as an OOM kill leaves it, with no pane to read an exit from.
+   */
+  server?: number;
+  serverStart?: number;
   /** The tmux session `kiln msg spawn` started it in, so its exit hook can name it. */
   pane?: string;
   /** Its spawn bound the exit hook and watcher to this run's start time; an older kiln's hooks name no run. */
@@ -70,7 +76,7 @@ function open(path: string): Database {
     db = new Database(path, { create: true, strict: true });
     chmodSync(path, 0o600);
     db.exec(
-      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, PRIMARY KEY (agent, id));",
+      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, PRIMARY KEY (agent, id));",
     );
     // Read and alter inside one immediate transaction, so two processes opening an old database at once
     // cannot both see a column missing and the second fail adding it.
@@ -83,6 +89,8 @@ function open(path: string): Database {
       ["tried", "TEXT"],
       ["interactive", "INTEGER"],
       ["claudeHome", "TEXT"],
+      ["server", "INTEGER"],
+      ["serverStart", "INTEGER"],
     ];
     const created = db;
     const migrate = created.transaction(() => {
@@ -121,6 +129,8 @@ function read(db: Database): Saved[] {
       tried: row.tried ?? undefined,
       interactive: row.interactive ? true : undefined,
       claudeHome: row.claudeHome ?? undefined,
+      server: row.server ?? undefined,
+      serverStart: row.serverStart ?? undefined,
     }));
 }
 
@@ -148,7 +158,7 @@ function resumable(session: Session): session is Session & { id: string } {
  * whose process is gone in the same boot was closed and is dropped; one from an earlier boot was cut off
  * by the restart, and stays as a stopped row until it is seen running again or forgotten. A top-level row whose spawn
  * pane `paneCutOff` finds dead on a failed or killed agent was cut off in this boot, as an OOM kill leaves it when nothing reaped the pane,
- * and is stopped too. A row whose conversation its provider lists as finished, or whose conversation `hasConversation`
+ * and is stopped too, as is one whose kiln tmux server, the `server` it was last seen in, has since gone. A row whose conversation its provider lists as finished, or whose conversation `hasConversation`
  * cannot find, is dropped: there is nothing a restart cut off to resume. A gone row whose pane `paneKept` still finds
  * stays until its exit report reaps that pane.
  */
@@ -162,7 +172,11 @@ export function reconcile(
   hasConversation: (item: Saved) => boolean = () => true,
   paneCutOff: (pane: string) => boolean = () => false,
   paneKept: (pane: string) => boolean = () => false,
+  server?: number,
 ): { saved: Saved[]; stopped: Session[] } {
+  const serverStart = server === undefined ? undefined : started(server);
+  const serverGone = (item: Saved) =>
+    item.server !== undefined && (!alive(item.server) || started(item.server) !== item.serverStart);
   const next = new Map<string, Saved>();
   const previous = new Map(saved.map((item) => [key(item), item]));
   for (const session of sessions.filter(resumable)) {
@@ -202,6 +216,7 @@ export function reconcile(
       tried: recorded?.tried,
       interactive: recorded?.interactive,
       claudeHome: recorded?.claudeHome,
+      ...(session.place.kind === "kiln" && server !== undefined ? { server, serverStart } : {}),
     });
   }
   const running = new Set([...next.values()].map((item) => item.pid));
@@ -228,7 +243,11 @@ export function reconcile(
     else if (item.pid !== undefined && running.has(item.pid)) continue;
     // A listing that failed says nothing about a process that is still there.
     else if (item.pid !== undefined && alive(item.pid)) next.set(key(item), { ...item, goneAt: undefined });
-    else if (!item.parent && item.pane !== undefined && paneCutOff(item.pane)) {
+    // A row found gone while its server still ran was closed, whatever happens to that server later.
+    else if (
+      !item.parent &&
+      ((item.goneAt === undefined && serverGone(item)) || (item.pane !== undefined && paneCutOff(item.pane)))
+    ) {
       cutOff.add(key(item));
       next.set(key(item), item);
     }
@@ -260,7 +279,7 @@ export function reconcile(
 /** Columns are named, so a state file a newer kiln gave more columns still takes this kiln's rows. */
 function insert(db: Database, item: Saved): void {
   db.query(
-    "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome, server, serverStart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     item.agent,
     item.id,
@@ -279,6 +298,8 @@ function insert(db: Database, item: Saved): void {
     item.tried ?? null,
     item.interactive ? 1 : null,
     item.claudeHome ?? null,
+    item.server ?? null,
+    item.serverStart ?? null,
   );
 }
 
@@ -288,7 +309,8 @@ function savedConversation(item: Saved): boolean {
 }
 
 /**
- * Save what is running and return the sessions a restart stopped. `panes` names every pane on kiln's server; undefined
+ * Save what is running and return the sessions a restart stopped. `server` is the pid of kiln's tmux server, when it runs.
+ * `panes` names every pane on kiln's server; undefined
  * when tmux did not answer, and a listing that could not see the panes cannot tell a pane's session from one elsewhere or
  * a kept pane from a gone one, so it is not saved. Throws when the state file cannot be used.
  */
@@ -296,6 +318,7 @@ export function restartStopped(
   sessions: readonly Session[],
   panes: ReadonlySet<string> | undefined,
   path = statePath(),
+  server?: number,
 ): Session[] {
   const boot = bootId();
   if (!boot) return [];
@@ -314,6 +337,7 @@ export function restartStopped(
         // An agent that exits with status 0 quit on its own, as a person closing it leaves it.
         (pane) => (endedPane(pane)?.status ?? 0) !== 0,
         (pane) => panes?.has(pane) ?? true,
+        server,
       );
       if (panes && JSON.stringify(result.saved) !== JSON.stringify(before)) {
         db.exec("DELETE FROM sessions");
@@ -347,7 +371,7 @@ export function recordSpawn(
   try {
     open(path)
       .query(
-        "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, id) DO UPDATE SET cwd = excluded.cwd, title = excluded.title, startedAt = excluded.startedAt, boot = excluded.boot, pid = excluded.pid, goneAt = NULL, parent = excluded.parent, pane = COALESCE(excluded.pane, sessions.pane), runBound = COALESCE(excluded.runBound, sessions.runBound), account = COALESCE(excluded.account, sessions.account), brief = COALESCE(excluded.brief, sessions.brief), tried = COALESCE(excluded.tried, sessions.tried), interactive = excluded.interactive, claudeHome = COALESCE(excluded.claudeHome, sessions.claudeHome)",
+        "INSERT INTO sessions (agent, id, cwd, title, startedAt, lastActiveAt, boot, pid, goneAt, parent, pane, runBound, account, brief, tried, interactive, claudeHome) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, id) DO UPDATE SET cwd = excluded.cwd, title = excluded.title, startedAt = excluded.startedAt, boot = excluded.boot, pid = excluded.pid, goneAt = NULL, parent = excluded.parent, pane = COALESCE(excluded.pane, sessions.pane), runBound = COALESCE(excluded.runBound, sessions.runBound), account = COALESCE(excluded.account, sessions.account), brief = COALESCE(excluded.brief, sessions.brief), tried = COALESCE(excluded.tried, sessions.tried), interactive = excluded.interactive, claudeHome = COALESCE(excluded.claudeHome, sessions.claudeHome), server = NULL, serverStart = NULL",
       )
       .run(
         item.agent,

@@ -901,7 +901,7 @@ export async function listNativeSessions({
   let stopped: Session[] = [];
   let problem = "";
   try {
-    stopped = restartStopped(listed, owned && new Set(owned.map((pane) => pane.name)));
+    stopped = restartStopped(listed, owned && new Set(owned.map((pane) => pane.name)), undefined, owned?.[0]?.server);
   } catch (error) {
     problem = `Stopped sessions unavailable: ${error instanceof Error ? error.message : String(error)}`;
   }

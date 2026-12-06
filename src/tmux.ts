@@ -175,9 +175,10 @@ export async function panePid(name: string): Promise<number | undefined> {
 /**
  * Every pane on kiln's server, dead ones included. Undefined when the server is there but did not answer, as a loaded
  * machine can keep it past the timeout: that says nothing about which sessions are in a pane, unlike no server at all.
+ * `server` is the pid of the tmux server itself.
  */
-export async function panes(): Promise<{ name: string; pid: number }[] | undefined> {
-  const format = "#{pane_pid} #{session_name}";
+export async function panes(): Promise<{ name: string; pid: number; server: number }[] | undefined> {
+  const format = "#{pid} #{pane_pid} #{session_name}";
   const process = Bun.spawn([...tmux(), "list-panes", "-a", "-F", format], { stdout: "pipe", stderr: "ignore" });
   const timeout = setTimeout(() => process.kill(), 2_000);
   const [source, code] = await Promise.all([new Response(process.stdout).text(), process.exited]);
@@ -191,8 +192,9 @@ export async function panes(): Promise<{ name: string; pid: number }[] | undefin
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const [pid, name] = byFirstSpace(line);
-      return { name, pid: Number(pid) };
+      const [server, rest] = byFirstSpace(line);
+      const [pid, name] = byFirstSpace(rest);
+      return { name, pid: Number(pid), server: Number(server) };
     });
 }
 

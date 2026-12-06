@@ -102,6 +102,39 @@ test("a session killed in this boot whose spawn pane is still dead comes back st
   expect(reconcile(child, [], "boot-1", 10_000_000, dead, unknown, () => true, deadPane).stopped).toEqual([]);
 });
 
+test("a session whose tmux server died in this boot comes back stopped, unlike one closed under a live server (#423)", () => {
+  const server = 500;
+  const serverAlive = (pid: number) => pid === server;
+  const serverStart = (pid: number) => (pid === server ? 7 : undefined);
+  const { saved } = reconcile(
+    [],
+    [running],
+    "boot-1",
+    0,
+    serverAlive,
+    serverStart,
+    () => true,
+    undefined,
+    undefined,
+    server,
+  );
+  expect(saved).toMatchObject([{ id: "a", server, serverStart: 7 }]);
+  // The server is killed with its sessions; there is no pane left to read an exit from, and it stays stopped for good.
+  const killed = reconcile(saved, [], "boot-1", 10_000_000, dead, unknown, () => true);
+  expect(killed.stopped).toMatchObject([{ id: "a", lifecycle: "stopped", place: { kind: "saved" } }]);
+  expect(reconcile(killed.saved, [], "boot-1", 20_000_000, dead, unknown, () => true).stopped).toHaveLength(1);
+  // A new server under the old pid is not the one the session ran in.
+  const reused = (pid: number) => (pid === server ? 8 : undefined);
+  expect(reconcile(saved, [], "boot-1", 10_000_000, serverAlive, reused, () => true).stopped).toHaveLength(1);
+  // A session that quit while its server ran on was closed, as before.
+  const closed = reconcile(saved, [], "boot-1", 1_000, serverAlive, serverStart, () => true);
+  expect(closed.stopped).toEqual([]);
+  expect(reconcile(closed.saved, [], "boot-1", 200_000, serverAlive, serverStart, () => true).saved).toEqual([]);
+  // A child's parent decides whether to run it again.
+  const child = saved.map((item) => ({ ...item, parent: "claude:p" }));
+  expect(reconcile(child, [], "boot-1", 10_000_000, dead, unknown, () => true).stopped).toEqual([]);
+});
+
 test("a listing whose process quit before it was written leaves a stopped session stopped", () => {
   const { saved } = reconcile([], [running], "boot-1", 0, dead, unknown);
   const stale = reconcile(saved, [{ ...running, pid: 20 }], "boot-2", 0, dead, unknown);
@@ -230,6 +263,34 @@ test("a child handed to its grandparent keeps that parent, recorded or not", () 
   const unrecorded: Session = { ...running, id: "other" };
   reparent(unrecorded, grandparent, path);
   expect(attachParents([unrecorded], path)[0]?.spawnParent).toBe("claude:lead");
+});
+
+test("a session its tmux server took down is listed stopped from the state file (#423)", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
+  // Stand-ins for kiln's tmux server and the agents in its panes.
+  const server = Bun.spawn(["sleep", "60"]);
+  const closed = Bun.spawn(["sleep", "60"]);
+  const cut = Bun.spawn(["sleep", "60"]);
+  const panes = new Set(["claude-1"]);
+  try {
+    const listing = [
+      { ...running, agent: "codex" as const, pid: closed.pid },
+      { ...running, agent: "codex" as const, id: "b", pid: cut.pid },
+    ];
+    restartStopped(listing, panes, path, server.pid);
+    closed.kill();
+    await closed.exited;
+    // One agent quits while its server runs on, so it was closed.
+    expect(restartStopped([listing[1] as Session], panes, path, server.pid)).toEqual([]);
+    server.kill("SIGKILL");
+    cut.kill("SIGHUP");
+    await Promise.all([server.exited, cut.exited]);
+    // The server is gone, with no exit recorded for its panes: only the session it still held was cut off.
+    expect(restartStopped([], new Set(), path).map((session) => session.id)).toEqual(["b"]);
+    expect(restartStopped([], new Set(), path).map((session) => session.id)).toEqual(["b"]);
+  } finally {
+    for (const child of [server, closed, cut]) child.kill();
+  }
 });
 
 test("a state file a newer kiln gave another column still lists the sessions a restart stopped", () => {
