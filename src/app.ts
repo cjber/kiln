@@ -631,7 +631,9 @@ export function createApp({
     const visible = visibleSessions(rows);
     const current = visible[resolveSelection(visible, selection).index];
     const footer = quotaFooter(quota, now);
-    const pageSize = Math.max(1, height - footer.length - (mode === "agent" ? 5 : 4));
+    const bodyRows = height - footer.length - (mode === "agent" ? 5 : 4);
+    const warningRow = Boolean(problem && bodyRows > 1);
+    const pageSize = Math.max(1, bodyRows - Number(warningRow));
     const selectedRow = rows.findIndex((row) => row.kind === "session" && row.session === current);
     const shown = viewport(rows, Math.max(0, selectedRow), pageSize);
     // Drop the updated and status columns before the title on narrow terminals, so the columns never collide.
@@ -678,10 +680,19 @@ export function createApp({
       y++;
     };
     write("kiln", color.fgBright, color.bg, true);
-    write(header.summary, color.comment);
-    write(header.waiting, color.yellow);
-    write(header.query, color.peach);
+    if (problem && !warningRow) {
+      write(header.query, color.peach);
+      write(fit(` · ${problem}`, Math.max(0, area.x + area.columns - x), "end"), color.peach);
+    } else {
+      if (!problem || sessions.length) write(header.summary, color.comment);
+      write(header.waiting, color.yellow);
+      write(header.query, color.peach);
+    }
     nextLine();
+    if (warningRow) {
+      write(fit(problem, width - 2, "end"), color.peach);
+      nextLine();
+    }
 
     if (visible.length) {
       write(
@@ -744,7 +755,7 @@ export function createApp({
           nextLine();
         }
       }
-    } else {
+    } else if (!problem || sessions.length) {
       write(filter ? "no sessions match" : "no agents running · n to start one", color.comment);
     }
 
@@ -782,10 +793,10 @@ export function createApp({
     write(
       mode === "confirm"
         ? hints(mode, pendingSession, width - 2, filter)
-        : notice || problem
-          ? fit(notice || problem, width - 2, "end")
+        : notice
+          ? fit(notice, width - 2, "end")
           : hints(mode, current, width - 2, filter),
-      notice || problem ? color.peach : color.comment,
+      notice ? color.peach : color.comment,
     );
   }
 

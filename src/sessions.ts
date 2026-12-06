@@ -290,6 +290,9 @@ export type Discovered = {
 /** Why a running session may be absent from a list, and the one agent whose sessions those are, when it is one. */
 export type Missing = { reason: string; agent?: Agent };
 
+/** A discovery failure whose reason can be shown to the caller. */
+export class SessionDiscoveryUnavailable extends Error {}
+
 /**
  * While a source is failing, keep its last rows with their activity unknown rather than dropping or guessing. A source
  * that lists only part of its rows returns them with its own problem.
@@ -309,13 +312,15 @@ export function keepLast<A extends unknown[]>(
         stale: false,
         missing: Array.isArray(found) ? undefined : found.missing,
       };
-    } catch {
-      last = last.map((session) => (session.place.kind === "cloud" ? session : { ...session, activity: undefined }));
+    } catch (error) {
+      const reason = error instanceof SessionDiscoveryUnavailable ? error.message : undefined;
       return {
-        sessions: last,
-        problem: `${name} unavailable; showing the last successful list`,
+        sessions: last.map((session) =>
+          session.place.kind === "cloud" ? session : { ...session, activity: undefined, turnEnded: undefined },
+        ),
+        problem: reason ?? `${name} unavailable; showing the last successful list`,
         stale: true,
-        missing: { reason: `${name} failed` },
+        missing: { reason: reason ?? `${name} failed` },
       };
     }
   };
