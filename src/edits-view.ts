@@ -19,7 +19,7 @@ import {
 } from "./edits";
 import { reachable } from "./messages";
 import { type Agent, agentName, type Session, sessionDirectory, sessionIdentity } from "./sessions";
-import { color, displayWidth, tilde, typed } from "./tui";
+import { color, displayWidth, isTyped, shifted, tilde, typed } from "./tui";
 import { checkout } from "./workdir";
 
 export const agentColor: Record<Agent, Color> = {
@@ -103,12 +103,10 @@ function codeSpans(file: string, lines: string[]): CodeSpan[][] {
 }
 
 export type EditsViewProps = {
-  /** The session whose edits are reviewed. */
-  session: Session;
+  /** The session whose edits are reviewed, as the list now has it. */
+  getSession: () => Session;
   /** Every listed session, so lines another agent wrote are credited to it. */
-  sessions: readonly Session[];
-  getSession?: () => Session;
-  getSessions?: () => readonly Session[];
+  getSessions: () => readonly Session[];
   redraw?: () => void;
   read: (session: Session) => Ledger;
   /** Put a question in front of a session; resolves to what to tell the person. */
@@ -174,10 +172,8 @@ function candidates(sessions: readonly Session[], session: Session, file: string
 }
 
 export function createEditsView({
-  session: originalSession,
-  sessions,
-  getSession = () => originalSession,
-  getSessions = () => sessions,
+  getSession,
+  getSessions,
   read,
   ask,
   onBack,
@@ -265,7 +261,20 @@ export function createEditsView({
     redraw();
   }
 
+  /** The wheel scrolls an open file; every other pointer event is ignored. */
+  function scroll(key: Key): boolean {
+    const mouse = key.mouse;
+    const state = open;
+    if (!state || !mouse || mouse.y < 1 || mouse.y > bodyHeight) return false;
+    if (mouse.action !== "scroll-up" && mouse.action !== "scroll-down") return false;
+    const delta = mouse.action === "scroll-up" ? -3 : 3;
+    state.top = Math.max(0, Math.min(state.lines.length - bodyHeight, state.top + delta));
+    return true;
+  }
+
   function keys(key: Key): boolean {
+    if (key.name === "mouse") return scroll(key);
+    if (!isTyped(key)) return false;
     if (key.ctrl && key.base === "c") {
       onBack();
       return true;
@@ -301,7 +310,7 @@ export function createEditsView({
       if (name === "q" || name === "escape" || name === "left") onBack();
       else if (name === "j" || name === "down") selected = Math.max(0, Math.min(rows.length - 1, selected + 1));
       else if (name === "k" || name === "up") selected = Math.max(0, selected - 1);
-      else if (name === "g") selected = key.shift ? Math.max(0, rows.length - 1) : 0;
+      else if (name === "g") selected = shifted(key) ? Math.max(0, rows.length - 1) : 0;
       else if (name === "f") {
         following = true;
         followed = undefined;
@@ -331,7 +340,7 @@ export function createEditsView({
     else if (name === "k" || name === "up") go(current - 1);
     else if (key.ctrl && name === "d") go(current + Math.floor(bodyHeight / 2));
     else if (key.ctrl && name === "u") go(current - Math.floor(bodyHeight / 2));
-    else if (name === "g") go(key.shift ? last : 0);
+    else if (name === "g") go(shifted(key) ? last : 0);
     else if (name === "]" || name === "[") {
       const starts = state.owners.flatMap((owned, index) =>
         owned && state.owners[index - 1]?.edit !== owned.edit ? [index] : [],
@@ -341,22 +350,14 @@ export function createEditsView({
       if (target === undefined)
         notice = name === "]" ? "no later change in this file" : "no earlier change in this file";
       else go(target);
-    } else if (name === "n") moveFile(state, key.shift ? -1 : 1);
+    } else if (name === "n") moveFile(state, shifted(key) ? -1 : 1);
     else if (name === "v") state.anchor = state.anchor === undefined ? current : undefined;
     else if (name === "f") {
       following = !following;
       followed = undefined;
       followNewest();
     } else if (name === "a") question = "";
-    else if (
-      key.mouse &&
-      key.mouse.y >= 1 &&
-      key.mouse.y <= bodyHeight &&
-      (key.mouse.action === "scroll-up" || key.mouse.action === "scroll-down")
-    ) {
-      const delta = key.mouse.action === "scroll-up" ? -3 : 3;
-      state.top = Math.max(0, Math.min(state.lines.length - bodyHeight, state.top + delta));
-    } else return cleared;
+    else return cleared;
     return true;
   }
 

@@ -436,8 +436,8 @@ async function shootEdits(
     ],
   };
   const view = createEditsView({
-    session: tiles,
-    sessions: [tiles, { ...backoff, id: "019a7c", cwd: code("atlas") }],
+    getSession: () => tiles,
+    getSessions: () => [tiles, { ...backoff, id: "019a7c", cwd: code("atlas") }],
     read: (session) => (session === tiles ? claude : codex),
     readText: () => text,
     ask: async () => "",

@@ -26,8 +26,8 @@ function render(ledgers: Map<Session, Ledger>, text: () => string, follow = fals
   const asked: { to: string; body: string }[] = [];
   let redraw = () => {};
   const view = createEditsView({
-    session: claude,
-    sessions: [claude, codex],
+    getSession: () => claude,
+    getSessions: () => [claude, codex],
     read: (session) => ledgers.get(session) as Ledger,
     readText: text,
     follow,

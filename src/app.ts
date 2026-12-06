@@ -36,7 +36,7 @@ import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
 import { reapUnclaimed } from "./spawn";
 import { attach } from "./tmux";
-import { color, displayWidth, openInEditor, tilde, typed, untilde } from "./tui";
+import { color, displayWidth, isTyped, openInEditor, shifted, tilde, typed, untilde } from "./tui";
 import { changedFiles, checkout } from "./workdir";
 import { rankedDirectories } from "./zoxide";
 
@@ -434,8 +434,9 @@ export function createApp({
   }
 
   function keys(key: Key): boolean {
-    if (skills) return skills.keys(key);
     if (reviewing) return reviewing.view.keys(key);
+    if (!isTyped(key)) return false;
+    if (skills) return skills.keys(key);
     if (key.name === "paste") {
       if (mode !== "filter") return false;
       filter += key.text.replaceAll("\r", " ").replaceAll("\n", " ");
@@ -513,7 +514,7 @@ export function createApp({
         move(-1);
         break;
       case "g":
-        selection = selectionAt(list, key.shift || key.text === "G" ? list.length - 1 : 0);
+        selection = selectionAt(list, shifted(key) ? list.length - 1 : 0);
         break;
       case "/":
         mode = "filter";
@@ -550,7 +551,7 @@ export function createApp({
         }
         break;
       case "s":
-        if (key.shift || key.text === "S") {
+        if (shifted(key)) {
           const cwd = current && !current.remote && current.place.kind !== "cloud" ? current.cwd : process.cwd();
           const root = Bun.spawnSync(["git", "-C", cwd, "rev-parse", "--show-toplevel"], { stderr: "ignore" });
           skills = createSkillsView({
@@ -594,8 +595,6 @@ export function createApp({
     reviewing = {
       session,
       view: createEditsView({
-        session,
-        sessions,
         getSession: () => sessions.find((live) => sessionIdentity(live) === identity) ?? session,
         getSessions: () => sessions,
         read: edits.of,

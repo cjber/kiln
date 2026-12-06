@@ -19,6 +19,16 @@ export const color = {
   purple: "#9d7cd8",
 } as const;
 
+/** Pointer moves, focus changes and terminal replies arrive as keys too; only these are typed. */
+export function isTyped(key: Key): boolean {
+  return key.name !== "mouse" && key.name !== "reply" && key.name !== "focus" && key.name !== "blur";
+}
+
+/** A capital letter: kitty reports Shift, while other terminals send only the uppercase character. */
+export function shifted(key: Key): boolean {
+  return key.shift || (key.name === "char" && key.text !== key.base && key.text === key.base.toUpperCase());
+}
+
 /** Printable input for the modes that take text; everything else is a command key. */
 export function typed(key: Key): string | undefined {
   return key.name === "char" && !key.ctrl && !key.alt ? key.text : undefined;

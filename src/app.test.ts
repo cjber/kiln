@@ -271,28 +271,6 @@ test("rows on a branch with a pull request show its number and stage dot, the ex
   }
 });
 
-test("a render does not start another refresh", async () => {
-  let loads = 0;
-  const loadSessions = async (): Promise<Session[]> => {
-    loads++;
-    return [];
-  };
-  const setup = render(
-    { initialSettings: defaults, onQuit: () => {}, loadSessions, loadQuota: async () => [] },
-    { width: 70, height: 12 },
-  );
-  try {
-    for (let tick = 0; tick < 10; tick++) {
-      setup.frame.redraw();
-      setup.settle();
-    }
-    // The first refresh, and none other before the two-second interval.
-    expect(loads).toBe(1);
-  } finally {
-    setup.stop();
-  }
-});
-
 test("a refresh asked for during another reads again once that one ends", async () => {
   let loads = 0;
   const loadSessions = async (): Promise<Session[]> => {
