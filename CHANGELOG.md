@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Background task notifications no longer block Claude failover.** A notification recorded only in the transcript preserves the usage limit, so eligible work can continue on another account or in Codex.
+
 ## [0.40.2] - 2026-12-06
 
 - **A session you quit stays closed on tmux 3.4 and other versions before 3.8.** kiln now hears the quit there too, so a tmux server that dies later does not offer the session again. With tmux before 3.8, a quit in the server's last session still goes unheard.
