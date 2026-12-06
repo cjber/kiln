@@ -176,7 +176,7 @@ function resumable(session: Session): session is Session & { id: string } {
  * by the restart, and stays as a stopped row until it is seen running again or forgotten. A top-level row whose spawn
  * pane `paneCutOff` finds dead on a failed or killed agent was cut off in this boot, as an OOM kill leaves it when nothing reaped the pane,
  * and is stopped too, as is one whose kiln tmux server has since gone. `kiln` names the server running now and the id of
- * each of its panes by session name. A row whose conversation its provider lists as finished, whose conversation
+ * the pane each listed process on it runs in, by pid. A row whose conversation its provider lists as finished, whose conversation
  * `hasConversation` cannot find, or whose run `closed` finds ended cleanly in its pane, is dropped: there is nothing a
  * restart cut off to resume. A gone row whose pane `paneKept` still finds stays until its exit report reaps that pane.
  */
@@ -190,7 +190,7 @@ export function reconcile(
   hasConversation: (item: Saved) => boolean = () => true,
   paneCutOff: (pane: string) => boolean = () => false,
   paneKept: (pane: string) => boolean = () => false,
-  kiln?: { server: number; paneIds: ReadonlyMap<string, string> },
+  kiln?: { server: number; paneIds: ReadonlyMap<number, string> },
   closed: (item: Saved) => boolean = () => false,
 ): { saved: Saved[]; stopped: Session[] } {
   const serverStart = kiln === undefined ? undefined : started(kiln.server);
@@ -236,7 +236,11 @@ export function reconcile(
       interactive: recorded?.interactive,
       claudeHome: recorded?.claudeHome,
       ...(session.place.kind === "kiln" && kiln !== undefined
-        ? { server: kiln.server, serverStart, paneId: kiln.paneIds.get(session.place.name) }
+        ? {
+            server: kiln.server,
+            serverStart,
+            paneId: session.pid === undefined ? undefined : kiln.paneIds.get(session.pid),
+          }
         : {}),
     });
   }
@@ -334,7 +338,7 @@ function savedConversation(item: Saved): boolean {
 
 /**
  * Save what is running and return the sessions a restart stopped. `kiln` is kiln's tmux server, when it runs: its pid
- * and the id of each pane by session name. `panes` names every pane on kiln's server; undefined
+ * and the id of the pane each listed process in it runs in, by pid. `panes` names every pane on kiln's server; undefined
  * when tmux did not answer, and a listing that could not see the panes cannot tell a pane's session from one elsewhere or
  * a kept pane from a gone one, so it is not saved. Throws when the state file cannot be used.
  */
@@ -342,7 +346,7 @@ export function restartStopped(
   sessions: readonly Session[],
   panes: ReadonlySet<string> | undefined,
   path = statePath(),
-  kiln?: { server: number; paneIds: ReadonlyMap<string, string> },
+  kiln?: { server: number; paneIds: ReadonlyMap<number, string> },
 ): Session[] {
   const boot = bootId();
   if (!boot) return [];
