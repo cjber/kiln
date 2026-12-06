@@ -122,7 +122,7 @@ export function claudeLogin(source: string, now = Date.now()): ClaudeLogin {
 }
 
 /** The cloud sessions of the login in `home`, which is kiln's own Claude config dir unless one is named. */
-export async function loadClaudeCloud(home = Bun.env.CLAUDE_CONFIG_DIR || claudeHome()): Promise<Session[]> {
+export async function loadClaudeCloud(home = process.env.CLAUDE_CONFIG_DIR || claudeHome()): Promise<Session[]> {
   if (!Bun.which("claude")) return [];
   const path = join(home, ".credentials.json");
   let source: string;
@@ -180,7 +180,7 @@ export function claudeCloudSnapshot(
   const logins = (
     own.length
       ? [{ name: defaultAccount, home: claudeHome() }, ...own]
-      : [{ name: undefined, home: Bun.env.CLAUDE_CONFIG_DIR || claudeHome() }]
+      : [{ name: undefined, home: process.env.CLAUDE_CONFIG_DIR || claudeHome() }]
   ).filter((login) => !accountDisabled(settings, "claude", login.name));
   const sessions = new Map<string, Session>();
   const problems: string[] = [];

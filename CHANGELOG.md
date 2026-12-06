@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **The terminal UI is drawn with tui instead of OpenTUI and React.** The session list, edits and skills views keep their keys and layout, and the release binary is about 16 MB smaller.
+
 ## [0.39.1] - 2026-12-05
 
 - **A spawned child that quits before it starts fails the spawn.** On a loaded machine, `kiln msg spawn` could print an id for a Codex child that had already exited, or an agy child that had failed, because tmux had not yet noticed the exit. It now waits for tmux to read the exit and fails with the child's reason; when tmux has not read it within a second, the spawn fails with the status the kernel holds, or -1. An agy child that exits cleanly before its conversation is seen still counts as answered.

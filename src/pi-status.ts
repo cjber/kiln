@@ -6,12 +6,12 @@ import type { Activity } from "./sessions";
 
 /** Where the extension in each kiln-started Pi writes its status; the extension computes the same path. */
 export function statusDirectory(): string {
-  return Bun.env.KILN_PI_STATUS_DIR || join(Bun.env.XDG_RUNTIME_DIR || tmpdir(), "kiln-pi");
+  return process.env.KILN_PI_STATUS_DIR || join(process.env.XDG_RUNTIME_DIR || tmpdir(), "kiln-pi");
 }
 
 /** Pi reads an extension from a real file, including when kiln is a standalone executable. */
 export function piExtensionPath(): string {
-  const directory = join(Bun.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "kiln");
+  const directory = join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "kiln");
   const path = join(directory, "pi-status.js");
   if (!existsSync(path) || readFileSync(path, "utf8") !== extension) {
     mkdirSync(directory, { recursive: true });

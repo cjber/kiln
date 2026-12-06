@@ -103,7 +103,8 @@ export function agyModelGroup(model: string, buckets: readonly AgyBucket[]): str
   return [...new Set(buckets.map(({ id }) => agyGroup(id)))].find((group) => name.startsWith(`${group}-`));
 }
 
-const statePath = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "agy-usage.json");
+const statePath = () =>
+  join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "agy-usage.json");
 
 /** A callback without quota data leaves the previous observation available. */
 export function recordAgyUsage(payload: unknown, now = Date.now(), path = statePath()): void {

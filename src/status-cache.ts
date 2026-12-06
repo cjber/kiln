@@ -8,7 +8,7 @@ export const STATUS_TTL_MS = 15_000;
 const LOCK_STALE_MS = 10_000;
 
 export function statusCacheDir(): string {
-  return join(Bun.env.XDG_RUNTIME_DIR || tmpdir(), `kiln-${process.getuid?.() ?? "user"}`);
+  return join(process.env.XDG_RUNTIME_DIR || tmpdir(), `kiln-${process.getuid?.() ?? "user"}`);
 }
 
 function age(path: string, now: number): number | undefined {

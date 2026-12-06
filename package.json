@@ -4,22 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "bun run src/index.tsx",
+    "start": "bun run src/index.ts",
     "test": "bun test",
     "gate": "biome ci . && tsc --noEmit -p . && bun test && bun scripts/changelog.ts --check",
     "gate:changed": "scripts/gate-changed.sh"
   },
   "dependencies": {
-    "@opentui/core": "^0.9.12",
-    "@opentui/react": "^0.9.12",
     "qrcode": "1.5.4",
-    "react": "^19.3.1"
+    "refractor": "5.0.0",
+    "tui": "0.2.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@types/bun": "^1.4.5",
     "@types/qrcode": "1.5.6",
-    "@types/react": "^19.3.3",
     "typescript": "^7.0.2"
   }
 }

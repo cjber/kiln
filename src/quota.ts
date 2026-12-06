@@ -244,7 +244,7 @@ export async function readQuota(
     // With no Claude accounts configured the one login is whichever config dir kiln's own environment names.
     named("claude").length
       ? { name: defaultAccount, home: undefined }
-      : { name: undefined, home: Bun.env.CLAUDE_CONFIG_DIR || undefined },
+      : { name: undefined, home: process.env.CLAUDE_CONFIG_DIR || undefined },
     ...named("claude").map((account) => ({ name: account.name, home: account.home })),
   ];
   const claudeRead = Promise.all(
@@ -305,9 +305,11 @@ export function forgetReads(): void {
   forgetMuseAllowances();
 }
 
-export type FooterSegment = { text: string; fg: string };
+type FooterColor = (typeof color)[keyof typeof color];
 
-function headroomColor(percent: number): string {
+export type FooterSegment = { text: string; fg: FooterColor };
+
+function headroomColor(percent: number): FooterColor {
   return percent >= 85 ? color.red : percent >= 60 ? color.yellow : color.green;
 }
 

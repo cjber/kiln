@@ -15,19 +15,9 @@ try {
 }
 
 const skillProblems = syncBundledSkills();
-const [{ createCliRenderer }, { createRoot }, { App }] = await Promise.all([
-  import("@opentui/core"),
-  import("@opentui/react"),
-  import("./app"),
-]);
-const renderer = await createCliRenderer({ exitOnCtrlC: false });
-
-const quit = () => {
-  renderer.destroy();
-  process.exit(0);
-};
-
-process.once("SIGINT", quit);
-process.once("SIGTERM", quit);
-process.once("SIGHUP", quit);
-createRoot(renderer).render(<App initialSettings={settings} onQuit={quit} initialNotice={skillProblems.join("; ")} />);
+const { runKilnApp } = await import("./app");
+const { quit, done } = runKilnApp({ initialSettings: settings, initialNotice: skillProblems.join("; ") });
+process.once("SIGINT", () => quit());
+process.once("SIGTERM", () => quit());
+process.once("SIGHUP", () => quit());
+process.exit(await done);

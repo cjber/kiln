@@ -424,12 +424,12 @@ bun scripts/perf.ts
 bun scripts/native-tui-e2e.ts
 ```
 
-The PTY tests use [Tuistory](https://github.com/remorses/tuistory) against OpenTUI, with isolated fixtures and screenshot evidence. Native handoff tests exercise direct terminal input, detach, reattach and resizing.
+The PTY tests use [Tuistory](https://github.com/remorses/tuistory) against tui, with isolated fixtures and screenshot evidence. Native handoff tests exercise direct terminal input, detach, reattach and resizing.
 
 After visible changes, regenerate and inspect terminal and dedicated-emulator screenshots:
 
 ```sh
-bun scripts/screenshots.tsx 2>/dev/null
+bun scripts/screenshots.ts 2>/dev/null
 ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk python3 scripts/android-screenshots.py
 ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk android/gradlew -p android checkKotlinFormat testDebugUnitTest lintDebug assembleDebug
 ```

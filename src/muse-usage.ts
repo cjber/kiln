@@ -38,7 +38,7 @@ const reads = new Map<string, { at: number; allowance: Promise<MuseAllowance | u
 async function readUsage(home: string): Promise<MuseAllowance | undefined> {
   try {
     const child = Bun.spawn(["muse", "usage", "--json"], {
-      env: { ...Bun.env, XDG_CONFIG_HOME: home },
+      env: { ...process.env, XDG_CONFIG_HOME: home },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "ignore",
@@ -54,7 +54,7 @@ async function readUsage(home: string): Promise<MuseAllowance | undefined> {
 /** Reads the subscription without a model turn. Named accounts use the same config home as their runs. */
 export function museAllowance(
   now: number,
-  home = Bun.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+  home = process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
 ): Promise<MuseAllowance | undefined> {
   const cached = reads.get(home);
   if (cached && now - cached.at < everyMs) return cached.allowance;

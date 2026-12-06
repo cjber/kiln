@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -10,7 +11,7 @@ const keep = 7 * 24 * 60 * 60 * 1000;
 
 export class UploadsFull extends Error {}
 
-export const uploadsDirectory = () => join(Bun.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kiln", "uploads");
+export const uploadsDirectory = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kiln", "uploads");
 
 /** A name that is safe as one path segment and still tells the agent what the file is. */
 export function uploadName(name: string): string {
@@ -48,6 +49,6 @@ export async function saveUpload(
   const directory = join(root, `${new Date(now).toISOString().slice(0, 10)}-${crypto.randomUUID().slice(0, 8)}`);
   mkdirSync(directory, { mode: 0o700 });
   const path = join(directory, uploadName(name));
-  await Bun.write(path, bytes);
+  await writeFile(path, new Uint8Array(bytes));
   return path;
 }

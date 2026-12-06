@@ -9,7 +9,7 @@ export type Handoff = { url: string; label: string; exact: boolean } | { reason:
 /** Remote Control's bridge ID is metadata, not the local transcript's UUID. */
 export function claudeBridgeLink(
   session: Session,
-  root = Bun.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+  root = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
 ): string | undefined {
   if (!session.pid || !session.id) return undefined;
   try {

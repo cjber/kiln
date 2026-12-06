@@ -33,7 +33,7 @@ WantedBy=default.target
 }
 
 function kilnCommand(): string[] {
-  return process.execPath.endsWith("bun") ? [process.execPath, join(import.meta.dir, "index.tsx")] : [process.execPath];
+  return process.execPath.endsWith("bun") ? [process.execPath, join(import.meta.dir, "index.ts")] : [process.execPath];
 }
 
 export async function spawn(argv: string[]): Promise<{ code: number; output: string }> {
@@ -64,9 +64,9 @@ export async function runSetup(
   args: readonly string[],
   {
     run = spawn,
-    unitDirectory = join(Bun.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user"),
+    unitDirectory = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user"),
     command = kilnCommand(),
-    path = Bun.env.PATH ?? "",
+    path = process.env.PATH ?? "",
     isListening = listening,
     named = tailscaleOrigin,
     tunnel = setupTailscale,

@@ -72,9 +72,15 @@ try {
     "18",
     "--env",
     `KILN_E2E_SESSIONS=${state}`,
+    "--env",
+    `XDG_CONFIG_HOME=${join(scratch, "config")}`,
+    "--env",
+    `XDG_STATE_HOME=${join(scratch, "state")}`,
+    "--env",
+    "TERM=xterm-256color",
     "--",
     "bun",
-    "scripts/list-tui-fixture.tsx",
+    "scripts/list-tui-fixture.ts",
   );
   await drive("wait", "Review changes");
   assert.ok((await screen()).includes("2 need input"));

@@ -1,13 +1,13 @@
 # AGENTS.md
 
-kiln is a Bun + TypeScript terminal UI (OpenTUI React) that opens native Claude, Codex, OpenCode, Pi, Muse and Antigravity TUIs, plus read-only cloud discovery, a localhost phone API and an Android client. Arch users install it from the AUR as `kiln-agents`, which a `v*` tag publishes.
+kiln is a Bun + TypeScript terminal UI (tui) that opens native Claude, Codex, OpenCode, Pi, Muse and Antigravity TUIs, plus read-only cloud discovery, a localhost phone API and an Android client. Arch users install it from the AUR as `kiln-agents`, which a `v*` tag publishes.
 
 ## Commands
 
 - `bun install --frozen-lockfile`, then `bun run gate` (biome, tsc, tests, changelog check) or `bun run gate:changed` (biome on changed files, tsc, the tests named for those files, changelog check). CI runs the same plus actionlint, zizmor, gitleaks, native x64 and arm64 binary jobs and the Arch package install.
 - `bun start` opens the TUI; it needs `fzf` and `tmux` on `PATH`. Perf and TUI end-to-end: `bun scripts/perf.ts`, `bun scripts/list-tui-e2e.ts`, `bun scripts/native-tui-e2e.ts`.
 - Phone changes also run `ANDROID_HOME=/path/to/sdk android/gradlew -p android checkKotlinFormat testDebugUnitTest lintDebug assembleDebug`.
-- After every visible change, regenerate and inspect the terminal and mobile mock screenshots: `bun scripts/screenshots.tsx 2>/dev/null`, and `ANDROID_HOME=... JAVA_HOME=<jdk21> python3 scripts/android-screenshots.py` (a dedicated emulator, never a real phone). `python3 scripts/icons.py` and `scripts/wordmark.py` regenerate the mark and wordmark from `assets/icon.svg`.
+- After every visible change, regenerate and inspect the terminal and mobile mock screenshots: `bun scripts/screenshots.ts 2>/dev/null`, and `ANDROID_HOME=... JAVA_HOME=<jdk21> python3 scripts/android-screenshots.py` (a dedicated emulator, never a real phone). `python3 scripts/icons.py` and `scripts/wordmark.py` regenerate the mark and wordmark from `assets/icon.svg`.
 
 ## Invariants
 

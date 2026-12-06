@@ -43,7 +43,8 @@ export type Saved = {
  */
 const closedAfterMs = 120_000;
 
-const statePath = () => join(Bun.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "sessions.sqlite");
+const statePath = () =>
+  join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "sessions.sqlite");
 
 const key = (item: { agent: Agent; id?: string }) => `${item.agent}:${item.id}`;
 
@@ -71,7 +72,6 @@ function open(path: string): Database {
     db.exec(
       "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, PRIMARY KEY (agent, id));",
     );
-    const columns = db.query<{ name: string }, []>("PRAGMA table_info(sessions)").all();
     // Read and alter inside one immediate transaction, so two processes opening an old database at once
     // cannot both see a column missing and the second fail adding it.
     const added: [string, string][] = [

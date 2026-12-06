@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { hostname } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
 import { accountDisabled } from "./accounts";
 import { accountRows } from "./accounts-cli";
@@ -381,7 +382,7 @@ export function startServer({
       // The sheet waits on this answer, so a provider that does not answer in time leaves it without accounts.
       const read = await Promise.race([
         quota(now, current.accounts, current.agents.agy),
-        Bun.sleep(quotaWait).then((): QuotaAccount[] => {
+        sleep(quotaWait).then((): QuotaAccount[] => {
           throw new Error("quota read timed out");
         }),
       ]);
@@ -474,7 +475,7 @@ export function startServer({
     try {
       if (option.typed === "after") {
         await pick(session.place.name, moves(prompt, option.number));
-        await Bun.sleep(800);
+        await sleep(800);
         await submitText(session.place.name, text ?? "");
       } else await pick(session.place.name, moves(prompt, option.number), text);
     } catch {

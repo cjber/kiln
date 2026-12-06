@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { hasExited } from "./tmux";
 
 /**
@@ -90,7 +91,7 @@ export async function withConfigLock<T>(path: string, work: (owned: () => boolea
   const lock = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true });
   let held: number | undefined;
-  for (const deadline = Date.now() + lockWaitMs; held === undefined; await Bun.sleep(25)) {
+  for (const deadline = Date.now() + lockWaitMs; held === undefined; await sleep(25)) {
     try {
       mkdirSync(lock);
       held = mtime(lock);
@@ -259,7 +260,7 @@ export async function settleLaunch(
   waitMs: number,
 ): Promise<LaunchOutcome> {
   const trusted = new Set<string>();
-  for (const deadline = Date.now() + waitMs; ; await Bun.sleep(50)) {
+  for (const deadline = Date.now() + waitMs; ; await sleep(50)) {
     const launch = launchProcesses(root, sessionId);
     if (launch.some((process) => claudeRegistered(process, sessionId))) return "registered";
     for (const { config } of launch) {

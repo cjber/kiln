@@ -1,0 +1,299 @@
+import { expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createTestApp } from "tui";
+import { ageColor, createApp } from "./app";
+import { pullRequests } from "./dashboard";
+import type { Session } from "./sessions";
+import { defaults } from "./settings";
+import { color } from "./tui";
+
+function render(props: Parameters<typeof createApp>[0], size: { width: number; height: number }) {
+  const app = createApp(props);
+  const setup = createTestApp({ ...app, columns: size.width, rows: size.height });
+  app.start(setup.frame.redraw);
+  return { ...setup, stop: app.stop };
+}
+
+function screen(app: ReturnType<typeof render>): string {
+  return app.screen().join("\n");
+}
+
+async function waitForFrame(app: ReturnType<typeof render>, match: (frame: string) => boolean) {
+  for (let tick = 0; tick < 100; tick++) {
+    if (match(screen(app))) return;
+    await Bun.sleep(10);
+  }
+  throw new Error(`Frame did not match:\n${screen(app)}`);
+}
+
+test("the compact task list advances elapsed update time while discovery is stalled", async () => {
+  const now = Date.now();
+  const sessions: Session[] = [
+    {
+      agent: "codex",
+      cwd: "/tmp/project",
+      title: "Fix task discovery",
+      startedAt: now,
+      lastActiveAt: now - 8_000,
+      activity: "working",
+      place: { kind: "kiln", name: "task" },
+    },
+  ];
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  let loads = 0;
+  let setup!: ReturnType<typeof render>;
+  try {
+    setup = render(
+      {
+        initialSettings: { ...defaults, cloud: false },
+        onQuit: () => {},
+        loadSessions: async () => (++loads === 1 ? sessions : new Promise<Session[]>(() => {})),
+        loadQuota: async () => [],
+      },
+      { width: 70, height: 12 },
+    );
+    await waitForFrame(setup, (frame) => frame.includes("8s"));
+    expect(screen(setup)).toContain("Fix task discovery");
+    expect(screen(setup)).not.toContain("where");
+    clock.mockReturnValue(now + 65_000);
+    setup.press("r");
+    await Bun.sleep(1_100);
+    await waitForFrame(setup, (frame) => frame.includes("1m"));
+  } finally {
+    clock.mockRestore();
+    if (setup) setup.stop();
+  }
+});
+
+test("the selected session stays visible when a cloud list is taller than the terminal", async () => {
+  const sessions: Session[] = Array.from({ length: 25 }, (_, index) => ({
+    agent: "claude",
+    cwd: "/tmp",
+    startedAt: Date.now(),
+    place: { kind: "cloud", id: `cse_${index}`, title: `cloud-row-${String(index).padStart(2, "0")}` },
+  }));
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => sessions,
+      loadQuota: async () => [],
+    },
+    { width: 90, height: 10 },
+  );
+  try {
+    await waitForFrame(setup, (frame) => frame.includes("cloud-row-00"));
+    for (const key of Array(20).fill("j")) setup.press(key);
+    await waitForFrame(setup, (frame) => frame.includes("cloud-row-20"));
+    const frame = screen(setup);
+    expect(frame).not.toContain("cloud-row-00");
+    expect(frame).toContain("q quit");
+  } finally {
+    setup.stop();
+  }
+});
+
+test("time since latest activity fades from green to grey", () => {
+  const now = 10_000_000;
+  expect([30, 300, 1_800, 7_200].map((seconds) => ageColor(now - seconds * 1_000, now))).toEqual([
+    color.green,
+    color.teal,
+    color.fgDim,
+    color.comment,
+  ]);
+  expect(ageColor(undefined, now)).toBe(color.comment);
+});
+
+async function frameAfter(sessions: Session[], size: { width: number; height: number }, keys: string[], until: string) {
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => sessions,
+      loadQuota: async () => [],
+    },
+    size,
+  );
+  try {
+    if (sessions.length) await waitForFrame(setup, (frame) => frame.includes("harness"));
+    for (const key of keys) setup.press(key);
+    await waitForFrame(setup, (frame) => frame.includes(until));
+    return screen(setup);
+  } finally {
+    setup.stop();
+  }
+}
+
+const waitingSession: Session = {
+  agent: "codex",
+  cwd: "/home/demo/code/atlas",
+  title: "Review changes",
+  startedAt: Date.now(),
+  lastActiveAt: Date.now(),
+  activity: "waiting",
+  place: { kind: "kiln", name: "atlas" },
+};
+
+test("with nothing to select the hints drop row keys, and a kept filter offers esc clear", async () => {
+  const empty = await frameAfter([], { width: 100, height: 8 }, [], "no agents running");
+  expect(empty).not.toContain("need input");
+  expect(empty).toContain("n new · / filter · q quit");
+  expect(empty).not.toContain("enter open");
+  const unmatched = await frameAfter(
+    [waitingSession],
+    { width: 100, height: 8 },
+    ["/", "z", "z", "enter"],
+    "no sessions match",
+  );
+  expect(unmatched).toContain("esc clear · n new · / filter · q quit");
+  expect(unmatched).not.toContain("j/k move");
+});
+
+test("a narrow terminal keeps the waiting count, the typed query and the way out of each prompt", async () => {
+  const size = { width: 40, height: 10 };
+  expect(await frameAfter([waitingSession], size, [], "need input")).toContain("1 need input");
+  expect(await frameAfter([waitingSession], size, ["/", "a", "t", "l"], "/atl")).toContain("esc clear");
+  expect(await frameAfter([waitingSession], size, ["n"], "esc cancel")).toContain("enter dir");
+  expect(await frameAfter([waitingSession], size, ["x"], "y confirms")).toContain("else cancels");
+});
+
+test("Space expands children, turns the cursor into the open mark and gives both rows a detail line", async () => {
+  const sessions: Session[] = [
+    {
+      agent: "codex",
+      id: "parent",
+      title: "Review changes",
+      cwd: "/tmp/atlas",
+      startedAt: 1,
+      activity: "working",
+      place: { kind: "kiln", name: "parent" },
+    },
+    {
+      agent: "codex",
+      id: "child",
+      parentSessionId: "parent",
+      title: "Check tests",
+      cwd: "/tmp/atlas",
+      startedAt: 2,
+      activity: "working",
+      place: { kind: "kiln", name: "child" },
+    },
+  ];
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => sessions,
+      loadQuota: async () => [],
+    },
+    { width: 100, height: 12 },
+  );
+  try {
+    await waitForFrame(setup, (frame) => frame.includes("Review changes"));
+    let frame = screen(setup);
+    expect(frame).not.toContain("Check tests");
+    expect(frame.split("\n").find((line) => line.includes("Review changes"))).toMatch(/›.*Review changes 1/);
+    expect(frame).not.toContain("no PR yet");
+
+    setup.press("space");
+    await waitForFrame(setup, (frame) => frame.includes("Check tests"));
+    frame = screen(setup);
+    expect(frame.split("\n").find((line) => line.includes("Review changes"))).toContain("⌄");
+    // Only the expanded row shows its detail line; its collapsed child does not.
+    expect(frame).toContain("    atlas · /tmp/atlas · no PR yet");
+    expect(frame).not.toContain("      atlas · /tmp/atlas · no PR yet");
+
+    setup.press("space");
+    await waitForFrame(setup, (frame) => !frame.includes("Check tests"));
+    expect(screen(setup)).not.toContain("⌄");
+  } finally {
+    setup.stop();
+  }
+});
+
+test("rows on a branch with a pull request show its number and stage dot, the expanded row lists it, and the details line its checks", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "kiln-app-pr-"));
+  mkdirSync(join(directory, ".git"));
+  writeFileSync(join(directory, ".git", "HEAD"), "ref: refs/heads/cb/retry\n");
+  const sessions: Session[] = [
+    {
+      agent: "claude",
+      cwd: directory,
+      title: "Fix retry backoff",
+      startedAt: Date.now(),
+      activity: "idle",
+      place: { kind: "kiln", name: "retry" },
+    },
+  ];
+  const prs = pullRequests({
+    gh: true,
+    exec: async () =>
+      JSON.stringify([
+        {
+          number: 212,
+          url: "https://github.com/o/r/pull/212",
+          state: "OPEN",
+          isDraft: false,
+          additions: 1,
+          deletions: 1,
+          labels: [],
+          statusCheckRollup: [
+            { status: "COMPLETED", conclusion: "SUCCESS" },
+            { status: "COMPLETED", conclusion: "FAILURE" },
+          ],
+        },
+      ]),
+  });
+  let setup!: ReturnType<typeof render>;
+  try {
+    setup = render(
+      {
+        initialSettings: { ...defaults, cloud: false },
+        onQuit: () => {},
+        loadSessions: async () => sessions,
+        loadQuota: async () => [],
+        prs: prs,
+      },
+      { width: 100, height: 10 },
+    );
+    await Bun.sleep(50);
+    setup.press("r");
+    await Bun.sleep(100);
+    await waitForFrame(setup, (frame) => frame.includes("#212 ●"));
+    expect(screen(setup)).toContain("PR #212 failing (1 passed, 1 failed)");
+    setup.press("space");
+    await waitForFrame(setup, (frame) => frame.includes("· #212 ●"));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+    if (setup) setup.stop();
+  }
+});
+
+test("a refresh asked for during another reads again once that one ends", async () => {
+  let loads = 0;
+  const loadSessions = async (): Promise<Session[]> => {
+    loads++;
+    if (loads === 1) await Bun.sleep(300);
+    return [];
+  };
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions,
+      loadQuota: async () => [],
+    },
+    { width: 70, height: 12 },
+  );
+  try {
+    await Bun.sleep(100);
+    setup.press("r");
+    await Bun.sleep(600);
+    // The first refresh, then the one "r" asked for, both before the two-second interval.
+    expect(loads).toBe(2);
+  } finally {
+    setup.stop();
+  }
+});

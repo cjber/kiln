@@ -3,9 +3,10 @@ import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, 
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { processStartTicks } from "./sessions";
 
-export const claudeConfigDir = () => Bun.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+export const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 
 /** Where Claude writes a session's transcript: under the directory it started in, named by its session id. */
 export function claudeTranscript(cwd: string, sessionId: string | undefined): string | undefined {
@@ -179,7 +180,7 @@ export async function sendClaudeInbox(
   const deadline = Date.now() + timeoutMs;
   while (!queued(transcript, offset, text)) {
     if (Date.now() >= deadline) throw new ClaudeNotQueued("Claude did not queue it, so it held, refused or dropped it");
-    await Bun.sleep(100);
+    await sleep(100);
   }
 }
 

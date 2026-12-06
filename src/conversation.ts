@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { claudeConfigDir, claudeTranscript } from "./claude-inbox";
 import { present, type SharedFile, sentFiles, textFiles } from "./session-files";
 import { type Agent, agents, type Session } from "./sessions";
@@ -428,7 +429,7 @@ function sessionFile(root: string, pattern: string, now = Date.now()): string | 
   return path;
 }
 
-const dataHome = () => Bun.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+const dataHome = () => process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
 
 /** The database OpenCode keeps every session's messages in. */
 export const opencodeDatabase = () => join(dataHome(), "opencode", "opencode.db");
@@ -446,14 +447,14 @@ export function transcriptFile(session: Session): { path: string; agent: "claude
       break;
     case "codex":
       path = sessionFile(
-        join(Bun.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions"),
+        join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions"),
         // The timestamp before the id has a fixed width, so a suffix of a longer id cannot match.
         `*/*/*/rollout-????-??-??T??-??-??-${id}.jsonl`,
       );
       break;
     case "pi":
       path = sessionFile(
-        join(Bun.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions"),
+        join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions"),
         `*/*_${id}.jsonl`,
       );
       break;
@@ -518,7 +519,7 @@ export function namedFiles(session: Session): Promise<ReadonlyMap<string, Shared
   const scan = (async () => {
     let state = scans.get(source.key) ?? { cursor: source.start(), files: new Map() };
     for (let pages = 0; pages < 1_000; pages++) {
-      if (pages) await Bun.sleep(0);
+      if (pages) await sleep(0);
       const page = source.read(state.cursor);
       if (page.reset) {
         state = { cursor: source.start(), files: new Map() };

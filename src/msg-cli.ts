@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { conversationReader, endedConversationReader, type Page } from "./conversation";
 import { acknowledge, isPeer, peekUnread, peerName, post, takeUnread, writeOutbox } from "./mailbox";
@@ -73,7 +74,7 @@ function queueUnseen(
   name: string | undefined,
   body: string,
   me: string | undefined,
-  outbox = Bun.env.KILN_OUTBOX,
+  outbox = process.env.KILN_OUTBOX,
 ): { to: string; delivered: false; reason: string } {
   if (name === undefined) throw new Error(`${hidden}; name the recipient, and kiln delivers it from outside`);
   if (name === me) throw new Error("you cannot message yourself");
@@ -221,7 +222,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
       const peer = name !== undefined && isPeer(name) ? peerName(name) : undefined;
       if (peer !== undefined && peer === me) throw new Error("you cannot message yourself");
       // A peer needs no discovery, but a sandboxed child cannot write the mailbox: it leaves the message in its outbox.
-      const hidden = peer === undefined || Bun.env.KILN_OUTBOX ? await sessionsHidden() : undefined;
+      const hidden = peer === undefined || process.env.KILN_OUTBOX ? await sessionsHidden() : undefined;
       if (hidden) {
         const result = queueUnseen(hidden, name, body, me);
         console.log(values.json ? JSON.stringify([result], null, 2) : `${result.to}: queued; ${result.reason}.`);
@@ -296,7 +297,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
       };
       let messages = read();
       while (!messages.length && Date.now() < deadline) {
-        await Bun.sleep(Math.min(100, Math.max(1, deadline - Date.now())));
+        await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
         messages = read();
       }
       const found = messages.length && !values.json ? await sessions() : [];

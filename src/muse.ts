@@ -12,7 +12,7 @@ export function isMuseSessionId(id: string): boolean {
 }
 
 /** Where Muse keeps its session logs and its live-session registry, under the data home. */
-export function museDataHome(env: Record<string, string | undefined> = Bun.env): string {
+export function museDataHome(env: Record<string, string | undefined> = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "muse");
 }
 
