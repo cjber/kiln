@@ -240,7 +240,7 @@ describe("Codex archive", () => {
     })) as unknown as typeof Bun.spawnSync);
     try {
       expect(await closeSession(ownedSession)).toBe(
-        "the session stopped; Codex archive outcome unconfirmed: the daemon did not answer",
+        "the session stopped; Codex archive outcome unconfirmed after the request timed out",
       );
       expect(archived.has("active")).toBe(false);
       expect(requests.filter((request) => request.method === "thread/archive")).toHaveLength(1);

@@ -215,15 +215,16 @@ export async function codexThreads(localIds: readonly string[] = []): Promise<Co
   });
 }
 
-/** Confirm a write with fresh daemon evidence. A cached or partial list cannot rule out an archive. */
+/** Only a fresh match can confirm the timed-out write. Bound the scan like discovery. */
 async function archiveConfirmed(socket: string, threadId: string): Promise<boolean> {
   return rpc(socket, async (call) => {
     let cursor: string | null = null;
-    do {
+    for (let pages = 0; pages < archivePagesPerRefresh; pages++) {
       const page = await archivedPage(call, cursor);
       if (page.data.some((thread) => thread.id === threadId)) return true;
+      if (!page.nextCursor || page.nextCursor === cursor) break;
       cursor = page.nextCursor;
-    } while (cursor !== null);
+    }
     return false;
   }).catch(() => false);
 }
@@ -244,7 +245,7 @@ export async function archiveCodexThread(threadId: string, ifRunning = false): P
     if (ifRunning && error instanceof CodexConnectionError) return;
     if (!requested || !(error instanceof CodexTimeout)) throw error;
     if (!(await archiveConfirmed(socket, threadId))) {
-      throw new CodexArchiveUnconfirmed("Codex archive outcome unconfirmed: the daemon did not answer");
+      throw new CodexArchiveUnconfirmed("Codex archive outcome unconfirmed after the request timed out");
     }
   }
   if (archive.socket === socket) archive.known.add(threadId);
