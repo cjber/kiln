@@ -340,11 +340,22 @@ test.each([true, false])(
       agents: { ...defaults.agents, codex: [command, join(locks, `${crypto.randomUUID()}.lock`), received] },
     };
     const store = registered ? undefined : spyOn(savedSessions, "recordSpawn").mockReturnValue(false);
+    const spawn = spyOn(Bun, "spawn");
     let launch: Awaited<ReturnType<typeof moveToCodex>>;
     try {
       launch = await moveToCodex(name, id, root, { env: {} }, settings);
+      const watch = spawn.mock.calls.find(([command]) => Array.isArray(command) && command.includes("watch"))?.[0];
+      expect(watch?.slice(-6)).toEqual([
+        "msg",
+        "watch",
+        expect.stringMatching(/^codex-/),
+        registered ? "" : launch?.child,
+        "",
+        "",
+      ]);
     } finally {
       store?.mockRestore();
+      spawn.mockRestore();
     }
     expect(launch?.child).toStartWith("codex:");
     const receipt = launch?.receipt;

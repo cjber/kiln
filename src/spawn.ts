@@ -1090,17 +1090,17 @@ async function startSpawn(
       interactive,
       ...account,
     });
-    if (saved || !options.handoffReceipt) {
-      watchInBackground(name, "", parent ?? "");
-      if (ended(name)) {
-        try {
-          await reportSpawnExit(name, "", parent ?? "");
-        } catch {
-          // A reporting failure does not undo startup. The exit watcher owns the report.
-        }
+    const child = `${agent}:${id}`;
+    // The launch identity can relay ordinary mail even if saving the receipt authorization failed.
+    watchInBackground(name, saved ? "" : child, parent ?? "");
+    if (ended(name)) {
+      try {
+        await reportSpawnExit(name, "", parent ?? "");
+      } catch {
+        // A reporting failure does not undo startup. The exit watcher owns the report.
       }
     }
-    return { child: `${agent}:${id}`, receipt: saved ? options.handoffReceipt : undefined };
+    return { child, receipt: saved ? options.handoffReceipt : undefined };
   }
 
   const id = options.resume?.id ?? (options.agent === "opencode" ? newOpencodeSessionId() : crypto.randomUUID());
