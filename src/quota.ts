@@ -105,22 +105,28 @@ function* rolloutLines(path: string): Generator<string> {
   const fd = openSync(path, "r");
   try {
     const chunk = Buffer.allocUnsafe(64 * 1024);
-    let prefix = Buffer.alloc(0);
+    const parts: Buffer[] = [];
     for (let offset = fstatSync(fd).size; offset > 0; ) {
       const start = Math.max(0, offset - chunk.length);
       const count = readSync(fd, chunk, 0, offset - start, start);
       offset = start;
-      const data = Buffer.concat([chunk.subarray(0, count), prefix]);
-      let end = data.length;
+      const bytes = chunk.subarray(0, count);
+      let end = count;
       while (end > 0) {
-        const newline = data.lastIndexOf(10, end - 1);
+        const newline = bytes.lastIndexOf(10, end - 1);
         if (newline < 0) break;
-        yield data.toString("utf8", newline + 1, end);
+        if (parts.length > 0) {
+          parts.push(bytes.subarray(newline + 1, end));
+          yield Buffer.concat(parts.reverse()).toString("utf8");
+          parts.length = 0;
+        } else {
+          yield bytes.toString("utf8", newline + 1, end);
+        }
         end = newline;
       }
-      prefix = data.subarray(0, end);
+      if (end > 0) parts.push(Buffer.from(bytes.subarray(0, end)));
     }
-    if (prefix.length > 0) yield prefix.toString("utf8");
+    if (parts.length > 0) yield Buffer.concat(parts.reverse()).toString("utf8");
   } finally {
     closeSync(fd);
   }
