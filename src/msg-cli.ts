@@ -136,8 +136,9 @@ export async function runMsgCli(args: string[]): Promise<void> {
   // A spawned child's kept pane calls this from its pane-died hook when its process exits. It also closes the dead panes
   // no reporter can claim, so they go without a kiln list open to sweep them (#399).
   if (first === "exit") {
-    const [, name, child, parent, run] = args;
-    if (name) await reportSpawnExit(name, child ?? "", parent ?? "", run ?? "");
+    const [, name, child = "", parent = "", run = ""] = args;
+    if (name && (await reportSpawnExit(name, child, parent, run)) === "retry")
+      await watchSpawnExit(name, child, parent, run);
     await reapUnclaimed();
     return;
   }

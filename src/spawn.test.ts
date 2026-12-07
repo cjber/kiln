@@ -1574,6 +1574,40 @@ test("the host relays one handoff receipt from its successor's outbox while the 
   }
 });
 
+test.each(["missing", "unreadable"])(
+  "a known child still relays ordinary mail when its spawn record is %s",
+  async (stateKind) => {
+    const state = Bun.env.XDG_STATE_HOME;
+    Bun.env.XDG_STATE_HOME = join(paneDir, `outbox-${stateKind}-spawn-record`);
+    const name = `known-child-${stateKind}`;
+    const child = "claude:known-child";
+    const run = "1";
+    const box = outboxPath(`${name}.${run}`);
+    const recipient = "@outbox-recipient";
+    const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
+    const read = spyOn(savedSessions, "storedSpawnRecord").mockImplementation(() => {
+      if (stateKind === "unreadable") throw new Error("session state temporarily locked");
+      return undefined;
+    });
+    let watching: Promise<void> | undefined;
+    try {
+      expect(start(name, paneDir, ["sleep", "60"], "ordinary outbox", true)).toBe(true);
+      mkdirSync(box, { recursive: true });
+      mailbox.writeOutbox(box, recipient, "finished the review");
+      watching = watchSpawnExit(name, child, "", run, 20);
+      for (let waited = 0; !peekUnread(recipient).length && waited < 1_000; waited += 20) await Bun.sleep(20);
+      expect(peekUnread(recipient)).toMatchObject([{ from: child, body: "finished the review" }]);
+    } finally {
+      kill(name);
+      await watching;
+      read.mockRestore();
+      discovery.mockRestore();
+      if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+      else Bun.env.XDG_STATE_HOME = state;
+    }
+  },
+);
+
 test("a live relay leaves its receipt queued if the spawn record cannot be read", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   Bun.env.XDG_STATE_HOME = join(paneDir, "handoff-live-read-error");
@@ -1694,7 +1728,7 @@ exec sleep 60
   }
 });
 
-test("a dead successor keeps its outbox until a transient receipt write can be retried", async () => {
+test("the exit hook retries a dead successor's receipt after a transient write failure", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   Bun.env.XDG_STATE_HOME = join(paneDir, "handoff-receipt-retry-state");
   const name = `codex-${crypto.randomUUID()}`;
@@ -1731,7 +1765,11 @@ test("a dead successor keeps its outbox until a transient receipt write can be r
     expect(exists(name)).toBe(true);
     expect(mailbox.handoffReceipt(peer)).toBeUndefined();
 
-    await watchSpawnExit(name, "codex:forged", "", "", 20);
+    writeReceipt.mockImplementationOnce(() => {
+      throw new Error("mailbox temporarily locked again");
+    });
+    await runMsgCli(["exit", name, "codex:forged", ""]);
+    expect(writeReceipt.mock.calls).toHaveLength(3);
     expect(exists(name)).toBe(false);
     expect(mailbox.handoffReceipt(peer)).toMatchObject({ from: "codex:retry-thread", to: peer, body });
   } finally {

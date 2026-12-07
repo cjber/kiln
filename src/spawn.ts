@@ -530,7 +530,12 @@ function hasQueuedReceipt(boxes: readonly string[]): boolean {
   );
 }
 
-function drainOutbox(box: string, from: string, sessions: readonly Session[] | undefined, record?: Saved) {
+function drainOutbox(
+  box: string,
+  from: string,
+  sessions: readonly Session[] | undefined,
+  record?: Saved | "unreadable",
+) {
   let posted = 0;
   let receiptPending = false;
   let ordinaryBlocked = false;
@@ -539,6 +544,10 @@ function drainOutbox(box: string, from: string, sessions: readonly Session[] | u
     const message = readOutboxMessage(path);
     if (typeof message.to === "string" && typeof message.body === "string") {
       if (handoffBox(message.to)) {
+        if (record === "unreadable") {
+          receiptPending = true;
+          continue;
+        }
         if (record?.agent === "codex" && record.pane === box && record.handoffReceipt) {
           try {
             if (recordHandoffReceipt(record.handoffReceipt, `codex:${record.id}`, message.to, message.body)) posted++;
@@ -638,14 +647,15 @@ async function relayOutbox(boxes: readonly string[], child: string, name: string
   } catch {
     // The messages stay in the outbox for the next pass.
   }
-  let record: Saved | undefined;
+  let record: Saved | "unreadable" | undefined;
   try {
     record = runRecord(name, run);
   } catch {
-    return true;
+    record = "unreadable";
   }
-  if (!record) return false;
-  const from = child || `${record.agent}:${record.id}`;
+  // Ordinary mail can use the identity the watcher was given. Receipts still require a readable authorization.
+  const from = child || (record && record !== "unreadable" ? `${record.agent}:${record.id}` : "");
+  if (!from) return record === "unreadable";
   for (const box of boxes) {
     // A mailbox write failed. Leave the receipt in its outbox and retry before touching the mailbox again.
     if (drainOutbox(box, from, sessions, record).receiptPending) return true;
