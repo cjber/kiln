@@ -737,6 +737,9 @@ test("a spawned Codex run keeps its parent, title and predecessors once its thre
   expect(restartStopped([named], new Set(), path)).toEqual([]);
   expect(attachParents([named], path)[0]).toMatchObject({ spawnParent: "claude:lead", title: "audit" });
   expect(savedRow(named, path)?.replacedSessions).toBe("claude:coordinator");
+  const resumed = { ...named, pid: 41, startedAt: 8, place: { kind: "kiln" as const, name: "resumed" } };
+  restartStopped([resumed], new Set(), path);
+  expect(savedRow(resumed, path)?.replacedSessions).toBeUndefined();
 });
 
 test("a child's record outlives its process while its pane waits for the exit report, so the report can reap it", () => {
