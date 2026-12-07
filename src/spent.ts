@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { defaultAccount } from "./accounts";
-import type { ClaudeQuotaWindow } from "./limit-scope";
 import type { QuotaWindow } from "./quota";
 import type { Agent } from "./sessions";
 
@@ -16,8 +15,8 @@ const spentPath = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".loc
 
 const key = (agent: Agent, account: string | undefined) => `${agent}:${account ?? defaultAccount}`;
 
-type ClaudeRefusal = { observedAt: number; window: ClaudeQuotaWindow };
-type RefusalRecord = ClaudeRefusal & { resetsAt: number };
+type MeteredRefusal = { observedAt: number; window: string };
+type RefusalRecord = MeteredRefusal & { resetsAt: number };
 type SpentState = Record<string, number | RefusalRecord>;
 const refusalKey = (name: string) => `refusal:${name}`;
 
@@ -64,7 +63,7 @@ export function recordSpent(
   account: string | undefined,
   resetsAt: number,
   path = spentPath(),
-  refusal?: ClaudeRefusal,
+  refusal?: MeteredRefusal,
 ): void {
   update(path, (state) => {
     const name = key(agent, account);
@@ -109,7 +108,28 @@ export function claudeSpentUntil(
   fetchedAt: number | undefined,
   path = spentPath(),
 ): number | undefined {
-  const name = key("claude", account);
+  return meteredSpentUntil("claude", account, now, windows, fetchedAt, path);
+}
+
+export function codexSpentUntil(
+  account: string | undefined,
+  now: number,
+  windows: readonly QuotaWindow[],
+  fetchedAt: number | undefined,
+  path = spentPath(),
+): number | undefined {
+  return meteredSpentUntil("codex", account, now, windows, fetchedAt, path);
+}
+
+function meteredSpentUntil(
+  agent: "claude" | "codex",
+  account: string | undefined,
+  now: number,
+  windows: readonly QuotaWindow[],
+  fetchedAt: number | undefined,
+  path: string,
+): number | undefined {
+  const name = key(agent, account);
   const metadata = refusalKey(name);
   const released = (state: SpentState): boolean => {
     const record = state[metadata];
@@ -126,7 +146,7 @@ export function claudeSpentUntil(
           window.percent < 100 &&
           window.resetsAt !== undefined &&
           // Claude's refusal reports seconds and its usage meter reports milliseconds.
-          Math.floor(window.resetsAt / 1000) === Math.floor(record.resetsAt / 1000),
+          (agent === "codex" || Math.floor(window.resetsAt / 1000) === Math.floor(record.resetsAt / 1000)),
       )
     );
   };

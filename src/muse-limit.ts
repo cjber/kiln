@@ -6,6 +6,7 @@ import type { LimitScope } from "./limit-scope";
 
 /** A run that ended because its account has no allowance left, and when the provider says it has some again, ms. */
 export type LimitHit = {
+  quotaWindow?: string;
   resetsAt?: number;
   observedAt?: number;
   /** The limit the provider named, when it named one; absent refuses the whole account, as every agent's own limits do. */
