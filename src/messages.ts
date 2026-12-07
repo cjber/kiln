@@ -5,19 +5,17 @@ import { CodexNotReady, interruptCodexSession, messageCodexSession } from "./cod
 import { conversationReader, type Item } from "./conversation";
 import { claim, lastFrom, type Message, mailboxPath, pending, post, posted, release, sentSince } from "./mailbox";
 import { MuseNotReady, messageMuseSession } from "./muse";
-import { codexThreadId } from "./native-sessions";
 import { interruptOpencodeSession, messageOpencodeSession } from "./opencode";
 import { piInbox } from "./pi-status";
 import { emptyInput } from "./prompt";
 import { runRemote } from "./remotes";
-import { savedRow, spawnRecord } from "./saved-sessions";
+import { codexReplacedSessions, savedRow, spawnRecord } from "./saved-sessions";
 import {
   type Agent,
   agentName,
   answersTo,
   isFullName,
   type Missing,
-  processStartedAt,
   type Session,
   sessionDirectory,
   sessionIdentity,
@@ -72,11 +70,11 @@ export function processAgent(args: readonly string[]): Agent | undefined {
   return undefined;
 }
 
-function nearestAgent(pid = process.ppid): { agent: Agent; pid: number } | undefined {
+function nearestAgent(pid = process.ppid): Agent | undefined {
   for (let current: number | undefined = pid; current && current > 1; ) {
     try {
       const agent = processAgent(readFileSync(`/proc/${current}/cmdline`, "utf8").split("\0"));
-      if (agent) return { agent, pid: current };
+      if (agent) return agent;
       const stat: string = readFileSync(`/proc/${current}/stat`, "utf8");
       current = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
     } catch {
@@ -92,26 +90,18 @@ function nearestAgent(pid = process.ppid): { agent: Agent; pid: number } | undef
  */
 export function callerIdentity(
   environment: Record<string, string | undefined> = process.env,
-  nearest: Agent | null = nearestAgent()?.agent ?? null,
+  nearest: Agent | null = nearestAgent() ?? null,
 ): string | undefined {
   const present = (Object.entries(sessionVariables) as [Agent, string][]).filter(([, name]) => environment[name]);
   const own = nearest ? present.find(([agent]) => agent === nearest) : present.length === 1 ? present[0] : undefined;
   return own && `${own[0]}:${environment[own[1]]}`;
 }
 
-/** Quota replacements are only disclosed for the Codex process Kiln started for that thread. */
+/** Kiln discloses predecessors only to the thread carrying the capability issued for its launch. */
 export function callerReplacedSessions(name: string): string[] {
-  const caller = nearestAgent();
-  if (caller?.agent !== "codex" || !name.startsWith("codex:")) return [];
-  const id = name.slice("codex:".length);
-  const startedAt = processStartedAt(caller.pid);
-  if (startedAt === undefined || codexThreadId(caller.pid) !== id) return [];
-  for (const key of [id, `${caller.pid}:${startedAt}`]) {
-    const record = savedRow({ agent: "codex", id: key });
-    if (record?.pid === caller.pid && record.startedAt === startedAt && record.replacedSessions)
-      return record.replacedSessions.split(",");
-  }
-  return [];
+  const capability = process.env.KILN_CONTINUATION;
+  if (!capability || !name.startsWith("codex:")) return [];
+  return codexReplacedSessions(name.slice("codex:".length), capability);
 }
 
 /** Sessions that can be written to: running, with a provider id their agent also knows itself by. */
