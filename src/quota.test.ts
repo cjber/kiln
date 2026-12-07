@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -51,7 +51,14 @@ describe("recorded provider data", () => {
       utimesSync(touched, now / 1000, now / 1000);
       utimesSync(latest, (now - 1000) / 1000, (now - 1000) / 1000);
 
-      expect(codexRollout(now, root)).toMatchObject({ fetchedAt: now - 1000, windows: [window("wk", 1)] });
+      const reading = { fetchedAt: now - 1000, windows: [window("wk", 1)] };
+      expect(codexRollout(now, root)).toMatchObject(reading);
+
+      const previous = join(root, "sessions", "2026", "11", "18");
+      mkdirSync(previous);
+      symlinkSync(join(root, "gone"), join(previous, "rollout-gone.jsonl"));
+      mkdirSync(join(previous, "rollout-directory.jsonl"));
+      expect(codexRollout(now, root)).toMatchObject(reading);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
