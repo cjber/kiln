@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   attachParents,
+  codexReplacedSessions,
+  continuationDigest,
   forget,
   reconcile,
   recordClosed,
@@ -723,6 +725,7 @@ test("a spawned Codex run keeps its parent, title and predecessors once its thre
       startedAt: 7,
       pid: 40,
       replacedSessions: "claude:coordinator",
+      continuationDigest: continuationDigest("fixture-proof"),
     },
     path,
   );
@@ -736,10 +739,15 @@ test("a spawned Codex run keeps its parent, title and predecessors once its thre
   expect(attachParents([named], path)[0]).toMatchObject({ spawnParent: "claude:lead", title: "audit" });
   expect(restartStopped([named], new Set(), path)).toEqual([]);
   expect(attachParents([named], path)[0]).toMatchObject({ spawnParent: "claude:lead", title: "audit" });
+  expect(codexReplacedSessions(named.id, "fixture-proof", path)).toEqual(["claude:coordinator"]);
+  expect(codexReplacedSessions(named.id, "wrong-proof", path)).toEqual([]);
+  expect(codexReplacedSessions("other-thread", "fixture-proof", path)).toEqual([]);
+  recordSpawn({ ...named, title: "reconciled" }, path);
   expect(savedRow(named, path)?.replacedSessions).toBe("claude:coordinator");
   const resumed = { ...named, pid: 41, startedAt: 8, place: { kind: "kiln" as const, name: "resumed" } };
   restartStopped([resumed], new Set(), path);
   expect(savedRow(resumed, path)?.replacedSessions).toBeUndefined();
+  expect(codexReplacedSessions(named.id, "fixture-proof", path)).toEqual([]);
 });
 
 test("a child's record outlives its process while its pane waits for the exit report, so the report can reap it", () => {

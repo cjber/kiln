@@ -136,13 +136,23 @@ export const launchDir = (name = tmuxServer()) => `${tmuxSocket(name)}.launch`;
  * launch file, which removes itself and execs the command. A pane killed before its shell reads the file leaves it in
  * the launch directory, where only a `killServer` or the system's own temporary-file cleanup removes it.
  */
-function launched(argv: readonly string[], started: (command: string[]) => boolean): boolean {
+function launched(
+  argv: readonly string[],
+  started: (command: string[]) => boolean,
+  privateEnv: Record<string, string> = {},
+): boolean {
   const dir = launchDir();
   const file = join(dir, `${crypto.randomUUID()}.sh`);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     try {
-      writeFileSync(file, `rm -f -- ${quote(file)}\nexec ${shellCommand(argv)}\n`, { mode: 0o600, flag: "wx" });
+      const exports = Object.entries(privateEnv)
+        .map(([key, value]) => `export ${key}=${quote(value)}\n`)
+        .join("");
+      writeFileSync(file, `rm -f -- ${quote(file)}\n${exports}exec ${shellCommand(argv)}\n`, {
+        mode: 0o600,
+        flag: "wx",
+      });
     } catch (error) {
       // A write that ran out of space can leave part of the file.
       rmSync(file, { force: true });
@@ -350,6 +360,7 @@ export function exists(name: string): boolean {
  * quit at launch; the option is set in the same tmux call that creates the session, before the command can exit.
  * `onExit` is a tmux hook command run from the kept pane after it dies, which is how a spawned child reports itself.
  * `env` is set over what kiln's tmux server has; without `onExit` it stays in the session's environment for later respawns.
+ * `privateEnv` goes only into the mode-0600 launch file and the agent process, never to tmux as arguments.
  * `onClose` is a tmux hook command run when a pane of the server exits without `onExit`, as when a person quits the
  * agent. It is a global hook: tmux before 3.8 runs no window or session `pane-exited` hook for a pane that closes, and
  * none at all for the pane of the server's last session.
@@ -363,6 +374,7 @@ export function start(
   onExit?: string,
   env: Record<string, string> = {},
   onClose?: string,
+  privateEnv: Record<string, string> = {},
 ): boolean {
   const generation = crypto.randomUUID();
   // Commands after `new-session` in one call act on the new session; `=name` does not resolve it there yet.
@@ -403,8 +415,10 @@ export function start(
     )
       return false;
     if (
-      launched(argv, (command) =>
-        run("respawn-pane", "-k", "-t", `=${name}:`, "-c", cwd, ...environment(env), "--", ...command),
+      launched(
+        argv,
+        (command) => run("respawn-pane", "-k", "-t", `=${name}:`, "-c", cwd, ...environment(env), "--", ...command),
+        privateEnv,
       )
     )
       return true;
@@ -415,30 +429,33 @@ export function start(
   }
   const kept = keep ? [";", "set-option", "-w", "remain-on-exit", "on"] : [];
   const closed = onClose ? [";", "set-hook", "-g", "pane-exited", onClose] : [];
-  return launched(argv, (command) =>
-    runNew(
-      "-f",
-      configPath(),
-      "new-session",
-      "-d",
-      "-s",
-      name,
-      "-c",
-      cwd,
-      ...environment(env),
-      ...command,
-      ...kept,
-      ...closed,
-      ";",
-      "set-option",
-      "-p",
-      "@kiln_generation",
-      generation,
-      ";",
-      "set-option",
-      "@kiln_title",
-      title,
-    ),
+  return launched(
+    argv,
+    (command) =>
+      runNew(
+        "-f",
+        configPath(),
+        "new-session",
+        "-d",
+        "-s",
+        name,
+        "-c",
+        cwd,
+        ...environment(env),
+        ...command,
+        ...kept,
+        ...closed,
+        ";",
+        "set-option",
+        "-p",
+        "@kiln_generation",
+        generation,
+        ";",
+        "set-option",
+        "@kiln_title",
+        title,
+      ),
+    privateEnv,
   );
 }
 

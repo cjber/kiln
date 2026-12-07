@@ -41,6 +41,7 @@ import { forgetReads, readQuota } from "./quota";
 import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
 import { type Route, routeAfterLimit, routed, routeNew, signIn } from "./routing";
 import {
+  continuationDigest,
   forget,
   recordClosed,
   recordSpawn,
@@ -1027,6 +1028,7 @@ async function startSpawn(
 
   if (options.agent === "codex" || options.agent === "agy") {
     const agent = options.agent;
+    const capability = options.replacedSessions ? crypto.randomUUID() : "";
     // These agents name their own conversation only after they start, so the pane is named before the id is known.
     const name = `${agent}-${crypto.randomUUID()}`;
     const { env, writable, release } = outbox(name);
@@ -1050,7 +1052,7 @@ async function startSpawn(
           writable,
           options.effort,
         );
-    if (!start(name, options.dir, argv, title, false, hook, env)) {
+    if (!start(name, options.dir, argv, title, false, hook, env, undefined, { KILN_CONTINUATION: capability })) {
       release();
       throw new Error(`could not start ${agentName(agent)}: ${tmuxFailure()}`);
     }
@@ -1092,6 +1094,7 @@ async function startSpawn(
       pane: name,
       interactive,
       ...account,
+      continuationDigest: capability ? continuationDigest(capability) : undefined,
     });
     const child = `${agent}:${id}`;
     // The launch identity can relay ordinary mail even if saving the receipt authorization failed.
@@ -1553,12 +1556,12 @@ async function restartOnNextAccount(
         replacedSessions:
           agent === "codex"
             ? [
-                record.replacedSessions,
-                identity,
-                record.agent === "codex" && record.pid ? `codex:${record.pid}:${record.startedAt}` : undefined,
-              ]
-                .filter(Boolean)
-                .join(",")
+                ...new Set([
+                  ...(record.replacedSessions?.split(",") ?? []),
+                  identity,
+                  ...(record.agent === "codex" && record.pid ? [`codex:${record.pid}:${record.startedAt}`] : []),
+                ]),
+              ].join(",")
             : undefined,
         tried: switched ? undefined : tried,
         resume,
