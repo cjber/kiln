@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Scheduled tools can verify a quota replacement.** `kiln msg whoami --json` lists the sessions Kiln replaced with the calling Codex process, so a scheduler can transfer a lease to its successor.
+
 ## [0.40.5] - 2026-12-11
 
 - **Pull request lookups no longer drain your GitHub rate limit.** Every kiln process on the machine shares one set of answers, so a branch or pull request is looked up once per minute in total instead of once per process. Lookups run through `ghp` when it is installed, and stop for every process after a rate-limit error until the reset time GitHub reports.
