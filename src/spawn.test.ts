@@ -1782,6 +1782,50 @@ test("the exit hook retries a dead successor's receipt after a transient write f
   }
 });
 
+test("a dead successor's watcher stops retrying and keeps its queued receipt after the deadline", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "handoff-receipt-retry-deadline");
+  const name = `codex-${crypto.randomUUID()}`;
+  const peer = `@handoff:codex-${crypto.randomUUID()}`;
+  const box = outboxPath(name);
+  const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
+  const now = Date.now();
+  const clock = spyOn(performance, "now").mockReturnValue(0);
+  const writeReceipt = spyOn(mailbox, "recordHandoffReceipt").mockImplementation(() => {
+    clock.mockReturnValue(60_000);
+    throw new Error("mailbox permanently unavailable");
+  });
+  try {
+    expect(start(name, paneDir, ["sh", "-c", "exit 0"], "handoff", true)).toBe(true);
+    for (let waited = 0; !ended(name) && waited < 2_000; waited += 20) await Bun.sleep(20);
+    expect(
+      recordSpawn({
+        agent: "codex",
+        id: "deadline-thread",
+        cwd: paneDir,
+        startedAt: now,
+        pane: name,
+        handoffReceipt: peer,
+      }),
+    ).toBe(true);
+    mkdirSync(box, { recursive: true });
+    mailbox.writeOutbox(box, peer, "A receipt that could not be stored");
+
+    await expect(watchSpawnExit(name, "", "")).rejects.toThrow("before the retry deadline");
+    expect(writeReceipt.mock.calls).toHaveLength(1);
+    expect(readdirSync(box).filter((file) => file.endsWith(".json"))).toHaveLength(1);
+    expect(mailbox.handoffReceipt(peer)).toBeUndefined();
+    expect(exists(name)).toBe(true);
+  } finally {
+    kill(name);
+    writeReceipt.mockRestore();
+    clock.mockRestore();
+    discovery.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+  }
+});
+
 test("a child's message to a headless run is returned to it, even one posted while discovery was down (#400)", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   Bun.env.XDG_STATE_HOME = join(paneDir, "outbox-refused-state");

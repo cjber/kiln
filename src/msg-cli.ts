@@ -133,13 +133,16 @@ export async function runMsgCli(args: string[]): Promise<void> {
     console.log(json ? JSON.stringify({ name, directory: options.dir, parent: parent ?? null }, null, 2) : name);
     return;
   }
-  // A spawned child's kept pane calls this from its pane-died hook when its process exits. It also closes the dead panes
-  // no reporter can claim, so they go without a kiln list open to sweep them (#399).
-  if (first === "exit") {
+  // The pane-died hook reports exits promptly. A detached watcher covers missed hooks; both retry receipt storage
+  // and sweep dead panes with no saved record (#399).
+  if (first === "exit" || first === "watch") {
     const [, name, child = "", parent = "", run = ""] = args;
-    if (name && (await reportSpawnExit(name, child, parent, run)) === "retry")
-      await watchSpawnExit(name, child, parent, run);
-    await reapUnclaimed();
+    try {
+      if (name && (first === "watch" || (await reportSpawnExit(name, child, parent, run)) === "retry"))
+        await watchSpawnExit(name, child, parent, run);
+    } finally {
+      await reapUnclaimed();
+    }
     return;
   }
   // The server's pane-exited hook, which `start` sets, calls this when the process in a pane without an exit hook exits.
@@ -148,14 +151,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
     if (pane) recordClosed(pane, Number(server));
     return;
   }
-  // A watcher the spawn started reports the same exit, and sweeps the same panes, when a tmux that lost the pane's SIGCHLD
-  // never fires that hook.
-  if (first === "watch") {
-    const [, name, child, parent, run] = args;
-    if (name) await watchSpawnExit(name, child ?? "", parent ?? "", run ?? "");
-    await reapUnclaimed();
-    return;
-  }
+
   // Older versions wrapped a spawned OpenCode run with this; keep it working for one already running.
   if (first === "archive") {
     const child = args[1] ?? "";

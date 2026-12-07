@@ -916,6 +916,8 @@ export function exitReporter(...args: string[]): string[] {
 
 /** How often the exit watcher reads its pane. */
 const watchIntervalMs = 500;
+/** A dead pane's reporters give transient state and mailbox failures time to clear. */
+const exitRetryWindowMs = 30_000;
 
 /**
  * Report a spawned child's exit without its `pane-died` hook, which a tmux built with libutempter can miss: tmux runs
@@ -934,6 +936,7 @@ export async function watchSpawnExit(
   let generation: string | undefined;
   const boxes = paneOutboxes(name, run);
   let retryAt: number | undefined;
+  let exitRetryUntil: number | undefined;
   for (;;) {
     const seen = paneState(name);
     // A pane's session can be gone before its exit is read: a person closed it, tmux restarted, or a tmux without
@@ -945,7 +948,10 @@ export async function watchSpawnExit(
       if (seen.generation !== generation) return;
     }
     if (seen === "gone" || !("waiting" in seen)) {
+      exitRetryUntil ??= performance.now() + exitRetryWindowMs;
       if ((await reportSpawnExit(name, child, parent, run)) !== "retry") return;
+      if (performance.now() + relayRetryMs >= exitRetryUntil)
+        throw new Error(`could not finish reporting the exit of ${name} before the retry deadline`);
       await sleep(relayRetryMs);
       continue;
     }
