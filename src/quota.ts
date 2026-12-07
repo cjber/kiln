@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Account, defaultAccount } from "./accounts";
@@ -100,9 +100,23 @@ function current(windows: QuotaWindow[], now: number): QuotaWindow[] {
 
 type RolloutLimit = { used_percent: number; window_minutes: number | null; resets_at: number | null } | null;
 
+/** Paths in Codex history can disappear or become unreadable while a scan is in progress. */
+function unavailableRollout(error: unknown): boolean {
+  return ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EISDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+}
+
+function availableRollout<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (!unavailableRollout(error)) throw error;
+  }
+}
+
 /** Read only as far back as the last quota event, keeping a line whole across chunk boundaries. */
 function* rolloutLines(path: string): Generator<string> {
-  const fd = openSync(path, "r");
+  const fd = availableRollout(() => openSync(path, "r"));
+  if (fd === undefined) return;
   try {
     const chunk = Buffer.allocUnsafe(64 * 1024);
     const parts: Buffer[] = [];
@@ -127,6 +141,8 @@ function* rolloutLines(path: string): Generator<string> {
       if (end > 0) parts.push(Buffer.from(bytes.subarray(0, end)));
     }
     if (parts.length > 0) yield Buffer.concat(parts.reverse()).toString("utf8");
+  } catch (error) {
+    if (!unavailableRollout(error)) throw error;
   } finally {
     closeSync(fd);
   }
@@ -136,14 +152,19 @@ function* rolloutLines(path: string): Generator<string> {
 export function codexRollout(now: number, home = codexHome()): QuotaAccount | undefined {
   const sessions = join(home, "sessions");
   let latest: QuotaAccount | undefined;
-  const newest = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort().reverse() : []);
+  const entries = (dir: string): string[] => availableRollout(() => readdirSync(dir)) ?? [];
+  const newest = (dir: string): string[] => entries(dir).sort().reverse();
   for (const year of newest(sessions).slice(0, 1))
     for (const month of newest(join(sessions, year)).slice(0, 2))
       for (const day of newest(join(sessions, year, month)).slice(0, 3)) {
         const folder = join(sessions, year, month, day);
-        const files = readdirSync(folder)
+        const files = entries(folder)
           .filter((name) => name.startsWith("rollout-") && name.endsWith(".jsonl"))
-          .map((name) => ({ path: join(folder, name), at: statSync(join(folder, name)).mtimeMs }))
+          .flatMap((name) => {
+            const path = join(folder, name);
+            const stat = availableRollout(() => statSync(path));
+            return stat?.isFile() ? [{ path, at: stat.mtimeMs }] : [];
+          })
           .sort((a, b) => b.at - a.at);
         for (const file of files.slice(0, 5)) {
           for (const line of rolloutLines(file.path)) {
