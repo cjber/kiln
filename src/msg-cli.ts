@@ -12,7 +12,17 @@ import {
   takeUnread,
   writeOutbox,
 } from "./mailbox";
-import { callerIdentity, findRecipient, flush, frame, interrupt, reachable, route, terminal } from "./messages";
+import {
+  callerIdentity,
+  callerReplacedSessions,
+  findRecipient,
+  flush,
+  frame,
+  interrupt,
+  reachable,
+  route,
+  terminal,
+} from "./messages";
 import { archiveOpencodeSession } from "./opencode";
 import { isRemoteName, remoteDirectory } from "./remotes";
 import { recordClosed } from "./saved-sessions";
@@ -51,7 +61,7 @@ const usage = `usage: kiln msg list [--json]          the sessions you can messa
        kiln msg interrupt <name> [--json]  stop the session's turn in progress; follow with send to redirect it
        kiln msg view <name> [--json] [--cursor <cursor>]
                                    read a session transcript page
-       kiln msg whoami                 your own name
+       kiln msg whoami [--json]        your own name and, in JSON, sessions Kiln replaced on quota failover
        ${spawnUsage.slice("usage: ".length)}`;
 
 /** The sessions that can be written to, and why a running one may be absent from them. */
@@ -177,9 +187,9 @@ export async function runMsgCli(args: string[]): Promise<void> {
   const me = as ?? callerIdentity();
   switch (command) {
     case "whoami":
-      if (rest.length || values.json || values.all || as) break;
+      if (rest.length || values.all || as) break;
       if (!me) throw new Error("this shell does not belong to an agent session");
-      console.log(me);
+      console.log(values.json ? JSON.stringify({ name: me, replacedSessions: callerReplacedSessions(me) }) : me);
       return;
     case "list": {
       if (rest.length || values.all || as) break;

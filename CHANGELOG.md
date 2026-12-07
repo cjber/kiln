@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Scheduled tools can verify a quota replacement.** `kiln msg whoami --json` lists the sessions Kiln replaced with the calling Codex process, so a scheduler can transfer a lease to its successor.
+
 - **Background task notifications no longer block Claude failover.** A notification recorded only in the transcript preserves the usage limit, so eligible work can continue on another account or in Codex.
 - **Claude-to-Codex handoff notices distinguish startup from acknowledgment.** The notice gives a `kiln msg handoff` command that shows the successor's stated scope and first action once acknowledged. The address stays usable across Codex account retries, and Kiln keeps the first receipt for up to seven days.
 - **Codex becomes available when its quota window resets early.** A newer reading with headroom clears the recorded limit for that window.

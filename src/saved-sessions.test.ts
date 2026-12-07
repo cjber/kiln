@@ -12,6 +12,7 @@ import {
   rememberParents,
   reparent,
   restartStopped,
+  savedRow,
   spawnRecord,
 } from "./saved-sessions";
 import type { Session } from "./sessions";
@@ -710,10 +711,19 @@ test("a spawned run keeps the start time its exit hook was bound to while it run
   expect(spawnRecord("claude-child", path)).toMatchObject({ startedAt: 9_000 });
 });
 
-test("a spawned Codex run keeps its recorded parent and title once its thread id is known", () => {
+test("a spawned Codex run keeps its parent, title and predecessors once its thread id is known", () => {
   const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
   recordSpawn(
-    { agent: "codex", id: "40:7", cwd: "/repo", title: "audit", parent: "claude:lead", startedAt: 7, pid: 40 },
+    {
+      agent: "codex",
+      id: "40:7",
+      cwd: "/repo",
+      title: "audit",
+      parent: "claude:lead",
+      startedAt: 7,
+      pid: 40,
+      replacedSessions: "claude:coordinator",
+    },
     path,
   );
   const unnamed: Session = { agent: "codex", pid: 40, cwd: "/repo", startedAt: 7, place: { kind: "kiln", name: "c" } };
@@ -726,6 +736,7 @@ test("a spawned Codex run keeps its recorded parent and title once its thread id
   expect(attachParents([named], path)[0]).toMatchObject({ spawnParent: "claude:lead", title: "audit" });
   expect(restartStopped([named], new Set(), path)).toEqual([]);
   expect(attachParents([named], path)[0]).toMatchObject({ spawnParent: "claude:lead", title: "audit" });
+  expect(savedRow(named, path)?.replacedSessions).toBe("claude:coordinator");
 });
 
 test("a child's record outlives its process while its pane waits for the exit report, so the report can reap it", () => {

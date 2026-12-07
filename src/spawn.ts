@@ -106,6 +106,8 @@ export type SpawnOptions = {
   tried?: string[];
   /** The generated pane and outbox name for a Claude-to-Codex handoff. */
   handoffReceipt?: string;
+  /** Set only by the quota failover launcher, never by spawn arguments. */
+  replacedSessions?: string;
   /** A Claude conversation to carry on, in the directory it was started in, instead of starting a new one. */
   resume?: { id: string; codeMode: boolean; title?: string };
 };
@@ -1009,6 +1011,7 @@ async function startSpawn(
     account: route.name,
     brief: options.prompt,
     handoffReceipt: options.handoffReceipt,
+    replacedSessions: options.replacedSessions,
     tried: options.tried?.length ? options.tried.join(",") : undefined,
   };
   // A child in its agent's sandbox cannot see the sessions, so what it sends waits in an outbox its spawn relays.
@@ -1440,6 +1443,7 @@ export async function moveToCodex(
       title: record?.title ?? claudeConversation(id)?.title,
       prompt: handoff.prompt,
       handoffReceipt: handoff.receipt,
+      replacedSessions: `claude:${id}`,
       interactive: true,
     },
     settings,
@@ -1546,6 +1550,16 @@ async function restartOnNextAccount(
         title: record.title,
         prompt: handoff?.prompt ?? prompt,
         handoffReceipt: receipt,
+        replacedSessions:
+          agent === "codex"
+            ? [
+                record.replacedSessions,
+                identity,
+                record.agent === "codex" && record.pid ? `codex:${record.pid}:${record.startedAt}` : undefined,
+              ]
+                .filter(Boolean)
+                .join(",")
+            : undefined,
         tried: switched ? undefined : tried,
         resume,
         // A child a person may be watching comes back the way it was started.
