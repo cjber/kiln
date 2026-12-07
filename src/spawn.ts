@@ -1522,7 +1522,7 @@ async function failOver(record: Saved, output: string | undefined, to: string): 
     return;
   // A limit that refuses one model leaves the rest of the account working, so only a whole-account limit spends it.
   if (hit.resetsAt !== undefined && spendsAccount(hit.limit)) {
-    const window = hit.limit?.window;
+    const window = hit.quotaWindow ?? hit.limit?.window;
     recordSpent(
       record.agent,
       record.account,

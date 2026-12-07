@@ -9,7 +9,7 @@ import { museRecentLimit } from "./muse-limit";
 import { forgetMuseAllowances, museAllowance } from "./muse-usage";
 import { forgetAllowances, opencodeAllowance } from "./opencode-usage";
 import type { Agent } from "./sessions";
-import { claudeSpentUntil, spentUntil } from "./spent";
+import { claudeSpentUntil, codexSpentUntil, spentUntil } from "./spent";
 import { color } from "./tui";
 
 /** One rate-limit window an agent's provider reports: how much of it is used and when it resets. */
@@ -103,6 +103,7 @@ type RolloutLimit = { used_percent: number; window_minutes: number | null; reset
 /** The newest `rate_limits` a Codex session recorded, for when no daemon is running to ask. */
 export function codexRollout(now: number, home = codexHome()): QuotaAccount | undefined {
   const sessions = join(home, "sessions");
+  let latest: QuotaAccount | undefined;
   const newest = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort().reverse() : []);
   for (const year of newest(sessions).slice(0, 1))
     for (const month of newest(join(sessions, year)).slice(0, 2))
@@ -119,10 +120,19 @@ export function codexRollout(now: number, home = codexHome()): QuotaAccount | un
             if (!lines[index]?.includes('"rate_limits"')) continue;
             try {
               const event = JSON.parse(lines[index] as string) as {
-                payload?: { rate_limits?: { primary: RolloutLimit; secondary: RolloutLimit } | null };
+                timestamp?: string;
+                payload?: {
+                  rate_limits?: { limit_id?: string; primary: RolloutLimit; secondary: RolloutLimit } | null;
+                };
               };
               const limits = event.payload?.rate_limits;
-              if (!limits) continue;
+              if (!limits || (limits.limit_id !== undefined && limits.limit_id !== "codex")) continue;
+              const timestamp = event.timestamp ? Date.parse(event.timestamp) : NaN;
+              const fetchedAt = Number.isFinite(timestamp) ? timestamp : undefined;
+              if (latest && (fetchedAt === undefined || fetchedAt <= (latest.fetchedAt ?? -Infinity))) {
+                if (fetchedAt === undefined) continue;
+                break;
+              }
               const windows = [limits.primary, limits.secondary].flatMap((limit) =>
                 limit
                   ? [
@@ -134,17 +144,13 @@ export function codexRollout(now: number, home = codexHome()): QuotaAccount | un
                     ]
                   : [],
               );
-              return {
-                agent: "codex",
-                windows: current(windows, now),
-                fetchedAt: file.at,
-                source: "codex-rollout",
-              };
+              latest = { agent: "codex", windows: current(windows, now), fetchedAt, source: "codex-rollout" };
+              if (fetchedAt !== undefined) break;
             } catch {}
           }
         }
       }
-  return undefined;
+  return latest;
 }
 
 const codexEveryMs = 30_000;
@@ -291,7 +297,9 @@ export async function readQuota(
     const recorded =
       account.agent === "claude"
         ? claudeSpentUntil(account.name, now, account.windows, account.fetchedAt)
-        : spentUntil(account.agent, account.name, now);
+        : account.agent === "codex"
+          ? codexSpentUntil(account.name, now, account.windows, account.fetchedAt)
+          : spentUntil(account.agent, account.name, now);
     const until = Math.max(recorded ?? 0, account.spentUntil ?? 0);
     return until > now ? { ...account, spentUntil: until } : account;
   });

@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Codex becomes available when its quota window resets early.** A newer reading with headroom clears the recorded limit for that window.
+
 - **Hidden session processes no longer appear stopped.** When a sandbox hides the processes kiln needs to check, the CLI reports why it cannot list them and live views retain the last verified sessions with activity unknown. Status updates resume when discovery succeeds again.
 - **Headless Codex turns stay visible when global options precede `exec`.** kiln reads the same command line for both interactive and headless discovery, so a scheduled Codex run started with `--sandbox` stays visible while it works.
 

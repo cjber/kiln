@@ -97,8 +97,19 @@ export function detectLimit(
       const refused = claudeLimit(record.id, record.startedAt);
       return refused ? { ...refused, resetsAt: refused.resetsAt ?? reported?.resetsAt } : undefined;
     }
-    case "codex":
-      return reported;
+    case "codex": {
+      const account = quota.find((candidate) => candidate.agent === "codex" && candidate.name === record.account);
+      const resetsAt = account && startLimitedUntil({ ...account, spentUntil: undefined }, now);
+      if (resetsAt === undefined) return undefined;
+      const quotaWindow = account?.windows.find(
+        (window) => window.percent >= 100 && window.resetsAt === resetsAt,
+      )?.label;
+      return {
+        resetsAt: Number.isFinite(resetsAt) ? resetsAt : undefined,
+        quotaWindow,
+        observedAt: account?.fetchedAt,
+      };
+    }
     case "agy": {
       const refused = agyLimit(output, now);
       return refused;
