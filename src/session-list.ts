@@ -18,7 +18,7 @@ export function sessionTitle(session: Session): string {
   return session.remote ? `[${session.remote.device.name}] ${task}` : task;
 }
 
-export type Tone = "active" | "attention" | "done" | "muted";
+export type Tone = "active" | "attention" | "ready" | "done" | "muted";
 
 /** What a session is doing, in the words and emphasis every view shows. The filter matches the label. */
 export function sessionStatus(session: Session): { label: string; hint: string; tone: Tone } {
@@ -36,7 +36,7 @@ export function sessionStatus(session: Session): { label: string; hint: string; 
     case "waiting":
       return { label: "needs input", hint: "needs your input", tone: "attention" };
     case "idle":
-      return { label: "ready", hint: "ready for a prompt", tone: "done" };
+      return { label: "ready", hint: "ready for a prompt", tone: "ready" };
     case undefined:
       return { label: "unknown", hint: "status unavailable from provider", tone: "muted" };
   }

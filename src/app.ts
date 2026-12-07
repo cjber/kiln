@@ -86,6 +86,7 @@ function pullRequestLine(pr: PullRequest): string {
 const toneColor: Record<Tone, Color> = {
   active: color.fgDim,
   attention: color.yellow,
+  ready: color.tealBright,
   done: color.green,
   muted: color.comment,
 };
