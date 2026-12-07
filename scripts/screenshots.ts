@@ -679,6 +679,8 @@ async function shootDashboard(): Promise<void> {
     }
     const output = join(out, "dashboard.png");
     const profile = join(scratch, "chrome");
+    const debugPortPath = join(profile, "DevToolsActivePort");
+    const stderr = Bun.file(join(scratch, "chrome.stderr"));
     const browser = Bun.spawn(
       [
         chrome,
@@ -693,18 +695,27 @@ async function shootDashboard(): Promise<void> {
         `--user-data-dir=${profile}`,
         `http://127.0.0.1:${server.port}/`,
       ],
-      { stdout: "ignore", stderr: "ignore" },
+      { stdout: "ignore", stderr },
     );
     try {
       let port = 0;
       for (let tries = 0; tries < 100 && !port; tries++) {
+        if (browser.exitCode !== null || browser.signalCode !== null) break;
         try {
-          port = Number(readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
+          port = Number(readFileSync(debugPortPath, "utf8").split("\n")[0]);
         } catch {
-          await Bun.sleep(50);
+          // Chrome creates the port file once it is ready for debug connections.
         }
+        if (!port) await Bun.sleep(50);
       }
-      if (!port) throw new Error("Chrome did not open its debug port");
+      if (!port) {
+        const exit = browser.signalCode ?? browser.exitCode;
+        const reason = exit === null ? "startup timed out" : `process exited (${exit})`;
+        const diagnostic = (await stderr.text()).trim();
+        throw new Error(
+          `Chrome did not open its debug port: ${reason} (TMPDIR: ${tmpdir()})${diagnostic ? `\n${diagnostic}` : ""}`,
+        );
+      }
       let target: { webSocketDebuggerUrl?: string } | undefined;
       for (let tries = 0; tries < 100 && !target; tries++) {
         const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as {
