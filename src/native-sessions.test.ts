@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sessionAction } from "./launcher";
@@ -592,6 +592,32 @@ test("a running codex exec process is working and is not on the shared daemon", 
     activity: "working",
     codexExec: true,
   });
+});
+
+test("a headless Codex coordinator stays discoverable after spawning subagents (#439)", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiln-codex-rollout-"));
+  const sessions = join(scratch, "sessions", "2026", "12", "07");
+  try {
+    mkdirSync(sessions, { recursive: true });
+    const writeRollout = (id: string, payload: object) => {
+      const path = join(sessions, `rollout-${id}.jsonl`);
+      writeFileSync(path, `${JSON.stringify({ type: "session_meta", payload: { id, ...payload } })}\n`);
+      return path;
+    };
+    const coordinator = writeRollout("coordinator", { source: "exec" });
+    const child = writeRollout("child", {
+      source: { subagent: { thread_spawn: { parent_thread_id: "coordinator" } } },
+    });
+    const legacyChild = writeRollout("legacy-child", { parent_thread_id: "coordinator" });
+    expect(codexExecProcess(40, "/work", 7.5, [child, coordinator, legacyChild])).toMatchObject({
+      id: "coordinator",
+      activity: "working",
+      codexExec: true,
+    });
+    expect(codexExecThread([child, legacyChild])).toBeUndefined();
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
 
 test("a process stopped by SIGSTOP reads as stopped until it is continued (#280)", async () => {
