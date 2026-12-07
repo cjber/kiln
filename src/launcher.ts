@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { pinFor } from "./accounts";
 import { claudeTranscript, findClaudeTranscript } from "./claude-inbox";
-import { archiveCodexThread } from "./codex";
+import { archiveCodexThread, CodexArchiveUnconfirmed } from "./codex";
 import { focus } from "./kitty";
 import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
@@ -575,6 +575,7 @@ export async function closeSession(session: Session): Promise<true | string> {
           try {
             await archiveClosed(session, session.id);
           } catch (error) {
+            if (error instanceof CodexArchiveUnconfirmed) return `the session stopped; ${error.message}`;
             throw new Error(
               `the session stopped; only archiving failed: ${error instanceof Error ? error.message : String(error)}`,
             );
@@ -614,6 +615,7 @@ export async function closeSession(session: Session): Promise<true | string> {
     forget(session);
     return true;
   } catch (error) {
+    if (error instanceof CodexArchiveUnconfirmed) return error.message;
     return `could not ${action.verb} ${agentName(session.agent)}: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
