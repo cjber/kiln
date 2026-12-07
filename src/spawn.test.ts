@@ -1697,13 +1697,17 @@ exec sleep 60
       account: "previous",
       brief: `Acknowledge at ${peer}`,
       handoffReceipt: peer,
+      replacedSessions: "claude:coordinator",
     });
     await reportSpawnExit(name, "", parent);
     for (let waited = 0; !existsSync(args) && waited < 2_000; waited += 20) await Bun.sleep(20);
     const [address, outbox, ...prompt] = readFileSync(args, "utf8").split("\n");
     expect(address).toBe(peer);
     expect(outbox).not.toBe(outboxPath(name));
-    expect(spawnRecord(basename(outbox ?? ""))?.handoffReceipt).toBe(peer);
+    expect(spawnRecord(basename(outbox ?? ""))).toMatchObject({
+      handoffReceipt: peer,
+      replacedSessions: "claude:coordinator,codex:old-thread",
+    });
     expect(prompt.join("\n")).toContain(`Acknowledge at ${peer}`);
     const notices = takeUnread(parent)
       .map(({ body }) => body)
