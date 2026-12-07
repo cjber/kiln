@@ -70,6 +70,8 @@ export function codexActivity(status: ThreadStatus): Activity | undefined {
 
 type Call = <T>(method: string, params: object) => Promise<T>;
 class CodexConnectionError extends Error {}
+class CodexTimeout extends Error {}
+export class CodexArchiveUnconfirmed extends Error {}
 class CodexRequestError extends Error {}
 
 /** The daemon refused before accepting input, so the mailbox can retry it safely. */
@@ -84,7 +86,7 @@ async function rpc<T>(socket: string, action: (call: Call) => Promise<T>, experi
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       ws.close();
-      reject(new Error("the Codex daemon did not answer"));
+      reject(new CodexTimeout("the Codex daemon did not answer"));
     }, timeoutMs);
   });
   const call = <T>(method: string, params: object) =>
@@ -125,6 +127,16 @@ async function rpc<T>(socket: string, action: (call: Call) => Promise<T>, experi
   }
 }
 
+function archivedPage(call: Call, cursor: string | null) {
+  return call<{ data: { id: string }[]; nextCursor: string | null }>("thread/list", {
+    archived: true,
+    useStateDbOnly: true,
+    sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"],
+    limit: 100,
+    cursor,
+  });
+}
+
 const archivePagesPerRefresh = 10;
 let archive = { socket: "", known: new Set<string>(), scanning: new Set<string>(), cursor: null as string | null };
 
@@ -138,13 +150,7 @@ async function archivedThreads(socket: string, call: Call): Promise<Set<string>>
   const scan = archive;
   try {
     for (let pages = 0; pages < archivePagesPerRefresh; pages++) {
-      const page: { data: { id: string }[]; nextCursor: string | null } = await call("thread/list", {
-        archived: true,
-        useStateDbOnly: true,
-        sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"],
-        limit: 100,
-        cursor: scan.cursor,
-      });
+      const page = await archivedPage(call, scan.cursor);
       for (const thread of page.data) scan.scanning.add(thread.id);
       scan.cursor = page.nextCursor;
       if (!scan.cursor) {
@@ -209,16 +215,38 @@ export async function codexThreads(localIds: readonly string[] = []): Promise<Co
   });
 }
 
+/** Only a fresh match can confirm the timed-out write. Bound the scan like discovery. */
+async function archiveConfirmed(socket: string, threadId: string): Promise<boolean> {
+  return rpc(socket, async (call) => {
+    let cursor: string | null = null;
+    for (let pages = 0; pages < archivePagesPerRefresh; pages++) {
+      const page = await archivedPage(call, cursor);
+      if (page.data.some((thread) => thread.id === threadId)) return true;
+      if (!page.nextCursor || page.nextCursor === cursor) break;
+      cursor = page.nextCursor;
+    }
+    return false;
+  }).catch(() => false);
+}
+
 /** Archive through the daemon, retaining history and letting Codex manage its descendants. */
 export async function archiveCodexThread(threadId: string, ifRunning = false): Promise<void> {
   const socket = controlSocket();
   // Older local TUIs have no daemon thread to keep running after their terminal closes.
   if (ifRunning && !existsSync(socket)) return;
+  let requested = false;
   try {
-    await rpc(socket, (call) => call("thread/archive", { threadId }));
+    await rpc(socket, (call) => {
+      const reply = call("thread/archive", { threadId });
+      requested = true;
+      return reply;
+    });
   } catch (error) {
     if (ifRunning && error instanceof CodexConnectionError) return;
-    throw error;
+    if (!requested || !(error instanceof CodexTimeout)) throw error;
+    if (!(await archiveConfirmed(socket, threadId))) {
+      throw new CodexArchiveUnconfirmed("Codex archive outcome unconfirmed after the request timed out");
+    }
   }
   if (archive.socket === socket) archive.known.add(threadId);
 }

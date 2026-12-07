@@ -1,9 +1,10 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
 import type { QuotaAccount } from "./quota";
+import * as savedSessions from "./saved-sessions";
 import type { Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
 import { moveClaude, moveToCodex } from "./spawn";
@@ -284,12 +285,13 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
   const move = async () => {
     throw new Error("unexpected Claude restart");
   };
-  const moveCodex = async () => true;
+  const receipt = "@handoff:codex-00000000-0000-4000-8000-000000000001";
+  const moveCodex = async () => ({ child: "codex:child", receipt });
   const dir = join(root, "codex-claims");
   const failover = (settings: Settings, claims = dir) =>
     failOverLimited([session], settings, now, claims, route, move, () => now, undefined, undefined, moveCodex);
   expect((await failover(defaults)).map(failoverNotice)).toEqual([
-    "task reached its usage limit and moved to Codex account default",
+    `task reached its usage limit. Codex handoff started on account default as codex:child. Continuation unconfirmed. Check the first acknowledgment for this handoff with kiln msg handoff ${receipt}`,
   ]);
   expect(await failover(defaults)).toEqual([]);
   expect(attempts.slice(0, 2)).toEqual(["claude", "codex"]);
@@ -305,37 +307,68 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
   expect(attempts).toEqual(["claude"]);
 });
 
-test("a live Codex continuation starts with the transcript and leaves Claude's pane available", async () => {
-  const id = "claude-transcript";
-  const name = "claude-original";
-  const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
-  mkdirSync(project, { recursive: true });
-  const transcript = join(project, `${id}.jsonl`);
-  writeFileSync(transcript, "");
-  const locks = join(root, "thread-writer-locks");
-  mkdirSync(locks, { recursive: true });
-  const received = join(root, "codex-prompt");
-  const command = join(root, "fake-codex");
-  writeFileSync(
-    command,
-    [
-      "#!/bin/sh",
-      'lock="$1"',
-      'out="$2"',
-      "shift 2",
-      'for arg do prompt="$arg"; done',
-      'printf "%s" "$prompt" > "$out"',
-      'exec 3>"$lock"',
-      "exec sleep 30",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
-  expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
-  const settings = {
-    ...defaults,
-    agents: { ...defaults.agents, codex: [command, join(locks, "abcd-1234.lock"), received] },
-  };
-  expect(await moveToCodex(name, id, root, { env: {} }, settings)).toBe(true);
-  expect(readFileSync(received, "utf8")).toContain(transcript);
-  expect(exists(name)).toBe(true);
-});
+test.each([true, false])(
+  "a live Codex continuation starts with the transcript when spawn registration succeeds: %s",
+  async (registered) => {
+    const id = `claude-transcript-${registered}`;
+    const name = `claude-original-${registered}`;
+    const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
+    mkdirSync(project, { recursive: true });
+    const transcript = join(project, `${id}.jsonl`);
+    writeFileSync(transcript, "");
+    const locks = join(root, "thread-writer-locks");
+    mkdirSync(locks, { recursive: true });
+    const received = join(root, "codex-prompt");
+    const command = join(root, "fake-codex");
+    writeFileSync(
+      command,
+      [
+        "#!/bin/sh",
+        'lock="$1"',
+        'out="$2"',
+        "shift 2",
+        'for arg do prompt="$arg"; done',
+        'printf "%s" "$prompt" > "$out"',
+        'exec 3>"$lock"',
+        "exec sleep 30",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+    const settings = {
+      ...defaults,
+      agents: { ...defaults.agents, codex: [command, join(locks, `${crypto.randomUUID()}.lock`), received] },
+    };
+    const store = registered ? undefined : spyOn(savedSessions, "recordSpawn").mockReturnValue(false);
+    const spawn = spyOn(Bun, "spawn");
+    let launch: Awaited<ReturnType<typeof moveToCodex>>;
+    try {
+      launch = await moveToCodex(name, id, root, { env: {} }, settings);
+      const watch = spawn.mock.calls.find(([command]) => Array.isArray(command) && command.includes("watch"))?.[0];
+      expect(watch?.slice(-6)).toEqual([
+        "msg",
+        "watch",
+        expect.stringMatching(/^codex-/),
+        registered ? "" : launch?.child,
+        "",
+        "",
+      ]);
+    } finally {
+      store?.mockRestore();
+      spawn.mockRestore();
+    }
+    expect(launch?.child).toStartWith("codex:");
+    const receipt = launch?.receipt;
+    if (registered) expect(receipt).toStartWith("@handoff:codex-");
+    else expect(receipt).toBeUndefined();
+    const prompt = readFileSync(received, "utf8");
+    expect(prompt).toContain(
+      `Read the full Claude transcript in sections, including later user instructions and child reports: ${transcript}`,
+    );
+    expect(prompt).toContain("Restore the persistent goal if the harness supports it.");
+    expect(prompt).toContain("Acknowledge the outstanding scope in your first progress update");
+    expect(prompt).toContain(`kiln msg send ${receipt ?? "@handoff:codex-"}`);
+    expect(prompt).toContain("first concrete next action");
+    expect(exists(name)).toBe(true);
+  },
+);

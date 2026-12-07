@@ -49,6 +49,36 @@ export function isPeer(name: string): boolean {
   return name.startsWith("@");
 }
 
+/** A receipt address names a handoff across successive Codex runs. */
+export function handoffBox(peer: string): string | undefined {
+  return /^@handoff:(codex-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(peer)?.[1];
+}
+
+/** Only the host relay supplies the authorized address and sender. The child supplies the scope and next action. */
+export function recordHandoffReceipt(
+  authorized: string,
+  from: string,
+  to: string,
+  body: string,
+  path = mailboxPath(),
+  now = Date.now(),
+): Message | undefined {
+  const box = handoffBox(to);
+  if (!box || authorized !== to || !from.startsWith("codex:") || !body.trim()) return undefined;
+  const receipt = post(from, to, body, path, now, `handoff:${box}`);
+  // A receipt is read by id; it never waits for delivery to a peer.
+  claim(receipt.id, path, now);
+  return receipt;
+}
+
+/** Ordinary mail to the same address is not a receipt. Keep the same retention as the mailbox. */
+export function handoffReceipt(peer: string, path = mailboxPath(), now = Date.now()): Message | undefined {
+  const box = handoffBox(peer);
+  const receipt = box && posted(`handoff:${box}`, path);
+  if (receipt && receipt.to === peer && receipt.from.startsWith("codex:") && receipt.createdAt >= now - keepMs)
+    return receipt;
+}
+
 /**
  * Where a spawned child leaves messages it sends from a sandbox that hides the sessions. Kiln grants the child this one
  * directory and its spawn's exit watcher, outside the sandbox, relays each file into the mailbox as from that child, so

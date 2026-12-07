@@ -19,6 +19,8 @@ let server: ReturnType<typeof Bun.serve>;
 let originalHome: string | undefined;
 let originalState: string | undefined;
 let rejectArchive: boolean;
+let dropArchiveReply: boolean;
+let stallArchive: boolean;
 let writerBusy: number;
 let messagingStatus: { type: string; activeFlags?: string[] } | undefined;
 let newestTurn: { id: string; status: string };
@@ -49,6 +51,8 @@ beforeEach(() => {
   archived = new Set(["already-archived"]);
   archivePages = 0;
   rejectArchive = false;
+  dropArchiveReply = false;
+  stallArchive = false;
   writerBusy = 0;
   messagingStatus = undefined;
   newestTurn = { id: "turn-current", status: "inProgress" };
@@ -128,7 +132,9 @@ beforeEach(() => {
               ws.send(JSON.stringify({ id: request.id, error: { message: "archive refused" } }));
               return;
             }
+            if (stallArchive) return;
             archived.add(request.params.threadId);
+            if (dropArchiveReply) return;
             break;
         }
         ws.send(JSON.stringify({ id: request.id, result }));
@@ -208,6 +214,36 @@ describe("Codex archive", () => {
       rejectArchive = false;
       expect(await closeSession({ ...ownedSession, place: { kind: "thread", id: "active", attach: [] } })).toBe(true);
       expect(await codexThreads()).toEqual([]);
+    } finally {
+      spawn.mockRestore();
+    }
+  });
+
+  test("a close confirms a committed archive after its reply is lost", async () => {
+    dropArchiveReply = true;
+    const spawn = spyOn(Bun, "spawnSync").mockImplementation((() => ({
+      exitCode: 0,
+    })) as unknown as typeof Bun.spawnSync);
+    try {
+      expect(await closeSession(ownedSession)).toBe(true);
+      expect(archived.has("active")).toBe(true);
+      expect(requests.filter((request) => request.method === "thread/archive")).toHaveLength(1);
+    } finally {
+      spawn.mockRestore();
+    }
+  });
+
+  test("a close reports an unconfirmed archive if the thread is absent from the archive", async () => {
+    stallArchive = true;
+    const spawn = spyOn(Bun, "spawnSync").mockImplementation((() => ({
+      exitCode: 0,
+    })) as unknown as typeof Bun.spawnSync);
+    try {
+      expect(await closeSession(ownedSession)).toBe(
+        "the session stopped; Codex archive outcome unconfirmed after the request timed out",
+      );
+      expect(archived.has("active")).toBe(false);
+      expect(requests.filter((request) => request.method === "thread/archive")).toHaveLength(1);
     } finally {
       spawn.mockRestore();
     }

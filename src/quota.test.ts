@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseClaudeUsage } from "./claude-usage";
@@ -25,6 +27,41 @@ describe("recorded provider data", () => {
     const codex = codexRollout(now, join(fixtures, "codex"));
     expect(codex?.windows).toEqual([{ label: "wk", percent: 34, resetsAt: 1795525202_000 }]);
     expect(codex?.source).toBe("codex-rollout");
+  });
+  test("Codex rollout freshness comes from the matching quota event across sessions", () => {
+    const root = mkdtempSync(join(tmpdir(), "kiln-quota-"));
+    try {
+      const day = join(root, "sessions", "2026", "11", "19");
+      mkdirSync(day, { recursive: true });
+      const event = (time: number, meter: string, percent: number) =>
+        JSON.stringify({
+          timestamp: new Date(time).toISOString(),
+          payload: {
+            rate_limits: {
+              limit_id: meter,
+              primary: { used_percent: percent, window_minutes: 10080, resets_at: (now + 3600_000) / 1000 },
+              secondary: null,
+            },
+          },
+        });
+      const touched = join(day, "rollout-touched.jsonl");
+      const latest = join(day, "rollout-latest.jsonl");
+      writeFileSync(touched, [event(now - 3000, "codex", 100), event(now - 100, "other-meter", 100)].join("\n"));
+      writeFileSync(latest, [event(now - 1000, "codex", 1), "x".repeat(64 * 1024 - 40)].join("\n"));
+      utimesSync(touched, now / 1000, now / 1000);
+      utimesSync(latest, (now - 1000) / 1000, (now - 1000) / 1000);
+
+      const reading = { fetchedAt: now - 1000, windows: [window("wk", 1)] };
+      expect(codexRollout(now, root)).toMatchObject(reading);
+
+      const previous = join(root, "sessions", "2026", "11", "18");
+      mkdirSync(previous);
+      symlinkSync(join(root, "gone"), join(previous, "rollout-gone.jsonl"));
+      mkdirSync(join(previous, "rollout-directory.jsonl"));
+      expect(codexRollout(now, root)).toMatchObject(reading);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

@@ -489,12 +489,22 @@ function rolloutThread(path: string): { id: string; parent?: string } | undefine
   if (line === undefined) return undefined;
   let thread: { id: string; parent?: string } | undefined;
   try {
-    const record = JSON.parse(line) as { type?: unknown; payload?: { id?: unknown; parent_thread_id?: unknown } };
-    if (record.type === "session_meta" && typeof record.payload?.id === "string")
-      thread = {
-        id: record.payload.id,
-        parent: typeof record.payload.parent_thread_id === "string" ? record.payload.parent_thread_id : undefined,
+    const record = JSON.parse(line) as {
+      type?: unknown;
+      payload?: {
+        id?: unknown;
+        parent_thread_id?: unknown;
+        source?: { subagent?: { thread_spawn?: { parent_thread_id?: unknown } } };
       };
+    };
+    if (record.type === "session_meta" && typeof record.payload?.id === "string") {
+      const { id, parent_thread_id: legacyParent, source } = record.payload;
+      const parent = source?.subagent?.thread_spawn?.parent_thread_id;
+      thread = {
+        id,
+        parent: typeof parent === "string" ? parent : typeof legacyParent === "string" ? legacyParent : undefined,
+      };
+    }
   } catch {
     // Not a rollout this version of kiln can read.
   }

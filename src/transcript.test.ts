@@ -113,6 +113,11 @@ test("a usage-limit refusal marks the conversation limited until the next prompt
       resetsAt: 1795200000_000,
       at: Date.parse("2026-11-20T10:00:00.000Z"),
     });
+    appendFileSync(
+      path,
+      record({ type: "user", queueTranscriptOnly: true, message: { content: "task notification" } }),
+    );
+    expect(readTranscript(path).limited?.at).toBe(Date.parse("2026-11-20T10:00:00.000Z"));
     appendFileSync(path, `${JSON.stringify({ type: "user", message: { role: "user", content: "carry on" } })}\n`);
     expect(readTranscript(path).limited).toBeUndefined();
   } finally {

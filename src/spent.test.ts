@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claudeSpentUntil, clearSpent, recordSpent, spentUntil } from "./spent";
+import { claudeSpentUntil, clearSpent, codexSpentUntil, recordSpent, spentUntil } from "./spent";
 
 test("clearing a provider reset only forgets the selected account", () => {
   const dir = mkdtempSync(join(tmpdir(), "kiln-spent-"));
@@ -41,6 +41,27 @@ test("a newer reading of the refused Claude window releases a recorded limit", (
     expect(claudeSpentUntil("work", 200, [meter], 150, path)).toBe(resetsAt);
     recordSpent("claude", "work", resetsAt, path, { observedAt: 180, window: "wk" });
     expect(claudeSpentUntil("work", 200, [meter], 150, path)).toBe(resetsAt);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fresh reading of the refused Codex meter releases a recorded limit after its reset changes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-spent-"));
+  try {
+    const path = join(dir, "spent.json");
+    const resetsAt = 20_000;
+    const meter = { label: "wk", percent: 0, resetsAt: 40_000 };
+    recordSpent("codex", "work", resetsAt, path);
+    expect(codexSpentUntil("work", 200, [meter], 150, path)).toBe(resetsAt);
+
+    recordSpent("codex", "work", resetsAt, path, { observedAt: 100, window: "wk" });
+    expect(codexSpentUntil("work", 200, [meter], 99, path)).toBe(resetsAt);
+    expect(codexSpentUntil("work", 200, [meter], undefined, path)).toBe(resetsAt);
+    expect(codexSpentUntil("work", 200, [{ ...meter, label: "5h" }], 150, path)).toBe(resetsAt);
+    expect(codexSpentUntil("work", 200, [{ ...meter, percent: 100 }], 150, path)).toBe(resetsAt);
+    expect(codexSpentUntil("work", 200, [meter], 150, path)).toBeUndefined();
+    expect(spentUntil("codex", "work", 200, path)).toBeUndefined();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

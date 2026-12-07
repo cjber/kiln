@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Account, defaultAccount } from "./accounts";
@@ -9,7 +9,7 @@ import { museRecentLimit } from "./muse-limit";
 import { forgetMuseAllowances, museAllowance } from "./muse-usage";
 import { forgetAllowances, opencodeAllowance } from "./opencode-usage";
 import type { Agent } from "./sessions";
-import { claudeSpentUntil, spentUntil } from "./spent";
+import { claudeSpentUntil, codexSpentUntil, spentUntil } from "./spent";
 import { color } from "./tui";
 
 /** One rate-limit window an agent's provider reports: how much of it is used and when it resets. */
@@ -100,29 +100,90 @@ function current(windows: QuotaWindow[], now: number): QuotaWindow[] {
 
 type RolloutLimit = { used_percent: number; window_minutes: number | null; resets_at: number | null } | null;
 
+/** Paths in Codex history can disappear or become unreadable while a scan is in progress. */
+function unavailableRollout(error: unknown): boolean {
+  return ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EISDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+}
+
+function availableRollout<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (!unavailableRollout(error)) throw error;
+  }
+}
+
+/** Read only as far back as the last quota event, keeping a line whole across chunk boundaries. */
+function* rolloutLines(path: string): Generator<string> {
+  const fd = availableRollout(() => openSync(path, "r"));
+  if (fd === undefined) return;
+  try {
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    const parts: Buffer[] = [];
+    for (let offset = fstatSync(fd).size; offset > 0; ) {
+      const start = Math.max(0, offset - chunk.length);
+      const count = readSync(fd, chunk, 0, offset - start, start);
+      offset = start;
+      const bytes = chunk.subarray(0, count);
+      let end = count;
+      while (end > 0) {
+        const newline = bytes.lastIndexOf(10, end - 1);
+        if (newline < 0) break;
+        if (parts.length > 0) {
+          parts.push(bytes.subarray(newline + 1, end));
+          yield Buffer.concat(parts.reverse()).toString("utf8");
+          parts.length = 0;
+        } else {
+          yield bytes.toString("utf8", newline + 1, end);
+        }
+        end = newline;
+      }
+      if (end > 0) parts.push(Buffer.from(bytes.subarray(0, end)));
+    }
+    if (parts.length > 0) yield Buffer.concat(parts.reverse()).toString("utf8");
+  } catch (error) {
+    if (!unavailableRollout(error)) throw error;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The newest `rate_limits` a Codex session recorded, for when no daemon is running to ask. */
 export function codexRollout(now: number, home = codexHome()): QuotaAccount | undefined {
   const sessions = join(home, "sessions");
-  const newest = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort().reverse() : []);
+  let latest: QuotaAccount | undefined;
+  const entries = (dir: string): string[] => availableRollout(() => readdirSync(dir)) ?? [];
+  const newest = (dir: string): string[] => entries(dir).sort().reverse();
   for (const year of newest(sessions).slice(0, 1))
     for (const month of newest(join(sessions, year)).slice(0, 2))
       for (const day of newest(join(sessions, year, month)).slice(0, 3)) {
         const folder = join(sessions, year, month, day);
-        const files = readdirSync(folder)
+        const files = entries(folder)
           .filter((name) => name.startsWith("rollout-") && name.endsWith(".jsonl"))
-          .map((name) => ({ path: join(folder, name), at: statSync(join(folder, name)).mtimeMs }))
+          .flatMap((name) => {
+            const path = join(folder, name);
+            const stat = availableRollout(() => statSync(path));
+            return stat?.isFile() ? [{ path, at: stat.mtimeMs }] : [];
+          })
           .sort((a, b) => b.at - a.at);
         for (const file of files.slice(0, 5)) {
-          const text = readFileSync(file.path, "utf8");
-          const lines = text.split("\n");
-          for (let index = lines.length - 1; index >= 0; index--) {
-            if (!lines[index]?.includes('"rate_limits"')) continue;
+          for (const line of rolloutLines(file.path)) {
+            if (!line.includes('"rate_limits"')) continue;
             try {
-              const event = JSON.parse(lines[index] as string) as {
-                payload?: { rate_limits?: { primary: RolloutLimit; secondary: RolloutLimit } | null };
+              const event = JSON.parse(line) as {
+                timestamp?: string;
+                payload?: {
+                  rate_limits?: { limit_id?: string; primary: RolloutLimit; secondary: RolloutLimit } | null;
+                };
               };
               const limits = event.payload?.rate_limits;
-              if (!limits) continue;
+              if (!limits || (limits.limit_id !== undefined && limits.limit_id !== "codex")) continue;
+              const timestamp = event.timestamp ? Date.parse(event.timestamp) : NaN;
+              const fetchedAt = Number.isFinite(timestamp) ? timestamp : undefined;
+              if (latest && (fetchedAt === undefined || fetchedAt <= (latest.fetchedAt ?? -Infinity))) {
+                if (fetchedAt === undefined) continue;
+                break;
+              }
               const windows = [limits.primary, limits.secondary].flatMap((limit) =>
                 limit
                   ? [
@@ -134,17 +195,13 @@ export function codexRollout(now: number, home = codexHome()): QuotaAccount | un
                     ]
                   : [],
               );
-              return {
-                agent: "codex",
-                windows: current(windows, now),
-                fetchedAt: file.at,
-                source: "codex-rollout",
-              };
+              latest = { agent: "codex", windows: current(windows, now), fetchedAt, source: "codex-rollout" };
+              if (fetchedAt !== undefined) break;
             } catch {}
           }
         }
       }
-  return undefined;
+  return latest;
 }
 
 const codexEveryMs = 30_000;
@@ -291,7 +348,9 @@ export async function readQuota(
     const recorded =
       account.agent === "claude"
         ? claudeSpentUntil(account.name, now, account.windows, account.fetchedAt)
-        : spentUntil(account.agent, account.name, now);
+        : account.agent === "codex"
+          ? codexSpentUntil(account.name, now, account.windows, account.fetchedAt)
+          : spentUntil(account.agent, account.name, now);
     const until = Math.max(recorded ?? 0, account.spentUntil ?? 0);
     return until > now ? { ...account, spentUntil: until } : account;
   });
