@@ -12,7 +12,7 @@
   "dependencies": {
     "qrcode": "1.5.4",
     "refractor": "5.0.0",
-    "tui": "0.3.0"
+    "tui": "0.4.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
