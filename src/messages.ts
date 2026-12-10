@@ -9,7 +9,7 @@ import { interruptOpencodeSession, messageOpencodeSession } from "./opencode";
 import { piInbox } from "./pi-status";
 import { emptyInput } from "./prompt";
 import { runRemote } from "./remotes";
-import { savedRow, spawnRecord } from "./saved-sessions";
+import { codexReplacedSessions, savedRow, spawnRecord } from "./saved-sessions";
 import {
   type Agent,
   agentName,
@@ -95,6 +95,13 @@ export function callerIdentity(
   const present = (Object.entries(sessionVariables) as [Agent, string][]).filter(([, name]) => environment[name]);
   const own = nearest ? present.find(([agent]) => agent === nearest) : present.length === 1 ? present[0] : undefined;
   return own && `${own[0]}:${environment[own[1]]}`;
+}
+
+/** Kiln discloses predecessors only to the thread carrying the capability issued for its launch. */
+export function callerReplacedSessions(name: string): string[] {
+  const capability = process.env.KILN_CONTINUATION;
+  if (!capability || !name.startsWith("codex:")) return [];
+  return codexReplacedSessions(name.slice("codex:".length), capability);
 }
 
 /** Sessions that can be written to: running, with a provider id their agent also knows itself by. */

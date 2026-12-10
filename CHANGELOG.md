@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Scheduled tools can verify a quota replacement.** `kiln msg whoami --json` lists the sessions Kiln replaced with the calling Codex process, so a scheduler can transfer a lease to its successor.
+
 ## [0.40.3] - 2026-12-09
 
 - **Dependencies updated.** The terminal UI library moves to 0.3.0 and Biome to its latest release.

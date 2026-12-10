@@ -41,6 +41,7 @@ import { forgetReads, readQuota } from "./quota";
 import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
 import { type Route, routeAfterLimit, routed, routeNew, signIn } from "./routing";
 import {
+  continuationDigest,
   forget,
   recordClosed,
   recordSpawn,
@@ -106,6 +107,8 @@ export type SpawnOptions = {
   tried?: string[];
   /** The generated pane and outbox name for a Claude-to-Codex handoff. */
   handoffReceipt?: string;
+  /** Set only by the quota failover launcher, never by spawn arguments. */
+  replacedSessions?: string;
   /** A Claude conversation to carry on, in the directory it was started in, instead of starting a new one. */
   resume?: { id: string; codeMode: boolean; title?: string };
 };
@@ -1009,6 +1012,7 @@ async function startSpawn(
     account: route.name,
     brief: options.prompt,
     handoffReceipt: options.handoffReceipt,
+    replacedSessions: options.replacedSessions,
     tried: options.tried?.length ? options.tried.join(",") : undefined,
   };
   // A child in its agent's sandbox cannot see the sessions, so what it sends waits in an outbox its spawn relays.
@@ -1024,6 +1028,7 @@ async function startSpawn(
 
   if (options.agent === "codex" || options.agent === "agy") {
     const agent = options.agent;
+    const capability = options.replacedSessions ? crypto.randomUUID() : "";
     // These agents name their own conversation only after they start, so the pane is named before the id is known.
     const name = `${agent}-${crypto.randomUUID()}`;
     const { env, writable, release } = outbox(name);
@@ -1047,7 +1052,7 @@ async function startSpawn(
           writable,
           options.effort,
         );
-    if (!start(name, options.dir, argv, title, false, hook, env)) {
+    if (!start(name, options.dir, argv, title, false, hook, env, undefined, { KILN_CONTINUATION: capability })) {
       release();
       throw new Error(`could not start ${agentName(agent)}: ${tmuxFailure()}`);
     }
@@ -1089,6 +1094,7 @@ async function startSpawn(
       pane: name,
       interactive,
       ...account,
+      continuationDigest: capability ? continuationDigest(capability) : undefined,
     });
     const child = `${agent}:${id}`;
     // The launch identity can relay ordinary mail even if saving the receipt authorization failed.
@@ -1440,6 +1446,7 @@ export async function moveToCodex(
       title: record?.title ?? claudeConversation(id)?.title,
       prompt: handoff.prompt,
       handoffReceipt: handoff.receipt,
+      replacedSessions: `claude:${id}`,
       interactive: true,
     },
     settings,
@@ -1546,6 +1553,16 @@ async function restartOnNextAccount(
         title: record.title,
         prompt: handoff?.prompt ?? prompt,
         handoffReceipt: receipt,
+        replacedSessions:
+          agent === "codex"
+            ? [
+                ...new Set([
+                  ...(record.replacedSessions?.split(",") ?? []),
+                  identity,
+                  ...(record.agent === "codex" && record.pid ? [`codex:${record.pid}:${record.startedAt}`] : []),
+                ]),
+              ].join(",")
+            : undefined,
         tried: switched ? undefined : tried,
         resume,
         // A child a person may be watching comes back the way it was started.
