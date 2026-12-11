@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import page from "./dashboard.html" with { type: "text" };
+import { GhShare, isRateLimit, resetFrom } from "./gh-shared";
 import { parsePort } from "./serve";
 import { sessionTitle } from "./session-list";
 import { openedPullRequests } from "./session-prs";
@@ -17,6 +18,7 @@ import {
   sessionIdentity,
   sessionParents,
 } from "./sessions";
+import { statusCacheDir } from "./status-cache";
 import { changedFiles, checkout } from "./workdir";
 
 /** How far a session's work has got, least finished first; the page sorts and colours by it. */
@@ -97,9 +99,21 @@ export type DashboardSnapshot = {
 
 type Run = (argv: string[], cwd: string) => Promise<string>;
 
+/**
+ * `gh` runs as `ghp` when it is installed: an app installation token per repository owner, which keeps
+ * these polls off the personal rate limit every other session shares, and falls back to the user's own
+ * token when that bucket is empty.
+ */
+const ghCommand = () => Bun.which("ghp") ?? "gh";
+
 /** A command's stdout; a non-zero exit or a hang past the timeout is an error. */
 async function run(argv: string[], cwd: string): Promise<string> {
-  const child = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(argv[0] === "gh" ? [ghCommand(), ...argv.slice(1)] : argv, {
+    cwd,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const timer = setTimeout(() => child.kill(), 20_000);
   try {
     const [output, problem, code] = await Promise.all([
@@ -301,17 +315,67 @@ function queueLabel(root: string): string {
   }
 }
 
+const defaultShare = () => new GhShare(join(statusCacheDir(), "gh"));
+
 type Cached<T> = { value?: T; checkedAt: number; pending: boolean };
 
 const fresh = <T>(cache: Map<string, Cached<T>>, key: string, age: number) => {
   const entry = cache.get(key);
   return entry && (entry.pending || Date.now() - entry.checkedAt < age);
 };
-const store = <T>(cache: Map<string, Cached<T>>, key: string, value: T | undefined, ok: boolean) => {
+const store = <T>(cache: Map<string, Cached<T>>, key: string, value: T | undefined, ok: boolean, at = Date.now()) => {
   const last = cache.get(key);
   // A failed lookup keeps the last answer and waits a full period before trying again.
-  cache.set(key, { value: ok ? value : last?.value, checkedAt: Date.now(), pending: false });
+  cache.set(key, { value: ok ? value : last?.value, checkedAt: at, pending: false });
 };
+
+/** How soon a lookup another process is running is looked at again. */
+const claimedRetry = 3_000;
+
+/** Which of `keys` this process may look up; the rest are answered by the shared state or left for later. */
+function plan<T>(share: GhShare | undefined, keys: readonly string[], age: number) {
+  const now = Date.now();
+  const answered = new Map<string, { value: T | undefined; at: number }>();
+  const claimed: string[] = [];
+  const releases: (() => void)[] = [];
+  let retryAt = 0;
+  const holdOff = share?.holdOffUntil() ?? 0;
+  for (const key of keys) {
+    if (!share) {
+      claimed.push(key);
+      continue;
+    }
+    const known = share.read<T>(key);
+    if (known && now - known.at < age) answered.set(key, known);
+    else if (holdOff > now) retryAt = Math.max(retryAt, holdOff);
+    else {
+      const release = share.claim(key);
+      const again = release && share.read<T>(key);
+      if (release && again && now - again.at < age) {
+        release();
+        answered.set(key, again);
+      } else if (release) {
+        claimed.push(key);
+        releases.push(release);
+      } else retryAt = Math.max(retryAt, now + claimedRetry);
+    }
+  }
+  return {
+    answered,
+    claimed,
+    retryAt,
+    release: () => {
+      for (const release of releases) release();
+    },
+  };
+}
+
+/** After a rate-limit error, every process waits until the reset GitHub reports. */
+async function holdOffAfter(share: GhShare | undefined, exec: Run, error: unknown) {
+  if (!share || !isRateLimit(error)) return;
+  const limits = await exec(["gh", "api", "rate_limit"], homedir()).catch(() => undefined);
+  share.holdOff(resetFrom(limits, Date.now()));
+}
 /** Drops entries not used since the last sweep; a lookup in flight finishes first. */
 const sweep = (cache: Map<string, Cached<unknown>>, used: Set<string>) => {
   for (const [key, entry] of cache) if (!used.has(key) && !entry.pending) cache.delete(key);
@@ -325,6 +389,8 @@ export type PullRequestOptions = {
   ghSlots?: number;
   /** The GitHub CLI is installed. */
   gh?: boolean;
+  /** Answers every kiln process on the machine shares; the default is the user's runtime directory. */
+  share?: GhShare;
 };
 
 /** One query for many pull requests by URL; GitHub answers null for one it cannot see. */
@@ -344,6 +410,8 @@ export function pullRequests({
   prAge = 60_000,
   ghSlots = 3,
   gh = Bun.which("gh") !== null,
+  // A test's own `exec` never shares answers with the real `gh` ones.
+  share = exec === run ? defaultShare() : undefined,
 }: PullRequestOptions = {}) {
   const prs = new Map<string, Cached<PullRequest | undefined>>();
   const byUrl = new Map<string, Cached<PullRequest>>();
@@ -361,53 +429,82 @@ export function pullRequests({
     while (running < ghSlots) {
       const job = queue.shift();
       if (job) {
-        running++;
-        exec(
-          [
-            "gh",
-            "pr",
-            "list",
-            "--head",
-            job.branch,
-            "--state",
-            "all",
-            "--limit",
-            "5",
-            "--json",
-            "number,url,state,isDraft,labels,statusCheckRollup,additions,deletions",
-          ],
-          job.root,
-        )
-          .then((output) => parsePullRequest(output, queueLabel(job.root)))
-          .then(
-            (pr) => store(prs, job.key, pr, true),
-            () => store(prs, job.key, undefined, false),
+        const turn = plan<PullRequest>(share, [`branch\0${job.key}`], prAge);
+        const [answer] = turn.answered.values();
+        if (answer) store(prs, job.key, answer.value, true, answer.at);
+        else if (!turn.claimed.length) store(prs, job.key, undefined, false, turn.retryAt - prAge);
+        else {
+          running++;
+          exec(
+            [
+              "gh",
+              "pr",
+              "list",
+              "--head",
+              job.branch,
+              "--state",
+              "all",
+              "--limit",
+              "5",
+              "--json",
+              "number,url,state,isDraft,labels,statusCheckRollup,additions,deletions",
+            ],
+            job.root,
           )
-          .finally(finish);
+            .then((output) => parsePullRequest(output, queueLabel(job.root)))
+            .then(
+              (pr) => {
+                share?.write(`branch\0${job.key}`, pr, Date.now());
+                store(prs, job.key, pr, true);
+              },
+              async (error) => {
+                await holdOffAfter(share, exec, error);
+                store(prs, job.key, undefined, false);
+              },
+            )
+            .finally(() => {
+              turn.release();
+              finish();
+            });
+        }
         continue;
       }
-      const batch = waiting.slice(0, batchSize);
-      if (!batch.length) return;
+      const wanted = waiting.slice(0, batchSize);
+      if (!wanted.length) return;
       waiting = waiting.slice(batchSize);
+      const turn = plan<PullRequest>(
+        share,
+        wanted.map((url) => `url\0${url}`),
+        prAge,
+      );
+      for (const url of wanted) {
+        const answer = turn.answered.get(`url\0${url}`);
+        if (answer) store(byUrl, url, answer.value, true, answer.at);
+        else if (!turn.claimed.includes(`url\0${url}`)) store(byUrl, url, undefined, false, turn.retryAt - prAge);
+      }
+      const batch = wanted.filter((url) => turn.claimed.includes(`url\0${url}`));
+      if (!batch.length) continue;
       running++;
       exec(["gh", "api", "graphql", "-f", `query=${byUrlQuery(batch)}`], homedir())
         .then(parsePullRequestsByUrl)
         .then(
           (found) => {
             // GitHub answers with the canonical URL, which may differ in case from the one asked for.
-            for (const url of batch)
-              store(
-                byUrl,
-                url,
-                found.find((pr) => pr.url.toLowerCase() === url.toLowerCase()),
-                true,
-              );
+            for (const url of batch) {
+              const pr = found.find((candidate) => candidate.url.toLowerCase() === url.toLowerCase());
+              share?.write(`url\0${url}`, pr, Date.now());
+              store(byUrl, url, pr, true);
+            }
           },
-          () => {
+          async (error) => {
+            await holdOffAfter(share, exec, error);
             for (const url of batch) store(byUrl, url, undefined, false);
           },
         )
-        .finally(finish);
+        .finally(() => {
+          turn.release();
+          finish();
+        });
     }
   };
   /** The pull request for the branch a session works on, as last looked up. */
@@ -519,19 +616,35 @@ export function dashboardData({
   const history: HistorySample[] = [];
   const mostSamples = Math.min(1440, Math.max(2, Math.ceil(historySpan / Math.max(historyAge, 1)) + 1));
   let sampledAt = 0;
-  const prs = pullRequests({ exec, ...options });
+  const share = options.share ?? (exec === run ? defaultShare() : undefined);
+  const prs = pullRequests({ exec, ...options, share });
 
   // Every open pull request you authored, looked up in the background at most once per `prAge`.
   const authored: Cached<PullRequest[]> = { checkedAt: 0, pending: false };
   const searchAuthored = () => {
     if (!prs.gh || authored.pending || Date.now() - authored.checkedAt < (options.prAge ?? 60_000)) return;
+    const turn = plan<PullRequest[]>(share, ["authored"], options.prAge ?? 60_000);
+    const answer = turn.answered.get("authored");
+    if (answer) {
+      authored.value = answer.value;
+      authored.checkedAt = answer.at;
+      return;
+    }
+    if (!turn.claimed.length) {
+      authored.checkedAt = turn.retryAt - (options.prAge ?? 60_000);
+      return;
+    }
     authored.pending = true;
     exec(["gh", "api", "graphql", "-f", `query=${authoredQuery}`], homedir())
       .then(
-        (output) => (authored.value = parseAuthoredPullRequests(output)),
-        () => {},
+        (output) => {
+          authored.value = parseAuthoredPullRequests(output);
+          share?.write("authored", authored.value, Date.now());
+        },
+        (error) => holdOffAfter(share, exec, error),
       )
       .finally(() => {
+        turn.release();
         authored.checkedAt = Date.now();
         authored.pending = false;
       });

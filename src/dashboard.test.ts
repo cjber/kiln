@@ -12,6 +12,7 @@ import {
   stageOf,
   startDashboard,
 } from "./dashboard";
+import { GhShare } from "./gh-shared";
 import type { Session } from "./sessions";
 
 const directories: string[] = [];
@@ -308,4 +309,81 @@ test("cancelled pull request lookups that have not started never run", async () 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+const branchSession = (root: string): Session => ({
+  id: root,
+  agent: "claude",
+  cwd: root,
+  startedAt: 1,
+  place: { kind: "elsewhere" },
+});
+
+function branchCheckout() {
+  const root = mkdtempSync(join(tmpdir(), "kiln-prs-"));
+  directories.push(root);
+  mkdirSync(join(root, ".git"));
+  writeFileSync(join(root, ".git", "HEAD"), "ref: refs/heads/cb/a\n");
+  return root;
+}
+
+test("kiln processes sharing a directory look a branch up once per period", async () => {
+  const root = branchCheckout();
+  const share = new GhShare(mkdtempSync(join(tmpdir(), "kiln-share-")));
+  directories.push(share.dir);
+  const calls: string[][] = [];
+  const exec = async (argv: string[]) => {
+    calls.push(argv);
+    return JSON.stringify([pr("OPEN", [run("ci", "SUCCESS")])]);
+  };
+  const first = pullRequests({ gh: true, exec, share });
+  const second = pullRequests({ gh: true, exec, share });
+  first.of(branchSession(root));
+  await Bun.sleep(20);
+  expect(second.of(branchSession(root))[0]?.number).toBe(7);
+  expect(calls.filter((argv) => argv[1] === "pr")).toHaveLength(1);
+});
+
+test("a process waits while another holds the lookup", async () => {
+  const root = branchCheckout();
+  const share = new GhShare(mkdtempSync(join(tmpdir(), "kiln-share-")));
+  directories.push(share.dir);
+  const calls: string[][] = [];
+  const exec = async (argv: string[]) => {
+    calls.push(argv);
+    return "[]";
+  };
+  const first = pullRequests({ gh: true, exec, share });
+  first.of(branchSession(root));
+  // Both ask in the same tick: the second finds the claim taken and runs no `gh`.
+  const second = pullRequests({ gh: true, exec, share });
+  second.of(branchSession(root));
+  await Bun.sleep(20);
+  expect(calls.filter((argv) => argv[1] === "pr")).toHaveLength(1);
+});
+
+test("a rate-limit error holds every process off until the reset GitHub reports", async () => {
+  const root = branchCheckout();
+  const share = new GhShare(mkdtempSync(join(tmpdir(), "kiln-share-")));
+  directories.push(share.dir);
+  const reset = Math.floor(Date.now() / 1000) + 3600;
+  const calls: string[][] = [];
+  const exec = async (argv: string[]) => {
+    calls.push(argv);
+    if (argv[2] === "rate_limit")
+      return JSON.stringify({ resources: { core: { remaining: 0, reset }, graphql: { remaining: 9, reset: 1 } } });
+    throw new Error("API rate limit exceeded for user");
+  };
+  const first = pullRequests({ gh: true, exec, share, prAge: 10 });
+  first.of(branchSession(root));
+  await Bun.sleep(30);
+  expect(share.holdOffUntil()).toBe(reset * 1000);
+  const looked = calls.length;
+  // Another process, and this one after its period, make no further calls.
+  const second = pullRequests({ gh: true, exec, share, prAge: 10 });
+  second.of(branchSession(root));
+  await Bun.sleep(30);
+  first.of(branchSession(root));
+  await Bun.sleep(30);
+  expect(calls).toHaveLength(looked);
 });
