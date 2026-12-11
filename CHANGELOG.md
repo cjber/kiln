@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.40.4] - 2026-12-11
+
+- **Fewer desktop notifications.** A notification fires only when a top-level session goes from working to needs input, ready or completed. A turn that ends into background work or a running subagent waits until the row is ready, and usage limit and allowance notices stay in the list footer and phone pushes rather than the desktop. The `kiln.usage` notification category is gone.
+
 ## [0.40.3] - 2026-12-09
 
 - **Dependencies updated.** The terminal UI library moves to 0.3.0 and Biome to its latest release.

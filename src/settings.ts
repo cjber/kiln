@@ -27,7 +27,7 @@ export type Settings = {
   remoteControl: boolean;
   /** Include read-only Codex Cloud tasks. */
   cloud: boolean;
-  /** Native desktop notifications when an observed turn reaches idle. */
+  /** Native desktop notifications when a top-level session turns from working to needs input, ready or completed. */
   notifications: boolean;
   /** Opt into Claude Code's internal cloud-listing API using its existing login. */
   claudeCloud: boolean;
