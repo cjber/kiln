@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
+import { failOverLimited } from "./account-failover";
 import { accountDisabled } from "./accounts";
 import { accountRows } from "./accounts-cli";
 import { autopilot } from "./autopilot";
@@ -24,7 +24,7 @@ import {
   reportOrphan,
   route,
 } from "./messages";
-import { nativeNotifications, notify } from "./notifications";
+import { nativeNotifications } from "./notifications";
 import { opencodeLinks, opencodeToken, servedOpencodeOrigin } from "./opencode-web";
 import { orphanedChildren } from "./orphans";
 import type { Pairing } from "./pairing";
@@ -793,22 +793,13 @@ export function startServer({
       if (!nativeStale) {
         flushInBackground(sessions);
         const current = settings();
-        void failOverLimited(sessions, current).then(
-          (events) => {
-            if (current.notifications)
-              for (const event of events) notify("kiln.usage", "Claude usage limit", failoverNotice(event));
-          },
-          () => {},
-        );
-        if ((current.notifications || pushing()) && Date.now() - quotaReadAt >= quotaInterval) {
+        void failOverLimited(sessions, current).catch(() => {});
+        if (pushing() && Date.now() - quotaReadAt >= quotaInterval) {
           const readAt = Date.now();
           quotaReadAt = readAt;
           void quota(readAt, current.accounts, current.agents.agy)
             .then((read) => {
               const usable = read.filter((account) => !accountDisabled(current, account.agent, account.name));
-              if (current.notifications)
-                for (const account of availableAgain(usable))
-                  notify("kiln.usage", "Usage limit reset", `${account} has allowance again`);
               pushAvailable(usable, readAt);
             })
             // A read that failed, or a pairing closed under it, leaves the last comparison standing.

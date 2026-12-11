@@ -7,7 +7,7 @@ import { agentColor, createEditsView } from "./edits-view";
 import { closeSession, createSession, type Outcome, openSession, sessionAction } from "./launcher";
 import { post } from "./mailbox";
 import { flushInBackground, reachable, route, terminal } from "./messages";
-import { nativeNotifications, notify } from "./notifications";
+import { nativeNotifications } from "./notifications";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
 import { type DetailPart, newestFirst, sessionDetail } from "./session-detail";
 import {
@@ -264,7 +264,6 @@ export function createApp({
             if (loadSessions) return;
             for (const account of availableAgain(usable)) {
               setNotice(`${account} has allowance again`);
-              if (routing.notifications) notify("kiln.usage", "Usage limit reset", `${account} has allowance again`);
             }
           },
           () => {},
@@ -312,7 +311,6 @@ export function createApp({
           (events) => {
             for (const event of events) {
               setNotice(failoverNotice(event));
-              if (settings.notifications) notify("kiln.usage", "Claude usage limit", failoverNotice(event));
             }
           },
           () => {},
