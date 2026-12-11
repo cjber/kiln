@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.40.5] - 2026-12-11
+
 - **Pull request lookups no longer drain your GitHub rate limit.** Every kiln process on the machine shares one set of answers, so a branch or pull request is looked up once per minute in total instead of once per process. Lookups run through `ghp` when it is installed, and stop for every process after a rate-limit error until the reset time GitHub reports.
 
 ## [0.40.4] - 2026-12-11
