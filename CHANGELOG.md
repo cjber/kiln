@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Pull request lookups no longer drain your GitHub rate limit.** Every kiln process on the machine shares one set of answers, so a branch or pull request is looked up once per minute in total instead of once per process. Lookups run through `ghp` when it is installed, and stop for every process after a rate-limit error until the reset time GitHub reports.
+
 ## [0.40.4] - 2026-12-11
 
 - **Fewer desktop notifications.** A notification fires only when a top-level session goes from working to needs input, ready or completed. A turn that ends into background work or a running subagent waits until the row is ready, and usage limit and allowance notices stay in the list footer and phone pushes rather than the desktop. The `kiln.usage` notification category is gone.
