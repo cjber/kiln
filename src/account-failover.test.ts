@@ -7,7 +7,7 @@ import type { QuotaAccount } from "./quota";
 import * as savedSessions from "./saved-sessions";
 import type { Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
-import { moveClaude, moveToCodex } from "./spawn";
+import { moveClaude, moveToProvider } from "./spawn";
 import { spentUntil } from "./spent";
 import { exists, respawn, start } from "./tmux";
 import { killServer } from "./tmux-server";
@@ -129,7 +129,11 @@ test("a session no account can take is reported once and left in its pane", asyn
     limited: { resetsAt: now + 60_000, at: now },
     place: { kind: "kiln", name: "claude-none" },
   };
-  const settings: Settings = { ...defaults, accounts: [{ agent: "claude", name: "two", home: join(root, "two") }] };
+  const settings: Settings = {
+    ...defaults,
+    agents: { ...defaults.agents, codex: [process.execPath], muse: [], opencode: [], agy: [] },
+    accounts: [{ agent: "claude", name: "two", home: join(root, "two") }],
+  };
   const full = async (agent: string): Promise<never> => {
     throw new Error(`every ${agent} account is at its limit`);
   };
@@ -141,7 +145,7 @@ test("a session no account can take is reported once and left in its pane", asyn
   const dir = join(root, "stuck-claims");
   const events = await failOverLimited([session], settings, now, dir, full, move, () => now);
   expect(events.map(failoverNotice)).toEqual([
-    "stuck reached its usage limit: every claude account is at its limit. Codex fallback unavailable: every codex account is at its limit",
+    "stuck reached its usage limit: every claude account is at its limit. codex fallback unavailable: every codex account is at its limit",
   ]);
   expect(await failOverLimited([session], settings, now, dir, full, move, () => now)).toEqual([]);
   // An account that opens later takes it on the next look.
@@ -290,10 +294,12 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
   const dir = join(root, "codex-claims");
   const failover = (settings: Settings, claims = dir) =>
     failOverLimited([session], settings, now, claims, route, move, () => now, undefined, undefined, moveCodex);
-  expect((await failover(defaults)).map(failoverNotice)).toEqual([
+  expect(
+    (await failover({ ...defaults, agents: { ...defaults.agents, codex: [process.execPath] } })).map(failoverNotice),
+  ).toEqual([
     `task reached its usage limit. Codex handoff started on account default as codex:child. Continuation unconfirmed. Check the first acknowledgment for this handoff with kiln msg handoff ${receipt}`,
   ]);
-  expect(await failover(defaults)).toEqual([]);
+  expect(await failover({ ...defaults, agents: { ...defaults.agents, codex: [process.execPath] } })).toEqual([]);
   expect(attempts.slice(0, 2)).toEqual(["claude", "codex"]);
   attempts.length = 0;
   expect(
@@ -341,9 +347,9 @@ test.each([true, false])(
     };
     const store = registered ? undefined : spyOn(savedSessions, "recordSpawn").mockReturnValue(false);
     const spawn = spyOn(Bun, "spawn");
-    let launch: Awaited<ReturnType<typeof moveToCodex>>;
+    let launch: Awaited<ReturnType<typeof moveToProvider>>;
     try {
-      launch = await moveToCodex(name, id, root, { env: {} }, settings);
+      launch = await moveToProvider("codex", name, id, root, { env: {} }, settings);
       const watch = spawn.mock.calls.find(([command]) => Array.isArray(command) && command.includes("watch"))?.[0];
       expect(watch?.slice(-6)).toEqual([
         "msg",
@@ -372,3 +378,53 @@ test.each([true, false])(
     expect(exists(name)).toBe(true);
   },
 );
+
+test("a watched Claude refusal starts one interactive Muse handoff when Claude and Codex are full", async () => {
+  const id = crypto.randomUUID();
+  const successor = crypto.randomUUID();
+  const name = `claude-${id}`;
+  const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
+  mkdirSync(project, { recursive: true });
+  const transcript = join(project, `${id}.jsonl`);
+  writeFileSync(transcript, "");
+  const logs = join(root, "muse", "sessions", "2026", "12", "01", successor);
+  mkdirSync(logs, { recursive: true });
+  const received = join(root, "muse-prompt");
+  const fake = join(root, "fake-muse");
+  writeFileSync(
+    fake,
+    ["#!/bin/sh", 'exec 3>"$1"', "shift", 'out="$1"; shift', 'printf "%s\\n" "$@" > "$out"', "exec sleep 30"].join(
+      "\n",
+    ),
+    { mode: 0o755 },
+  );
+  const now = Date.now();
+  const session: Session = {
+    agent: "claude",
+    id,
+    title: "task",
+    account: "default",
+    cwd: root,
+    startedAt: now,
+    limited: { resetsAt: now + 60_000, at: now },
+    place: { kind: "kiln", name },
+  };
+  const settings = {
+    ...defaults,
+    agents: { ...defaults.agents, codex: [process.execPath], muse: [fake, join(logs, "session.jsonl"), received] },
+  };
+  const route = async (agent: string) => {
+    if (agent !== "muse") throw new Error(`${agent} is full`);
+    return { env: {} };
+  };
+  expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+  const check = () => failOverLimited([session], settings, now, join(root, "muse-claims"), route, undefined, () => now);
+  expect((await check()).map(failoverNotice)).toEqual([
+    `task reached its usage limit. Muse handoff started on account default as muse:${successor}. Continuation unconfirmed.`,
+  ]);
+  expect(await check()).toEqual([]);
+  const prompt = readFileSync(received, "utf8");
+  expect(prompt).toStartWith("--\n");
+  expect(prompt).toContain(transcript);
+  expect(prompt).not.toContain("@handoff:");
+});

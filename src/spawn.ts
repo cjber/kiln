@@ -33,13 +33,13 @@ import {
   release as releaseMessage,
 } from "./mailbox";
 import { findRecipient, flush, route as messageRoute, reachable, spawnReportSender } from "./messages";
-import { afterMuseWord } from "./muse";
+import { afterMuseWord, museConversationId } from "./muse";
 import { codexThreadId } from "./native-sessions";
 import { newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { forgetReads, readQuota } from "./quota";
 import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
-import { type Route, routeAfterLimit, routed, routeNew, signIn } from "./routing";
+import { fallbackAgents, type Route, routeAfterLimit, routed, routeForStart, routeNew, signIn } from "./routing";
 import {
   continuationDigest,
   forget,
@@ -239,15 +239,17 @@ export async function spawnRemoteAgent(
     { timeout: 120_000 },
   );
   const value: unknown = JSON.parse(output);
+  const name = value && typeof value === "object" && "name" in value ? value.name : undefined;
+  const allowed =
+    options.agent === "claude" && !options.resume && options.account === undefined
+      ? [options.agent, ...fallbackAgents]
+      : [options.agent];
   if (
-    typeof value !== "object" ||
-    value === null ||
-    !("name" in value) ||
-    typeof value.name !== "string" ||
-    !value.name.startsWith(`${options.agent}:`)
+    typeof name !== "string" ||
+    !allowed.some((agent) => name.startsWith(`${agent}:`) && name.length > agent.length + 1)
   )
     throw new Error("remote kiln returned no child session name");
-  return remoteIdentity(remote.name, value.name);
+  return remoteIdentity(remote.name, name);
 }
 
 /** Each agent's own flag for a reasoning effort; OpenCode takes none, so {@link spawnOptions} refuses it there. */
@@ -986,7 +988,15 @@ function watchInBackground(name: string, child: string, parent: string, run = ""
 
 /** Start a headless agent in kiln's tmux server and record the calling agent, if any, as its parent. Returns its kiln id. */
 export async function spawnAgent(options: SpawnOptions, parent?: string): Promise<string> {
-  return (await startSpawn(options, loadSettings(), parent)).child;
+  const settings = loadSettings();
+  if (options.resume) return (await startSpawn(options, settings, parent)).child;
+  const { agent, route } = await routeForStart(options.agent, settings, {
+    cwd: options.dir,
+    requested: options.account,
+    model: options.model,
+  });
+  const selected = agent === options.agent ? options : { ...options, agent, model: undefined, effort: undefined };
+  return (await startSpawn(selected, settings, parent, route)).child;
 }
 
 async function startSpawn(
@@ -1026,7 +1036,7 @@ async function startSpawn(
     };
   };
 
-  if (options.agent === "codex" || options.agent === "agy") {
+  if (options.agent === "codex" || options.agent === "agy" || (options.agent === "muse" && options.interactive)) {
     const agent = options.agent;
     const capability = options.replacedSessions ? crypto.randomUUID() : "";
     // These agents name their own conversation only after they start, so the pane is named before the id is known.
@@ -1034,11 +1044,11 @@ async function startSpawn(
     const { env, writable, release } = outbox(name);
     // The exit hook names the pane; the record made below supplies the id once the thread exists.
     const hook = exitHook(exitReporter("exit", name, "", parent ?? ""));
-    const interactive = agent === "codex" && options.interactive;
+    const interactive = options.interactive;
     const argv = interactive
       ? [
           ...command,
-          ...writable.flatMap((directory) => ["--add-dir", directory]),
+          ...(agent === "codex" ? writable.flatMap((directory) => ["--add-dir", directory]) : []),
           ...promptArguments(agent, options.prompt),
         ]
       : headlessCommand(
@@ -1058,7 +1068,10 @@ async function startSpawn(
     }
     const pid = await panePid(name);
     const thread = pid
-      ? await spawnedConversation(pid, agent === "codex" ? codexThreadId : agyConversationId)
+      ? await spawnedConversation(
+          pid,
+          { codex: codexThreadId, agy: agyConversationId, muse: museConversationId }[agent],
+        )
       : undefined;
     // A run that failed before starting its thread never read the prompt, so the spawn fails with its reason rather than
     // printing an id for a child that is already gone. Nothing is recorded yet, so its exit hook reports nothing.
@@ -1409,26 +1422,29 @@ export async function moveClaude(
   return true;
 }
 
-/** Give Codex the Claude transcript as context for a fresh conversation. */
-function codexHandoff(id: string, cwd: string, prompt?: string) {
+/** Give the successor the Claude transcript as context for a fresh conversation. */
+function claudeHandoff(agent: Agent, id: string, cwd: string, prompt?: string) {
   const transcript = findClaudeTranscript(id, cwd);
   if (!prompt && !transcript) return undefined;
-  const receipt = `@handoff:codex-${crypto.randomUUID()}`;
+  const receipt = agent === "codex" ? `@handoff:codex-${crypto.randomUUID()}` : undefined;
   const brief = [
     prompt,
     "The Claude session reached its usage limit. Continue all unfinished work from the existing state.",
     transcript &&
       `Read the full Claude transcript in sections, including later user instructions and child reports: ${transcript}`,
     "Reconstruct the outstanding scope, including child work, current blockers, and next checks. Restore the persistent goal if the harness supports it.",
-    `Acknowledge the outstanding scope in your first progress update. Pass the full outstanding scope and your first concrete next action on stdin to \`kiln msg send ${receipt} -\`, then continue the work.`,
+    receipt
+      ? `Acknowledge the outstanding scope in your first progress update. Pass the full outstanding scope and your first concrete next action on stdin to \`kiln msg send ${receipt} -\`, then continue the work.`
+      : "State the outstanding scope and your first concrete next action, then continue the work.",
   ]
     .filter(Boolean)
     .join("\n\n");
   return { receipt, prompt: brief };
 }
 
-/** Start Codex in its own pane and return the launch and any registered receipt. */
-export async function moveToCodex(
+/** Start the successor in its own pane with the source conversation. */
+export async function moveToProvider(
+  agent: Agent,
   name: string,
   id: string,
   cwd: string,
@@ -1437,16 +1453,16 @@ export async function moveToCodex(
 ): Promise<{ child: string; receipt?: string } | undefined> {
   if (!exists(name) || ended(name)) return undefined;
   const record = spawnRecord(name);
-  const handoff = codexHandoff(id, cwd, record?.brief);
+  const handoff = claudeHandoff(agent, id, cwd, record?.brief);
   if (!handoff) return undefined;
   const launch = await startSpawn(
     {
-      agent: "codex",
+      agent,
       dir: cwd,
       title: record?.title ?? claudeConversation(id)?.title,
       prompt: handoff.prompt,
       handoffReceipt: handoff.receipt,
-      replacedSessions: `claude:${id}`,
+      replacedSessions: agent === "codex" ? `claude:${id}` : undefined,
       interactive: true,
     },
     settings,
@@ -1458,7 +1474,7 @@ export async function moveToCodex(
       post(
         spawnReportSender(`claude:${id}`),
         record.parent,
-        `Child claude:${id} reached its usage limit. Codex handoff started as ${launch.child}. Continuation unconfirmed. ${handoffReceiptNotice(launch.receipt)}`,
+        `Child claude:${id} reached its usage limit. ${agentName(agent)} handoff started as ${launch.child}. Continuation unconfirmed.${agent === "codex" ? ` ${handoffReceiptNotice(launch.receipt)}` : ""}`,
       );
       await flush([]);
     } catch {
@@ -1544,7 +1560,7 @@ async function restartOnNextAccount(
       ? { id: record.id, codeMode: conversation.codeMode, title: conversation.title }
       : undefined;
     const prompt = promptFor(resume !== undefined);
-    const handoff = switched ? codexHandoff(record.id, record.cwd, prompt) : undefined;
+    const handoff = switched ? claudeHandoff(agent, record.id, record.cwd, prompt) : undefined;
     const receipt = handoff?.receipt ?? record.handoffReceipt;
     const launch = await startSpawn(
       {

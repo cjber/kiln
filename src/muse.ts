@@ -195,7 +195,7 @@ function hasTerminal(pid: number): boolean {
 }
 
 /** The session id in the path of a session log a process holds open, if it holds one. */
-function openLogId(pid: number): string | undefined {
+export function museConversationId(pid: number): string | undefined {
   try {
     for (const fd of readdirSync(`/proc/${pid}/fd`)) {
       try {
@@ -246,7 +246,7 @@ export async function museProcesses(): Promise<MuseProcess[]> {
     }
     const startedAt = processStartedAt(pid);
     if (startedAt === undefined) continue;
-    candidates.push({ pid, args, cwd, startedAt, terminal: hasTerminal(pid), logId: openLogId(pid) });
+    candidates.push({ pid, args, cwd, startedAt, terminal: hasTerminal(pid), logId: museConversationId(pid) });
   }
   if (!candidates.length) return [];
   const registry = registryByPid(join(museDataHome(), "runtime", "muse", "sessions"));

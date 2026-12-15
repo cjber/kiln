@@ -15,9 +15,11 @@ import {
   startFromPhone,
 } from "./launcher";
 import { resumedCodexThread } from "./native-sessions";
+import * as quota from "./quota";
 import { restartStopped } from "./saved-sessions";
 import type { Session } from "./sessions";
 import { defaults } from "./settings";
+import * as tmux from "./tmux";
 import { kill, kiln, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
@@ -28,6 +30,53 @@ function agentLine(command: string[] = []): string | undefined {
   rmSync(file);
   return line;
 }
+
+test("fresh Claude starts launch the provider with quota and a phone keeps its prompt", async () => {
+  const windows = (percent: number) => [{ label: "wk", percent }];
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([
+    { agent: "claude", windows: windows(100), source: "claude-usage" },
+    { agent: "codex", windows: windows(10), source: "codex-daemon" },
+    { agent: "muse", windows: windows(10), source: "muse-usage" },
+  ]);
+  const which = spyOn(Bun, "which").mockReturnValue("/usr/bin/codex");
+  const pane = spyOn(tmux, "start").mockReturnValue(true);
+  const remote = spyOn(Bun, "spawn").mockImplementation((() => ({
+    stderr: new Response("").body,
+    exited: Promise.resolve(0),
+  })) as unknown as typeof Bun.spawn);
+  try {
+    const settings = { ...defaults, remoteControl: false, zoxide: false };
+    const cwd = process.cwd();
+    expect(await createSession("claude", cwd, settings)).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^codex-/),
+    });
+    expect(await startFromPhone("claude", cwd, "continue this task", settings)).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^codex-/),
+    });
+    expect(pane.mock.calls.at(-1)?.slice(1, 4)).toEqual([
+      cwd,
+      [...settings.agents.codex, "--", "continue this task"],
+      `codex · ${cwd}`,
+    ]);
+    expect(remote.mock.calls).toHaveLength(1);
+    expect(remote.mock.calls[0]?.[0]).toEqual(["codex", "remote-control", "start"]);
+
+    usage.mockResolvedValue([
+      { agent: "claude", windows: windows(100), source: "claude-usage" },
+      { agent: "codex", windows: windows(100), source: "codex-daemon" },
+      { agent: "muse", windows: windows(10), source: "muse-usage" },
+    ]);
+    expect(await startFromPhone("claude", cwd, "continue this task", settings)).toHaveProperty("kind", "notice");
+    expect(pane).toHaveBeenCalledTimes(2);
+  } finally {
+    remote.mockRestore();
+    pane.mockRestore();
+    which.mockRestore();
+    usage.mockRestore();
+  }
+});
 
 test("only kiln-owned sessions can be closed", () => {
   const session: Session = {

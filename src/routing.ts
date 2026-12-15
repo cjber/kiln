@@ -7,10 +7,14 @@ import {
   prepareHome,
   type Routing,
 } from "./accounts";
+import { agyGroup } from "./agy-usage";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import type { Agent } from "./sessions";
 
+class AccountsAtLimit extends Error {}
+
 /** Which account a new run uses: the environment that pins it (`unset` is a variable it must not inherit), and its name for display. */
+
 export type Route = { name?: string; env: Record<string, string>; unset?: string };
 
 /** `argv` run without the variable the route takes away. tmux can only add to a pane's environment, so `env` removes it. */
@@ -100,8 +104,9 @@ export function chooseRoute(
       .map((account) => `${account.name ?? defaultAccount}: ${describeLimit(account, now)}`)
       .join("; ");
     const reason = details ? ` (${details})` : "";
-    if (spent.length === usable.length) throw new Error(`every ${agent} account is at its limit${soonest}${reason}`);
-    throw new Error(`every other ${agent} account is at its limit${soonest}${reason}`);
+    if (spent.length === usable.length)
+      throw new AccountsAtLimit(`every ${agent} account is at its limit${soonest}${reason}`);
+    throw new AccountsAtLimit(`every other ${agent} account is at its limit${soonest}${reason}`);
   }
   return routeFor(best, configured);
 }
@@ -114,7 +119,14 @@ export function chooseRoute(
 export async function routeNew(
   agent: Agent,
   settings: Routing,
-  options: { requested?: string; skip?: readonly string[]; now?: number; cwd?: string; model?: string } = {},
+  options: {
+    requested?: string;
+    skip?: readonly string[];
+    now?: number;
+    cwd?: string;
+    model?: string;
+    fallback?: boolean;
+  } = {},
 ): Promise<Route> {
   const { skip = [], now = Date.now() } = options;
   if (agent === "pi") {
@@ -132,6 +144,7 @@ export async function routeNew(
     const agyCommand = agy && [...agy, ...(agent === "agy" && options.model ? ["--model", options.model] : [])];
     quota = await readQuota(now, settings.accounts, agyCommand);
   } catch {
+    if (options.fallback) throw new Error(`could not read ${agent} allowance`);
     if (requested !== undefined) throw new Error(`could not read ${agent} accounts to find ${requested}`);
     return { env: {} };
   }
@@ -139,32 +152,85 @@ export async function routeNew(
     accountDisabled(settings, account.agent, account.name) ? { ...account, disabled: true } : account,
   );
   try {
-    return chooseRoute(agent, marked, settings.accounts, now, requested, skip);
+    const eligible = options.fallback
+      ? marked.filter(
+          (account) =>
+            account.agent === agent &&
+            account.windows.length > 0 &&
+            (agent !== "agy" ||
+              (account.agyGroup === "gemini" && account.windows.some((window) => agyGroup(window.label) === "gemini"))),
+        )
+      : marked;
+    if (!eligible.length && options.fallback) throw new Error(`no ${agent} account has confirmed allowance`);
+    return chooseRoute(agent, eligible, settings.accounts, now, requested, skip);
   } catch (error) {
     if (pin && error instanceof Error) throw new Error(`${error.message} (${pin.dir} is pinned to it)`);
     throw error;
   }
 }
 
-/** Keep Claude conversations on Claude while another account can take them. */
+type ProviderSettings = Routing & { agents?: Partial<Record<Agent, readonly string[]>> };
+type Selection = { agent: Agent; route: Route };
+type StartOptions = { cwd: string; requested?: string; model?: string; now?: number; fallbacks?: readonly Agent[] };
+
+// OpenCode can run any provider configured for the project. Its Go quota does not identify which one will run.
+export const fallbackAgents = ["codex", "muse", "agy"] as const;
+
+async function fallbackRoute(
+  settings: ProviderSettings,
+  options: StartOptions,
+  route: typeof routeNew,
+  cause: unknown,
+): Promise<Selection> {
+  const reasons = [cause instanceof Error ? cause.message : String(cause)];
+  for (const agent of fallbackAgents) {
+    if (options.fallbacks && !options.fallbacks.includes(agent)) continue;
+    const command = settings.agents?.[agent] ?? [agent];
+    if (!command[0]) continue;
+    try {
+      if (!Bun.which(command[0], { cwd: options.cwd })) throw new Error(`command unavailable: ${command[0]}`);
+      return { agent, route: await route(agent, settings, { now: options.now, cwd: options.cwd, fallback: true }) };
+    } catch (error) {
+      reasons.push(`${agent} fallback unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw new Error(reasons.join(". "));
+}
+
+/** A new Claude task can change providers before its first turn when its account pool is exhausted. */
+export async function routeForStart(
+  agent: Agent,
+  settings: ProviderSettings,
+  options: StartOptions,
+  route = routeNew,
+): Promise<Selection> {
+  try {
+    return { agent, route: await route(agent, settings, options) };
+  } catch (error) {
+    if (
+      !(error instanceof AccountsAtLimit) ||
+      agent !== "claude" ||
+      options.requested !== undefined ||
+      pinFor(settings, agent, options.cwd)
+    )
+      throw error;
+    return fallbackRoute(settings, options, route, error);
+  }
+}
+
+/** Keep a refused Claude conversation on Claude while another account can take it. */
 export async function routeAfterLimit(
   agent: Agent,
-  settings: Routing,
-  options: { skip: readonly string[]; now: number; cwd: string },
+  settings: ProviderSettings,
+  options: { skip: readonly string[]; now: number; cwd: string; fallbacks?: readonly Agent[] },
   route = routeNew,
-): Promise<{ agent: Agent; route: Route }> {
+): Promise<Selection> {
   try {
     const next = await route(agent, settings, options);
     if (!options.skip.includes(next.name ?? defaultAccount)) return { agent, route: next };
     throw new Error(`no other ${agent} account is available`);
   } catch (error) {
     if (agent !== "claude" || pinFor(settings, agent, options.cwd)) throw error;
-    try {
-      return { agent: "codex", route: await route("codex", settings, { now: options.now, cwd: options.cwd }) };
-    } catch (codexError) {
-      throw new Error(
-        `${String(error instanceof Error ? error.message : error)}. Codex fallback unavailable: ${codexError instanceof Error ? codexError.message : String(codexError)}`,
-      );
-    }
+    return fallbackRoute(settings, options, route, error);
   }
 }

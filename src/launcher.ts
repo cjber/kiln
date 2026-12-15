@@ -12,7 +12,7 @@ import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
-import { type Route, routed, routeNew } from "./routing";
+import { type Route, routed, routeForStart, routeNew } from "./routing";
 import { forget, restoreRow, savedRow } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
 import { type Agent, agentName, agents, listSessions, type Session } from "./sessions";
@@ -437,7 +437,7 @@ async function resumeRoute(agent: Agent, cwd: string, settings: Settings): Promi
   }
 }
 
-/** A new session on the account with the most headroom; one whose every account is at its limit is not started. */
+/** Start a new conversation on the account selected for this directory. */
 export async function createSession(agent: Agent, cwd: string, settings: Settings): Promise<Outcome> {
   return startSession(agent, cwd, settings);
 }
@@ -463,7 +463,6 @@ async function startSession(
   { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean } = {},
   local = false,
 ): Promise<Outcome> {
-  const title = `${agent} · ${cwd}`;
   try {
     const target = local ? undefined : remoteDirectory(settings, cwd);
     if (target) {
@@ -483,18 +482,22 @@ async function startSession(
       const terminal = returnedTerminal(output);
       return phone
         ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
-        : attachRemote(target.remote, ["--pane", terminal], terminal, title);
+        : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
     }
-    const route = await routeNew(agent, settings, { cwd, requested: account });
+    const next = await routeForStart(agent, settings, {
+      cwd,
+      requested: account,
+      ...(phone ? { fallbacks: ["codex" as const] } : {}),
+    });
     return launch(
-      agent,
+      next.agent,
       cwd,
       phone ? { ...settings, remoteControl: true } : settings,
-      title,
+      `${next.agent} · ${cwd}`,
       undefined,
       prompt,
       false,
-      route,
+      next.route,
     );
   } catch (error) {
     return notice(error instanceof Error ? error.message : "Could not choose an account");
