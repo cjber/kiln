@@ -1001,6 +1001,9 @@ function watchInBackground(name: string, child: string, parent: string, run = ""
   }
 }
 
+/** A launched provider exited or lost its identity before Kiln could establish what it did. */
+export class ProviderLaunchUnconfirmed extends Error {}
+
 /** Start a headless agent in kiln's tmux server and record the calling agent, if any, as its parent. Returns its kiln id. */
 export async function spawnAgent(options: SpawnOptions, parent?: string): Promise<string> {
   const settings = loadSettings();
@@ -1106,8 +1109,7 @@ async function startSpawn(
           { codex: codexThreadId, agy: agyConversationId, muse: museConversationId }[agent],
         )
       : undefined;
-    // A run that failed before starting its thread never read the prompt, so the spawn fails with its reason rather than
-    // printing an id for a child that is already gone. Nothing is recorded yet, so its exit hook reports nothing.
+    // A short turn can finish between two identity reads. The exit status alone cannot establish what ran.
     const failed = thread ? undefined : await settledExit(name, pid);
     // A finished agy run that exited cleanly before its conversation was seen still answered; its exit report says so.
     if (failed && (agent === "codex" || failed.status !== 0)) {
@@ -1115,15 +1117,14 @@ async function startSpawn(
       release();
       if (agent === "codex") clearMountPoints(gitGrant(options.dir).metadata);
       const reason = failed.output.trim();
-      const Failure = failed.status > 0 ? ProviderStartFailed : Error;
-      throw new Failure(
-        `${agentName(agent)} exited with status ${failed.status} before it started${reason ? `:\n${reason}` : ""}`,
+      throw new ProviderLaunchUnconfirmed(
+        `${agentName(agent)} exited with status ${failed.status} before Kiln identified its conversation${reason ? `:\n${reason}` : ""}`,
       );
     }
     if (!pid) {
       kill(name);
       release();
-      throw new Error(`could not find the ${agentName(agent)} process kiln started`);
+      throw new ProviderLaunchUnconfirmed(`could not find the ${agentName(agent)} process kiln started`);
     }
     const startedAt = processStartedAt(pid) ?? Date.now();
     // The thread id names the rollout, which stays readable after the process exits. A run that hangs before starting

@@ -10,7 +10,14 @@ import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./
 import { routeAfterLimit, routeNew, withProviderFallback } from "./routing";
 import { type Agent, agentName, type Session } from "./sessions";
 import type { Settings } from "./settings";
-import { claudeRefusedAt, handoffReceiptNotice, headlessSpawn, moveClaude, moveToProvider } from "./spawn";
+import {
+  claudeRefusedAt,
+  handoffReceiptNotice,
+  headlessSpawn,
+  moveClaude,
+  moveToProvider,
+  ProviderLaunchUnconfirmed,
+} from "./spawn";
 import { recordSpent } from "./spent";
 import { paneState } from "./tmux";
 
@@ -20,6 +27,7 @@ export type Failover =
   | { kind: "handoff-started"; agent: Agent; session: Session; to: string; child: string; receipt?: string }
   /** No other account could take it; `reason` says when one has allowance again. */
   | { kind: "stuck"; session: Session; reason: string }
+  | { kind: "unconfirmed"; session: Session; agent: Agent }
   | { kind: "failed"; session: Session; to: string; agent: Agent };
 
 const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "failover");
@@ -158,7 +166,11 @@ export async function failOverLimited(
             },
             route,
           )
-      ).catch(() => false);
+      ).catch((error: unknown) => (error instanceof ProviderLaunchUnconfirmed ? error : false));
+      if (moved instanceof ProviderLaunchUnconfirmed) {
+        events.push({ kind: "unconfirmed", session, agent: next.agent });
+        continue;
+      }
       const to = next.route.name ?? defaultAccount;
       if (typeof moved === "object") events.push({ kind: "handoff-started", agent: next.agent, session, to, ...moved });
       else if (moved) events.push({ kind: "moved", session, to });
@@ -185,6 +197,8 @@ export function failoverNotice(event: Failover): string {
       return `${title} reached its ${limit}. ${agentName(event.agent)} handoff started on account ${event.to} as ${event.child}. Continuation unconfirmed.${event.agent === "codex" ? ` ${handoffReceiptNotice(event.receipt)}` : ""}`;
     case "stuck":
       return `${title} reached its ${limit}${event.reason ? `: ${event.reason}` : ""}`;
+    case "unconfirmed":
+      return `${title} reached its ${limit}. Kiln could not confirm what ${agentName(event.agent)} ran. Check the provider history before resuming.`;
     case "failed": {
       const destination = `${agentName(event.agent)} account ${event.to}`;
       return `${title} reached its ${limit} and could not be restarted on ${destination}`;

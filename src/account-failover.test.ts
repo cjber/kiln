@@ -428,6 +428,7 @@ test.each([
   ["muse", "full"],
   ["muse", "failed before start"],
   ["agy", "full"],
+  ["muse", "exited during discovery"],
 ] as const)("a watched refusal starts one interactive %s handoff when Codex is %s", async (provider, codex) => {
   const id = crypto.randomUUID();
   const successor = crypto.randomUUID();
@@ -463,23 +464,33 @@ test.each([
     limited: { resetsAt: now + 60_000, at: now },
     place: { kind: "kiln", name },
   };
+  const codexCommand = join(root, `codex-${id}`);
+  const actions = join(root, `actions-${id}`);
+  writeFileSync(codexCommand, '#!/bin/sh\nprintf "action\\n" >> "$1"\nexit 1\n', { mode: 0o755 });
   const settings = {
     ...defaults,
     agents: {
       ...defaults.agents,
-      codex: ["/bin/false"],
+      codex: [codexCommand, actions],
       muse: [],
       [provider]: [...(provider === "muse" ? [wrapper] : []), fake, log, received],
     },
   };
   const route = async (agent: string) => {
-    if (agent !== provider && !(agent === "codex" && codex === "failed before start"))
-      throw new Error(`${agent} is full`);
+    if (agent === "codex" && codex === "failed before start") rmSync(codexCommand);
+    if (agent !== provider && !(agent === "codex" && codex !== "full")) throw new Error(`${agent} is full`);
     return { env: {} };
   };
   expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
   const check = () =>
     failOverLimited([session], settings, now, join(root, "handoff-claims"), route, undefined, () => now);
+  if (codex === "exited during discovery") {
+    expect((await check()).map((event) => event.kind)).toEqual(["unconfirmed"]);
+    expect(await check()).toEqual([]);
+    expect(readFileSync(actions, "utf8")).toBe("action\n");
+    expect(existsSync(received)).toBe(false);
+    return;
+  }
   expect((await check()).map(failoverNotice)).toEqual([
     `task reached its usage limit. ${agentName(provider)} handoff started on account default as ${provider}:${successor}. Continuation unconfirmed.`,
   ]);

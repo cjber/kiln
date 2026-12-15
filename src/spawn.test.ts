@@ -297,7 +297,7 @@ for (const status of [1, 0]) {
     Bun.env.CODEX_HOME = join(root, "codex");
     try {
       await expect(spawnAgent({ agent: "codex", dir: root, prompt: "go" }, "claude:parent")).rejects.toThrow(
-        `Codex exited with status ${status} before it started:\nNot inside a trusted directory.`,
+        `Codex exited with status ${status} before Kiln identified its conversation:\nNot inside a trusted directory.`,
       );
       // No pane, outbox or exit report is left for a child that never ran.
       const listed = Bun.spawnSync([
@@ -356,8 +356,8 @@ for (const lag of ["once", "past the wait"] as const) {
     try {
       await expect(spawnAgent({ agent: "codex", dir: root, prompt: "go" }, "claude:parent")).rejects.toThrow(
         lag === "once"
-          ? "Codex exited with status 0 before it started:\nNot inside a trusted directory."
-          : /^Codex exited with status (0|-1) before it started:\nNot inside a trusted directory\.$/,
+          ? "Codex exited with status 0 before Kiln identified its conversation:\nNot inside a trusted directory."
+          : /^Codex exited with status (0|-1) before Kiln identified its conversation:\nNot inside a trusted directory\.$/,
       );
       expect(lagged).toBe(true);
     } finally {
