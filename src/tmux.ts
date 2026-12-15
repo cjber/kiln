@@ -374,8 +374,9 @@ export function start(
   onExit?: string,
   env: Record<string, string> = {},
   onClose?: string,
-  privateEnv: Record<string, string> = {},
+  { privateEnv, accountPinned }: { privateEnv?: Record<string, string>; accountPinned?: boolean } = {},
 ): boolean {
+  const pin = accountPinned ? [";", "set-option", "-p", "@kiln_account_pinned", "1"] : [];
   const generation = crypto.randomUUID();
   // Commands after `new-session` in one call act on the new session; `=name` does not resolve it there yet.
   if (onExit) {
@@ -402,6 +403,7 @@ export function start(
         "-p",
         "@kiln_generation",
         generation,
+        ...pin,
         ";",
         "set-hook",
         "-w",
@@ -450,6 +452,7 @@ export function start(
         "-p",
         "@kiln_generation",
         generation,
+        ...pin,
         ";",
         "set-option",
         "@kiln_title",
@@ -508,7 +511,7 @@ export function respawn(
 }
 
 /** The pane a read saw: its id and the generation `start` or `respawn` gave it, which a respawn replaces. */
-export type Pane = { pane: string; generation: string };
+export type Pane = { pane: string; generation: string; accountPinned?: true };
 
 /** How a kept pane of a session started with `start` ended: its exit status and the output still on screen. */
 export type PaneExit = Pane & { status: number; output: string };
@@ -534,18 +537,17 @@ function readExit(name: string): PaneExit | Watched | "gone" {
       "-p",
       "-t",
       target,
-      "#{pane_dead} #{pane_dead_status} #{pane_dead_signal} #{pane_id} #{@kiln_generation} #{pid} #{pane_pid}",
+      "#{pane_dead} #{pane_dead_status} #{pane_dead_signal} #{pane_id} #{@kiln_generation} #{pid} #{pane_pid} #{@kiln_account_pinned}",
     ],
     { stdout: "pipe", stderr: "pipe" },
   );
   if (shown.exitCode !== 0) return "gone";
-  const [dead, status = "", signal = "", pane = "", generation = "", server = "", command = ""] = shown.stdout
-    .toString()
-    .trimEnd()
-    .split(" ");
+  const [dead, status = "", signal = "", pane = "", generation = "", server = "", command = "", pinned = ""] =
+    shown.stdout.toString().trimEnd().split(" ");
   // tmux 3.8 exits 0 with empty formats for a session that is not there; every pane has an id.
   if (!pane) return "gone";
-  if (dead !== "1") return { waiting: "running", pane, generation };
+  const identity: Pane = { pane, generation, ...(pinned === "1" ? { accountPinned: true } : {}) };
+  if (dead !== "1") return { waiting: "running", ...identity };
   if (!status && !signal) {
     try {
       if (Number(server) > 0) process.kill(Number(server), "SIGCHLD");
@@ -555,11 +557,11 @@ function readExit(name: string): PaneExit | Watched | "gone" {
     // A command that exited keeps its status in the kernel until it is reaped, so it is read there rather than waiting
     // on tmux, which a loaded machine or a lost SIGCHLD can hold back for seconds or for good.
     const zombie = zombieStatus(Number(command));
-    if (zombie !== undefined) return { status: zombie, output: paneOutput(target), pane, generation };
+    if (zombie !== undefined) return { status: zombie, output: paneOutput(target), ...identity };
     const exited = hasExited(Number(command));
-    return { waiting: exited === undefined ? "unknown" : exited ? "exiting" : "closed", pane, generation };
+    return { waiting: exited === undefined ? "unknown" : exited ? "exiting" : "closed", ...identity };
   }
-  return { status: status ? Number(status) : 128 + signalNumber(signal), output: paneOutput(target), pane, generation };
+  return { status: status ? Number(status) : 128 + signalNumber(signal), output: paneOutput(target), ...identity };
 }
 
 /** The last lines a pane printed, `target` naming it as tmux does. */

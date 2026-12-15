@@ -39,7 +39,18 @@ import { newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { forgetReads, readQuota } from "./quota";
 import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
-import { fallbackAgents, type Route, routeAfterLimit, routed, routeForStart, routeNew, signIn } from "./routing";
+import {
+  fallbackAgents,
+  ProviderStartFailed,
+  type Route,
+  routeAfterLimit,
+  routed,
+  routeForStart,
+  routeNew,
+  type Selection,
+  signIn,
+  withProviderFallback,
+} from "./routing";
 import {
   continuationDigest,
   forget,
@@ -868,7 +879,7 @@ const claudeLaunches = 3;
 export async function settleClaudeTrust(
   name: string,
   id: string,
-  options: Pick<SpawnOptions, "dir">,
+  options: Pick<SpawnOptions, "dir" | "account">,
   argv: string[],
   title: string,
   hook: string,
@@ -903,7 +914,11 @@ export async function settleClaudeTrust(
       throw new Error(
         `Claude started ${launch} times under a config dir that had not trusted ${options.dir}; it is trusted in each now`,
       );
-    if (!start(name, options.dir, argv, title, false, hook, env))
+    if (
+      !start(name, options.dir, argv, title, false, hook, env, undefined, {
+        accountPinned: options.account !== undefined,
+      })
+    )
       throw new Error(`could not start ${agentName("claude")}: ${tmuxFailure()}`);
   }
 }
@@ -989,14 +1004,27 @@ function watchInBackground(name: string, child: string, parent: string, run = ""
 /** Start a headless agent in kiln's tmux server and record the calling agent, if any, as its parent. Returns its kiln id. */
 export async function spawnAgent(options: SpawnOptions, parent?: string): Promise<string> {
   const settings = loadSettings();
-  if (options.resume) return (await startSpawn(options, settings, parent)).child;
+  if (options.resume || options.tried?.length) return (await startSpawn(options, settings, parent)).child;
   const { agent, route } = await routeForStart(options.agent, settings, {
     cwd: options.dir,
     requested: options.account,
     model: options.model,
   });
-  const selected = agent === options.agent ? options : { ...options, agent, model: undefined, effort: undefined };
-  return (await startSpawn(selected, settings, parent, route)).child;
+  if (agent === options.agent) return (await startSpawn(options, settings, parent, route)).child;
+  return withProviderFallback(
+    { agent, route },
+    settings,
+    { cwd: options.dir },
+    async (next) =>
+      (
+        await startSpawn(
+          { ...options, agent: next.agent, model: undefined, effort: undefined },
+          settings,
+          parent,
+          next.route,
+        )
+      ).child,
+  );
 }
 
 async function startSpawn(
@@ -1007,7 +1035,7 @@ async function startSpawn(
 ): Promise<{ child: string; receipt?: string }> {
   const command = settings.agents[options.agent];
   if (!command[0] || !Bun.which(command[0]))
-    throw new Error(`${command[0] ?? agentName(options.agent)} is not on PATH`);
+    throw new ProviderStartFailed(`${command[0] ?? agentName(options.agent)} is not on PATH`);
   const title = options.title ?? options.resume?.title ?? `${options.agent} · ${basename(options.dir)}`;
   // The account is chosen before anything starts: one at its limit is never picked, so a spawn can refuse here.
   const route =
@@ -1062,7 +1090,12 @@ async function startSpawn(
           writable,
           options.effort,
         );
-    if (!start(name, options.dir, argv, title, false, hook, env, undefined, { KILN_CONTINUATION: capability })) {
+    if (
+      !start(name, options.dir, argv, title, false, hook, env, undefined, {
+        privateEnv: { KILN_CONTINUATION: capability },
+        accountPinned: options.account !== undefined,
+      })
+    ) {
       release();
       throw new Error(`could not start ${agentName(agent)}: ${tmuxFailure()}`);
     }
@@ -1082,7 +1115,8 @@ async function startSpawn(
       release();
       if (agent === "codex") clearMountPoints(gitGrant(options.dir).metadata);
       const reason = failed.output.trim();
-      throw new Error(
+      const Failure = failed.status > 0 ? ProviderStartFailed : Error;
+      throw new Failure(
         `${agentName(agent)} exited with status ${failed.status} before it started${reason ? `:\n${reason}` : ""}`,
       );
     }
@@ -1210,7 +1244,11 @@ async function startSpawn(
   recordSpawn(run);
   let pid: number | undefined;
   try {
-    if (!start(name, options.dir, argv, title, false, hook, env))
+    if (
+      !start(name, options.dir, argv, title, false, hook, env, undefined, {
+        accountPinned: options.account !== undefined,
+      })
+    )
       throw new Error(`could not start ${agentName(options.agent)}: ${tmuxFailure()}`);
     pid = options.interactive
       ? await settleClaudeTrust(name, id, options, argv, title, hook, undefined, env)
@@ -1331,7 +1369,8 @@ export async function reportSpawnExit(
       // A parent kiln cannot reach right now can still read the message from its mailbox.
     }
   }
-  if (firstReport && ending?.status !== undefined && ending.status !== 0) await failOver(record, ending.output, to);
+  if (firstReport && ending?.status !== undefined && ending.status !== 0)
+    await failOver({ ...record, accountPinned: ending.accountPinned }, ending.output, to);
   // Provider conversations can be resumed independently of this pane. Exit hooks cannot
   // bind a remote interrupt/archive to its generation, so only explicit close does that.
 }
@@ -1536,7 +1575,7 @@ function handoffPrompt(record: Saved, output: string | undefined, resumed: boole
  * share one transcript store; the other agents start fresh.
  */
 async function restartOnNextAccount(
-  record: Saved,
+  record: Saved & { accountPinned?: boolean },
   settings: Settings,
   to: string,
   stopped: string,
@@ -1548,54 +1587,59 @@ async function restartOnNextAccount(
   const tried = [...(record.tried?.split(",").filter(Boolean) ?? []), record.account ?? defaultAccount];
   let report: string;
   try {
+    if (record.accountPinned)
+      throw new Error(`this run is pinned to ${record.agent} account ${record.account ?? defaultAccount}`);
     const options = { skip: tried, now, cwd: record.cwd };
     const next =
       now === undefined
         ? { agent: record.agent, route: await routeNew(record.agent, settings, options) }
         : await routeAfterLimit(record.agent, settings, { ...options, now });
-    const { agent, route } = next;
-    const switched = agent !== record.agent;
-    const conversation = agent === "claude" ? claudeConversation(record.id) : undefined;
-    const resume = conversation
-      ? { id: record.id, codeMode: conversation.codeMode, title: conversation.title }
-      : undefined;
-    const prompt = promptFor(resume !== undefined);
-    const handoff = switched ? claudeHandoff(agent, record.id, record.cwd, prompt) : undefined;
-    const receipt = handoff?.receipt ?? record.handoffReceipt;
-    const launch = await startSpawn(
-      {
-        agent,
-        dir: record.cwd,
-        title: record.title,
-        prompt: handoff?.prompt ?? prompt,
-        handoffReceipt: receipt,
-        replacedSessions:
-          agent === "codex"
-            ? [
-                ...new Set([
-                  ...(record.replacedSessions?.split(",") ?? []),
-                  identity,
-                  ...(record.agent === "codex" && record.pid ? [`codex:${record.pid}:${record.startedAt}`] : []),
-                ]),
-              ].join(",")
-            : undefined,
-        tried: switched ? undefined : tried,
-        resume,
-        // A child a person may be watching comes back the way it was started.
-        interactive: record.interactive,
-      },
-      settings,
-      to || undefined,
-      route,
-    );
-    const account = `${agentName(agent)} account ${route.name ?? defaultAccount}`;
-    report = receipt
-      ? `${stopped} Handoff started on ${account} as ${launch.child}. This run's progress is unconfirmed. ${handoffReceiptNotice(launch.receipt)}`
-      : `${stopped} Restarted on ${account} as ${launch.child}: ${
-          resume
-            ? "the same conversation resumed, since Claude accounts share their transcripts"
-            : "a fresh run given the original brief and the child's last output, since this agent keeps conversations per account"
-        }.`;
+    const restart = async ({ agent, route }: Selection) => {
+      const switched = agent !== record.agent;
+      const conversation = agent === "claude" ? claudeConversation(record.id) : undefined;
+      const resume = conversation
+        ? { id: record.id, codeMode: conversation.codeMode, title: conversation.title }
+        : undefined;
+      const prompt = promptFor(resume !== undefined);
+      const handoff = switched ? claudeHandoff(agent, record.id, record.cwd, prompt) : undefined;
+      const receipt = handoff?.receipt ?? record.handoffReceipt;
+      const launch = await startSpawn(
+        {
+          agent,
+          dir: record.cwd,
+          title: record.title,
+          prompt: handoff?.prompt ?? prompt,
+          handoffReceipt: receipt,
+          replacedSessions:
+            agent === "codex"
+              ? [
+                  ...new Set([
+                    ...(record.replacedSessions?.split(",") ?? []),
+                    identity,
+                    ...(record.agent === "codex" && record.pid ? [`codex:${record.pid}:${record.startedAt}`] : []),
+                  ]),
+                ].join(",")
+              : undefined,
+          tried: switched ? undefined : tried,
+          resume,
+          // A child a person may be watching comes back the way it was started.
+          interactive: record.interactive,
+        },
+        settings,
+        to || undefined,
+        route,
+      );
+      const account = `${agentName(agent)} account ${route.name ?? defaultAccount}`;
+      return receipt
+        ? `${stopped} Handoff started on ${account} as ${launch.child}. This run's progress is unconfirmed. ${handoffReceiptNotice(launch.receipt)}`
+        : `${stopped} Restarted on ${account} as ${launch.child}: ${
+            resume
+              ? "the same conversation resumed, since Claude accounts share their transcripts"
+              : "a fresh run given the original brief and the child's last output, since this agent keeps conversations per account"
+          }.`;
+    };
+    report =
+      next.agent === record.agent ? await restart(next) : await withProviderFallback(next, settings, options, restart);
   } catch (error) {
     report = `${stopped} It was not restarted: ${notRestarted(error)}`;
   }
@@ -1608,7 +1652,11 @@ async function restartOnNextAccount(
   }
 }
 
-async function failOver(record: Saved, output: string | undefined, to: string): Promise<void> {
+async function failOver(
+  record: Saved & { accountPinned?: boolean },
+  output: string | undefined,
+  to: string,
+): Promise<void> {
   // Only a spawn with its brief can be restarted; a record without one is reported, not replaced.
   if (record.brief === undefined) return;
   const settings = loadSettings();

@@ -14,7 +14,6 @@ import type { Agent } from "./sessions";
 class AccountsAtLimit extends Error {}
 
 /** Which account a new run uses: the environment that pins it (`unset` is a variable it must not inherit), and its name for display. */
-
 export type Route = { name?: string; env: Record<string, string>; unset?: string };
 
 /** `argv` run without the variable the route takes away. tmux can only add to a pane's environment, so `env` removes it. */
@@ -170,7 +169,7 @@ export async function routeNew(
 }
 
 type ProviderSettings = Routing & { agents?: Partial<Record<Agent, readonly string[]>> };
-type Selection = { agent: Agent; route: Route };
+export type Selection = { agent: Agent; route: Route };
 type StartOptions = { cwd: string; requested?: string; model?: string; now?: number; fallbacks?: readonly Agent[] };
 
 // OpenCode can run any provider configured for the project. Its Go quota does not identify which one will run.
@@ -195,6 +194,32 @@ async function fallbackRoute(
     }
   }
   throw new Error(reasons.join(". "));
+}
+
+/** The provider failed before a conversation started. Ordinary launch errors can have an unknown outcome. */
+export class ProviderStartFailed extends Error {}
+
+/** Try the remaining eligible providers only when the previous one definitely failed to start. */
+export async function withProviderFallback<T>(
+  selected: Selection,
+  settings: ProviderSettings,
+  options: StartOptions,
+  launch: (candidate: Selection) => Promise<T>,
+  route = routeNew,
+): Promise<T> {
+  let candidate = selected;
+  const remaining = [...(options.fallbacks ?? fallbackAgents)];
+  for (;;) {
+    try {
+      return await launch(candidate);
+    } catch (error) {
+      if (!(error instanceof ProviderStartFailed)) throw error;
+      const index = remaining.indexOf(candidate.agent);
+      if (index < 0) throw error;
+      remaining.splice(0, index + 1);
+      candidate = await fallbackRoute(settings, { ...options, fallbacks: remaining }, route, error);
+    }
+  }
 }
 
 /** A new Claude task can change providers before its first turn when its account pool is exhausted. */

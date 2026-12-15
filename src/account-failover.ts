@@ -7,11 +7,12 @@ import { claudeRecord } from "./claude-inbox";
 import { claudeUsageSince } from "./claude-usage";
 import { spendsAccount } from "./limit-scope";
 import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
-import { routeAfterLimit, routeNew } from "./routing";
+import { routeAfterLimit, routeNew, withProviderFallback } from "./routing";
 import { type Agent, agentName, type Session } from "./sessions";
 import type { Settings } from "./settings";
 import { claudeRefusedAt, handoffReceiptNotice, headlessSpawn, moveClaude, moveToProvider } from "./spawn";
 import { recordSpent } from "./spent";
+import { paneState } from "./tmux";
 
 /** What became of a Claude session found stopped on its account's usage limit. */
 export type Failover =
@@ -123,6 +124,11 @@ export async function failOverLimited(
         }
         forgetReads();
       }
+      const pane = paneState(place.name);
+      if (pane !== "gone" && pane.accountPinned) {
+        if (first) events.push({ kind: "stuck", session, reason: `this run is pinned to Claude account ${account}` });
+        continue;
+      }
       let next: Awaited<ReturnType<typeof routeAfterLimit>>;
       try {
         next = await routeAfterLimit("claude", settings, { skip: [account], now, cwd: session.cwd }, route);
@@ -139,11 +145,21 @@ export async function failOverLimited(
         continue;
       }
       // A folder kiln never trusts for Claude, such as the home directory, cannot be restarted unattended.
-      const to = next.route.name ?? defaultAccount;
       const moved = await (next.agent === "claude"
         ? move(place.name, id, session.cwd, next.route, settings)
-        : moveProvider(next.agent, place.name, id, session.cwd, next.route, settings)
+        : withProviderFallback(
+            next,
+            settings,
+            { cwd: session.cwd, now },
+            async (candidate) => {
+              next = candidate;
+              if (refusedAt(id) !== limited.at) return undefined;
+              return moveProvider(candidate.agent, place.name, id, session.cwd, candidate.route, settings);
+            },
+            route,
+          )
       ).catch(() => false);
+      const to = next.route.name ?? defaultAccount;
       if (typeof moved === "object") events.push({ kind: "handoff-started", agent: next.agent, session, to, ...moved });
       else if (moved) events.push({ kind: "moved", session, to });
       else {

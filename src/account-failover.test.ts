@@ -3,7 +3,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
+import { startFromPhone } from "./launcher";
 import type { QuotaAccount } from "./quota";
+import * as quota from "./quota";
 import * as savedSessions from "./saved-sessions";
 import type { Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
@@ -154,6 +156,49 @@ test("a session no account can take is reported once and left in its pane", asyn
     (await failOverLimited([session], settings, now, dir, open, move, () => now)).map((event) => event.kind),
   ).toEqual(["moved"]);
   expect(moved).toEqual(["claude-none"]);
+});
+
+test("a live session explicitly pinned at launch stays in its pane when its account is spent", async () => {
+  const now = Date.now();
+  const command = join(root, "pinned-claude");
+  writeFileSync(command, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([{ agent: "claude", windows: [], source: "none" }]);
+  let name: string;
+  try {
+    const launched = await startFromPhone(
+      "claude",
+      root,
+      "continue the work",
+      {
+        ...defaults,
+        zoxide: false,
+        agents: { ...defaults.agents, claude: [command] },
+      },
+      "default",
+    );
+    if (launched.kind !== "attach") throw new Error("pinned Claude fixture failed to start");
+    name = launched.name;
+  } finally {
+    usage.mockRestore();
+  }
+  const session: Session = {
+    id: "pinned-session",
+    agent: "claude",
+    account: "default",
+    title: "pinned",
+    cwd: root,
+    startedAt: now,
+    limited: { at: now, resetsAt: now + 60_000 },
+    place: { kind: "kiln", name },
+  };
+  const route = async () => {
+    throw new Error("unexpected route after an explicit pin");
+  };
+  const events = await failOverLimited([session], defaults, now, join(root, "pin-claims"), route);
+  expect(events.map(failoverNotice)).toEqual([
+    "pinned reached its usage limit: this run is pinned to Claude account default",
+  ]);
+  expect(exists(name)).toBe(true);
 });
 
 test("a session told to wrap up moves only while its account's usage shows it out of allowance", async () => {
@@ -379,52 +424,63 @@ test.each([true, false])(
   },
 );
 
-test("a watched Claude refusal starts one interactive Muse handoff when Claude and Codex are full", async () => {
-  const id = crypto.randomUUID();
-  const successor = crypto.randomUUID();
-  const name = `claude-${id}`;
-  const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
-  mkdirSync(project, { recursive: true });
-  const transcript = join(project, `${id}.jsonl`);
-  writeFileSync(transcript, "");
-  const logs = join(root, "muse", "sessions", "2026", "12", "01", successor);
-  mkdirSync(logs, { recursive: true });
-  const received = join(root, "muse-prompt");
-  const fake = join(root, "fake-muse");
-  writeFileSync(
-    fake,
-    ["#!/bin/sh", 'exec 3>"$1"', "shift", 'out="$1"; shift', 'printf "%s\\n" "$@" > "$out"', "exec sleep 30"].join(
-      "\n",
-    ),
-    { mode: 0o755 },
-  );
-  const now = Date.now();
-  const session: Session = {
-    agent: "claude",
-    id,
-    title: "task",
-    account: "default",
-    cwd: root,
-    startedAt: now,
-    limited: { resetsAt: now + 60_000, at: now },
-    place: { kind: "kiln", name },
-  };
-  const settings = {
-    ...defaults,
-    agents: { ...defaults.agents, codex: [process.execPath], muse: [fake, join(logs, "session.jsonl"), received] },
-  };
-  const route = async (agent: string) => {
-    if (agent !== "muse") throw new Error(`${agent} is full`);
-    return { env: {} };
-  };
-  expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
-  const check = () => failOverLimited([session], settings, now, join(root, "muse-claims"), route, undefined, () => now);
-  expect((await check()).map(failoverNotice)).toEqual([
-    `task reached its usage limit. Muse handoff started on account default as muse:${successor}. Continuation unconfirmed.`,
-  ]);
-  expect(await check()).toEqual([]);
-  const prompt = readFileSync(received, "utf8");
-  expect(prompt).toStartWith("--\n");
-  expect(prompt).toContain(transcript);
-  expect(prompt).not.toContain("@handoff:");
-});
+test.each(["full", "failed before start"])(
+  "a watched refusal starts one interactive Muse handoff when Codex is %s",
+  async (codex) => {
+    const id = crypto.randomUUID();
+    const successor = crypto.randomUUID();
+    const name = `claude-${id}`;
+    const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
+    mkdirSync(project, { recursive: true });
+    const transcript = join(project, `${id}.jsonl`);
+    writeFileSync(transcript, "");
+    const logs = join(root, "muse", "sessions", "2026", "12", "01", successor);
+    mkdirSync(logs, { recursive: true });
+    const wrapper = join(root, "muse-wrapper");
+    writeFileSync(wrapper, '#!/bin/sh\n"$@" &\nwait\n', { mode: 0o755 });
+    const received = join(root, "muse-prompt");
+    const fake = join(root, "fake-muse");
+    writeFileSync(
+      fake,
+      ["#!/bin/sh", 'exec 3>"$1"', "shift", 'out="$1"; shift', 'printf "%s\\n" "$@" > "$out"', "exec sleep 30"].join(
+        "\n",
+      ),
+      { mode: 0o755 },
+    );
+    const now = Date.now();
+    const session: Session = {
+      agent: "claude",
+      id,
+      title: "task",
+      account: "default",
+      cwd: root,
+      startedAt: now,
+      limited: { resetsAt: now + 60_000, at: now },
+      place: { kind: "kiln", name },
+    };
+    const settings = {
+      ...defaults,
+      agents: {
+        ...defaults.agents,
+        codex: ["/bin/false"],
+        muse: [wrapper, fake, join(logs, "session.jsonl"), received],
+      },
+    };
+    const route = async (agent: string) => {
+      if (agent !== "muse" && !(agent === "codex" && codex === "failed before start"))
+        throw new Error(`${agent} is full`);
+      return { env: {} };
+    };
+    expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+    const check = () =>
+      failOverLimited([session], settings, now, join(root, "muse-claims"), route, undefined, () => now);
+    expect((await check()).map(failoverNotice)).toEqual([
+      `task reached its usage limit. Muse handoff started on account default as muse:${successor}. Continuation unconfirmed.`,
+    ]);
+    expect(await check()).toEqual([]);
+    const prompt = readFileSync(received, "utf8");
+    expect(prompt).toStartWith("--\n");
+    expect(prompt).toContain(transcript);
+    expect(prompt).not.toContain("@handoff:");
+  },
+);

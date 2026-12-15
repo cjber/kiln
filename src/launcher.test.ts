@@ -78,6 +78,37 @@ test("fresh Claude starts launch the provider with quota and a phone keeps its p
   }
 });
 
+test("a failed fallback preflight tries Muse, while an ambiguous tmux error keeps a single launch", async () => {
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([
+    { agent: "claude", windows: [{ label: "wk", percent: 100 }], source: "claude-usage" },
+    { agent: "codex", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+    { agent: "muse", windows: [{ label: "wk", percent: 10 }], source: "muse-usage" },
+  ]);
+  const which = spyOn(Bun, "which").mockReturnValue("/usr/bin/codex");
+  const pane = spyOn(tmux, "start").mockReturnValue(true);
+  const remote = spyOn(Bun, "spawn").mockImplementation(() => {
+    throw new Error("could not launch Codex Remote Control");
+  });
+  try {
+    const settings = { ...defaults, remoteControl: true, zoxide: false };
+    const cwd = process.cwd();
+    expect(await createSession("claude", cwd, settings)).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^muse-/),
+    });
+    expect(pane.mock.calls.map((call) => call[3])).toEqual([`muse · ${cwd}`]);
+
+    pane.mockClear().mockReturnValue(false);
+    expect(await createSession("claude", cwd, { ...settings, remoteControl: false })).toHaveProperty("kind", "notice");
+    expect(pane.mock.calls.map((call) => call[3])).toEqual([`codex · ${cwd}`]);
+  } finally {
+    remote.mockRestore();
+    pane.mockRestore();
+    which.mockRestore();
+    usage.mockRestore();
+  }
+});
+
 test("only kiln-owned sessions can be closed", () => {
   const session: Session = {
     agent: "codex",

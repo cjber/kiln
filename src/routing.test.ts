@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { type Account, accountDisabled, pinFor } from "./accounts";
 import type { QuotaAccount } from "./quota";
 import * as quota from "./quota";
-import { chooseRoute, routeAfterLimit, routed, routeForStart, routeNew } from "./routing";
+import { chooseRoute, routeAfterLimit, routed, routeForStart, routeNew, withProviderFallback } from "./routing";
 
 const now = Date.parse("2026-11-19T23:15:00Z");
 const later = now + 3_600_000;
@@ -150,6 +150,17 @@ describe("automatic provider routing", () => {
     agents: { codex: [process.execPath], muse: [process.execPath], opencode: [], agy: [] },
   };
   const spent = [claude("default", [100]), claude("work", [100])];
+
+  test("an uncertain launch is never replayed on another provider", async () => {
+    const calls: string[] = [];
+    await expect(
+      withProviderFallback({ agent: "codex", route: { env: {} } }, settings, { cwd: "/work" }, async ({ agent }) => {
+        calls.push(agent);
+        throw new Error("could not register the running session");
+      }),
+    ).rejects.toThrow("could not register");
+    expect(calls).toEqual(["codex"]);
+  });
 
   test("a fresh Claude task tries Codex, then Muse, with the destination's allowance", async () => {
     const calls: string[] = [];
