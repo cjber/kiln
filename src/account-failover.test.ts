@@ -1,13 +1,13 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
 import { startFromPhone } from "./launcher";
 import type { QuotaAccount } from "./quota";
 import * as quota from "./quota";
 import * as savedSessions from "./saved-sessions";
-import type { Session } from "./sessions";
+import { agentName, type Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
 import { moveClaude, moveToProvider } from "./spawn";
 import { spentUntil } from "./spent";
@@ -424,63 +424,68 @@ test.each([true, false])(
   },
 );
 
-test.each(["full", "failed before start"])(
-  "a watched refusal starts one interactive Muse handoff when Codex is %s",
-  async (codex) => {
-    const id = crypto.randomUUID();
-    const successor = crypto.randomUUID();
-    const name = `claude-${id}`;
-    const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
-    mkdirSync(project, { recursive: true });
-    const transcript = join(project, `${id}.jsonl`);
-    writeFileSync(transcript, "");
-    const logs = join(root, "muse", "sessions", "2026", "12", "01", successor);
-    mkdirSync(logs, { recursive: true });
-    const wrapper = join(root, "muse-wrapper");
-    writeFileSync(wrapper, '#!/bin/sh\n"$@" &\nwait\n', { mode: 0o755 });
-    const received = join(root, "muse-prompt");
-    const fake = join(root, "fake-muse");
-    writeFileSync(
-      fake,
-      ["#!/bin/sh", 'exec 3>"$1"', "shift", 'out="$1"; shift', 'printf "%s\\n" "$@" > "$out"', "exec sleep 30"].join(
-        "\n",
-      ),
-      { mode: 0o755 },
-    );
-    const now = Date.now();
-    const session: Session = {
-      agent: "claude",
-      id,
-      title: "task",
-      account: "default",
-      cwd: root,
-      startedAt: now,
-      limited: { resetsAt: now + 60_000, at: now },
-      place: { kind: "kiln", name },
-    };
-    const settings = {
-      ...defaults,
-      agents: {
-        ...defaults.agents,
-        codex: ["/bin/false"],
-        muse: [wrapper, fake, join(logs, "session.jsonl"), received],
-      },
-    };
-    const route = async (agent: string) => {
-      if (agent !== "muse" && !(agent === "codex" && codex === "failed before start"))
-        throw new Error(`${agent} is full`);
-      return { env: {} };
-    };
-    expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
-    const check = () =>
-      failOverLimited([session], settings, now, join(root, "muse-claims"), route, undefined, () => now);
-    expect((await check()).map(failoverNotice)).toEqual([
-      `task reached its usage limit. Muse handoff started on account default as muse:${successor}. Continuation unconfirmed.`,
-    ]);
-    expect(await check()).toEqual([]);
-    const prompt = readFileSync(received, "utf8");
-    expect(prompt).toStartWith("--\n");
-    expect(prompt).toContain(transcript);
-    expect(prompt).not.toContain("@handoff:");
-  },
-);
+test.each([
+  ["muse", "full"],
+  ["muse", "failed before start"],
+  ["agy", "full"],
+] as const)("a watched refusal starts one interactive %s handoff when Codex is %s", async (provider, codex) => {
+  const id = crypto.randomUUID();
+  const successor = crypto.randomUUID();
+  const name = `claude-${id}`;
+  const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
+  mkdirSync(project, { recursive: true });
+  const transcript = join(project, `${id}.jsonl`);
+  writeFileSync(transcript, "");
+  const log =
+    provider === "muse"
+      ? join(root, "muse", "sessions", "2026", "12", "01", successor, "session.jsonl")
+      : join(root, "antigravity-cli", "conversations", `${successor}.db`);
+  mkdirSync(dirname(log), { recursive: true });
+  const wrapper = join(root, "muse-wrapper");
+  writeFileSync(wrapper, '#!/bin/sh\n"$@" &\nwait\n', { mode: 0o755 });
+  const received = join(root, `${successor}-prompt`);
+  const fake = join(root, `fake-${provider}`);
+  writeFileSync(
+    fake,
+    ["#!/bin/sh", 'exec 3>"$1"', "shift", 'out="$1"; shift', 'printf "%s\\n" "$@" > "$out"', "exec sleep 30"].join(
+      "\n",
+    ),
+    { mode: 0o755 },
+  );
+  const now = Date.now();
+  const session: Session = {
+    agent: "claude",
+    id,
+    title: "task",
+    account: "default",
+    cwd: root,
+    startedAt: now,
+    limited: { resetsAt: now + 60_000, at: now },
+    place: { kind: "kiln", name },
+  };
+  const settings = {
+    ...defaults,
+    agents: {
+      ...defaults.agents,
+      codex: ["/bin/false"],
+      muse: [],
+      [provider]: [...(provider === "muse" ? [wrapper] : []), fake, log, received],
+    },
+  };
+  const route = async (agent: string) => {
+    if (agent !== provider && !(agent === "codex" && codex === "failed before start"))
+      throw new Error(`${agent} is full`);
+    return { env: {} };
+  };
+  expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+  const check = () =>
+    failOverLimited([session], settings, now, join(root, "handoff-claims"), route, undefined, () => now);
+  expect((await check()).map(failoverNotice)).toEqual([
+    `task reached its usage limit. ${agentName(provider)} handoff started on account default as ${provider}:${successor}. Continuation unconfirmed.`,
+  ]);
+  expect(await check()).toEqual([]);
+  const prompt = readFileSync(received, "utf8");
+  expect(prompt).toStartWith(provider === "muse" ? "--\n" : "--prompt-interactive=");
+  expect(prompt).toContain(transcript);
+  expect(prompt).not.toContain("@handoff:");
+});
