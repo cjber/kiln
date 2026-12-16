@@ -157,3 +157,34 @@ test("an unknown event type and invalid arguments are protocol errors", async ()
   expect(await poll("nope", {})).toBe(-32023);
   expect(await poll("test.item", { prefix: 1 })).toBe(-32602);
 });
+
+test("a stream that fails to start stops watching, and one that starts hears what came during its first read", async () => {
+  const { source, append, wakes } = counter();
+  const check = source.check;
+  let reads = 0;
+  source.check = async (args, cursor) => {
+    reads++;
+    if (args.prefix === "fail") throw new Error("unreachable");
+    const found = await check(args, cursor);
+    // Something arrives just after the good stream's first read.
+    if (reads === 2) append("during");
+    return found;
+  };
+  const { client, notes } = await connect(source);
+  const failed = await client
+    .request({ method: "events/stream", params: { name: "test.item", arguments: { prefix: "fail" } } }, z.any())
+    .catch((error: Error) => error.message);
+  expect(failed).toContain("unreachable");
+  expect(wakes.size).toBe(0);
+
+  const cancel = new AbortController();
+  const ended = client
+    .request({ method: "events/stream", params: { name: "test.item", arguments: { prefix: "" } } }, z.any(), {
+      signal: cancel.signal,
+    })
+    .catch(() => undefined);
+  await until(() => notes.some((note) => note.method === "notifications/events/event"));
+  expect(notes.find((note) => note.method === "notifications/events/event")?.params.data).toEqual({ value: "during" });
+  cancel.abort();
+  await ended;
+});

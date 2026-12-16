@@ -92,6 +92,7 @@ type Read = (path: string) => Promise<unknown>;
 const repoSchema = z
   .string()
   .regex(/^[\w.-]+\/[\w.-]+$/)
+  .refine((repo) => repo.split("/").every((part) => !/^\.+$/.test(part)), { message: "not an owner/repo name" })
   .describe("owner/repo");
 
 export const prStates = ["pending", "red", "conflict", "green", "blocked", "merged", "closed"] as const;
@@ -199,6 +200,8 @@ const prEvents = [
   "com.github.pull_request.head.changed.v1",
 ].join(",");
 
+const listeners = new Set<Bun.Subprocess>();
+
 /** A pull request event source; `read` and `listen` are GitHub's REST API and `gh event listen` outside tests. */
 export function githubPr(
   read: Read = readGitHub,
@@ -259,6 +262,9 @@ export function githubPr(
         stderr: "pipe",
         signal,
       });
+      // Each listener holds one of GitHub's few event subscriptions per user, so none outlives this server.
+      listeners.add(child);
+      void child.exited.then(() => listeners.delete(child));
       const each = async (stream: ReadableStream<Uint8Array>) => {
         for await (const _chunk of stream) wake();
       };
@@ -354,6 +360,7 @@ export function githubRun(read: Read = readGitHub): EventSource<typeof runInput>
       return { events, cursor: latest };
     },
     watch(_args, wake, signal) {
+      if (signal.aborted) return;
       const timer = setInterval(wake, GITHUB_POLL_MS);
       signal.addEventListener("abort", () => clearInterval(timer), { once: true });
     },
@@ -364,6 +371,9 @@ export function githubRun(read: Read = readGitHub): EventSource<typeof runInput>
 export async function runMcp(): Promise<void> {
   const { serveStdio } = await import("@modelcontextprotocol/server/stdio");
   const sources = [kilnMessage, githubPr(), githubRun()];
+  process.once("exit", () => {
+    for (const child of listeners) child.kill();
+  });
   serveStdio(
     () => new McpServer({ name: "kiln", version: packageJson.version }, { extensions: [eventsExtension(sources)] }),
     { onerror: (error) => console.error(`kiln mcp: ${error.message}`) },

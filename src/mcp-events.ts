@@ -69,60 +69,69 @@ async function stream(
   params: z.infer<typeof streamParams>,
   ctx: ServerContext,
 ): Promise<Record<string, unknown>> {
-  const { signal, id } = ctx.mcpReq;
+  const { id } = ctx.mcpReq;
+  // Ends with the request, and also when the stream fails to start, so a watcher never outlives its subscription.
+  const stop = new AbortController();
+  const signal = AbortSignal.any([ctx.mcpReq.signal, stop.signal]);
   const _meta = { [SUBSCRIPTION_ID_META_KEY]: id };
   const notify = (method: string, body: Record<string, unknown>) =>
     ctx.mcpReq.notify({ method, params: { ...body, _meta } }).catch(() => undefined);
   const heartbeatMs = Math.max(MIN_HEARTBEAT_MS, params.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
-  const start = await source.check(args, params.cursor ?? null);
-  let position = start.cursor;
-  await notify("notifications/events/active", { cursor: params.cursor ?? position, truncated: false, heartbeatMs });
-  const deliver = async (found: Checked) => {
-    for (const event of found.events) await notify("notifications/events/event", { ...event, name: source.name });
-    position = found.cursor;
-  };
-  await deliver(start);
-
+  let position = params.cursor ?? null;
   let heartbeat: ReturnType<typeof setTimeout> | undefined;
   const armHeartbeat = () => {
     clearTimeout(heartbeat);
+    if (signal.aborted) return;
     heartbeat = setTimeout(() => {
       void notify("notifications/events/heartbeat", { cursor: position });
       armHeartbeat();
     }, heartbeatMs);
   };
-  armHeartbeat();
-
-  let running = false;
-  let again = false;
-  const wake = () => {
-    if (signal.aborted) return;
-    if (running) {
-      again = true;
-      return;
-    }
-    running = true;
-    void (async () => {
-      do {
-        again = false;
-        try {
-          const found = await source.check(args, position);
-          if (signal.aborted) break;
-          if (found.events.length) {
-            await deliver(found);
-            armHeartbeat();
-          } else position = found.cursor;
-        } catch (error) {
-          // A failed read (GitHub unreachable, a busy mailbox) leaves the subscription open; the next wake tries again.
-          if (!signal.aborted) await notify("notifications/events/error", { error: errorObject(error) });
-        }
-      } while (again && !signal.aborted);
-      running = false;
-    })();
+  const deliver = async (found: Checked) => {
+    for (const event of found.events) await notify("notifications/events/event", { ...event, name: source.name });
+    position = found.cursor;
+    if (found.events.length) armHeartbeat();
   };
-  source.watch(args, wake, signal);
-  await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
-  clearTimeout(heartbeat);
+
+  // Checks never overlap: a wake during one runs one more check after it. The first check holds the same guard, and
+  // the source is watched before it runs, so nothing that happens while it reads is missed.
+  let running = true;
+  let again = false;
+  const drain = async () => {
+    while (again && !signal.aborted) {
+      again = false;
+      try {
+        const found = await source.check(args, position);
+        if (!signal.aborted) await deliver(found);
+      } catch (error) {
+        // A failed read (GitHub unreachable, a busy mailbox) leaves the subscription open; the next wake tries again.
+        if (!signal.aborted) await notify("notifications/events/error", { error: errorObject(error) });
+      }
+    }
+    running = false;
+  };
+  const wake = () => {
+    again = true;
+    if (running || signal.aborted) return;
+    running = true;
+    void drain();
+  };
+  const ended = new Promise<void>((done) => {
+    if (signal.aborted) done();
+    else signal.addEventListener("abort", () => done(), { once: true });
+  });
+  try {
+    source.watch(args, wake, signal);
+    const start = await source.check(args, position);
+    await notify("notifications/events/active", { cursor: position ?? start.cursor, truncated: false, heartbeatMs });
+    await deliver(start);
+    armHeartbeat();
+    void drain();
+    await ended;
+  } finally {
+    stop.abort();
+    clearTimeout(heartbeat);
+  }
   return { resultType: "complete", _meta };
 }
 
