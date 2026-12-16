@@ -171,6 +171,24 @@ Anything else, and a message whose recipient never becomes idle, waits for `kiln
 
 With `pr_messages = true` in `config.toml`, `kiln serve` (the service `kiln setup` installs) watches each session's pull requests and sends its agent a kiln message when its checks fail, naming the failed checks; when it has merge conflicts; when it gets a new review; and when it merges. A pull request's messages go to the session that opened it, or else to the most recently active session on its branch. Each message is sent once, failures and conflicts once per commit, and follows the same delivery rules as other messages. A review message names the reviewer and verdict but never quotes them, since anyone can review a public pull request. Messages come from `kiln-autopilot`, which takes no replies. Pull requests are looked up once a minute with the GitHub CLI while this is on, whether or not a phone is open. OpenCode sessions keep their history in a database kiln does not scan, so only the pull request for their branch counts.
 
+### Events for Claude Code
+
+`kiln mcp` is an MCP server on stdio that offers events a Claude Code session can subscribe to, so an agent waits for a message or a pull request instead of polling for it. Register it once for every session:
+
+```sh
+claude mcp add -s user kiln -- kiln mcp
+```
+
+Claude Code subscribes in an interactive session with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` set, Code Mode off and a permission mode that asks: ask it which events it can subscribe to, and approve the prompt. `/tasks` lists the subscriptions. On the Team and Enterprise plans MCP events are off until an administrator turns them on for the organization.
+
+| Event | Arguments | Fires when |
+| --- | --- | --- |
+| `kiln.message` | `as` (optional peer name) | A kiln message arrives for this session, or for the peer. The mailbox is watched with inotify. |
+| `github.pr` | `repo`, `number`, `on` (optional states) | The pull request turns red (its first failed check), conflicting, green (all checks passed and mergeable), blocked (a required check or review is missing), merged or closed. Each state fires once per head commit, and a state it is already in fires at once. `gh event listen` wakes it, so an idle wait reads nothing. |
+| `github.run` | `repo`, and `run_id` or `workflow` (with optional `branch`) | A workflow run finishes: that one run, or each run of the workflow from now on. GitHub pushes no run events, so it reads once a minute. |
+
+GitHub reads go through `ghp` when it is installed and share kiln's rate-limit hold-off.
+
 ## Dashboard
 
 ```sh
