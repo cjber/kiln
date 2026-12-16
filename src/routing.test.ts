@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 import { type Account, accountDisabled, pinFor } from "./accounts";
 import type { QuotaAccount } from "./quota";
-import { chooseRoute, routed, routeNew } from "./routing";
+import * as quota from "./quota";
+import { chooseRoute, routeAfterLimit, routed, routeForStart, routeNew, withProviderFallback } from "./routing";
 
 const now = Date.parse("2026-11-19T23:15:00Z");
 const later = now + 3_600_000;
@@ -140,5 +141,103 @@ describe("routing", () => {
   test("a spent number-less Muse is not chosen", () => {
     const muse: QuotaAccount = { agent: "muse", windows: [], spentUntil: later, source: "none" };
     expect(() => chooseRoute("muse", [muse], [], now)).toThrow("every muse account is at its limit");
+  });
+});
+
+describe("automatic provider routing", () => {
+  const settings = {
+    accounts: [],
+    agents: { codex: [process.execPath], muse: [process.execPath], opencode: [], agy: [] },
+  };
+  const spent = [claude("default", [100]), claude("work", [100])];
+
+  test("an uncertain launch is never replayed on another provider", async () => {
+    const calls: string[] = [];
+    await expect(
+      withProviderFallback({ agent: "codex", route: { env: {} } }, settings, { cwd: "/work" }, async ({ agent }) => {
+        calls.push(agent);
+        throw new Error("could not register the running session");
+      }),
+    ).rejects.toThrow("could not register");
+    expect(calls).toEqual(["codex"]);
+  });
+
+  test("a fresh Claude task tries Codex, then Muse, with the destination's allowance", async () => {
+    const calls: string[] = [];
+    const route: typeof routeNew = async (agent, _, options) => {
+      calls.push(agent);
+      if (agent === "claude") {
+        expect(options?.model).toBe("sonnet");
+        return chooseRoute(agent, spent, [], now);
+      }
+      expect(options?.model).toBeUndefined();
+      expect(options).toMatchObject({ cwd: "/work", now, fallback: true });
+      if (agent === "codex") throw new Error("all Codex accounts are spent");
+      return { env: {}, name: "available" };
+    };
+    expect(await routeForStart("claude", settings, { cwd: "/work", now, model: "sonnet" }, route)).toEqual({
+      agent: "muse",
+      route: { name: "available", env: {} },
+    });
+    expect(calls).toEqual(["claude", "codex", "muse"]);
+  });
+
+  test("a fresh task preserves explicit account and directory pins, and reports non-quota failures", async () => {
+    const route: typeof routeNew = async (agent) => chooseRoute(agent, spent, [], now);
+    await expect(routeForStart("claude", settings, { cwd: "/work", requested: "work" }, route)).rejects.toThrow(
+      "at its limit",
+    );
+    await expect(
+      routeForStart(
+        "claude",
+        { ...settings, pins: [{ dir: "/work", agent: "claude", account: "work" }] },
+        { cwd: "/work" },
+        route,
+      ),
+    ).rejects.toThrow("at its limit");
+    await expect(
+      routeForStart("claude", settings, { cwd: "/work" }, async () => {
+        throw new Error("sign-in required");
+      }),
+    ).rejects.toThrow("sign-in required");
+  });
+
+  test("automatic agy needs available quota for the Gemini model it would launch", async () => {
+    const row: QuotaAccount = {
+      agent: "agy",
+      source: "agy-statusline",
+      windows: [{ label: "3p-weekly", percent: 20 }],
+    };
+    const read = spyOn(quota, "readQuota").mockResolvedValue([row]);
+    try {
+      const ask = () => routeNew("agy", settings, { cwd: "/work", now, fallback: true });
+      await expect(ask()).rejects.toThrow("confirmed allowance");
+      row.agyGroup = "gemini";
+      await expect(ask()).rejects.toThrow("confirmed allowance");
+      row.windows.push({ label: "gemini-weekly", percent: 100, resetsAt: later });
+      await expect(ask()).rejects.toThrow("at its limit");
+      row.windows[1] = { label: "gemini-weekly", percent: 50, resetsAt: later };
+      expect(await ask()).toEqual({ env: {} });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test("a refused session skips uninstalled and disabled commands and respects permitted destinations", async () => {
+    const chosen: string[] = [];
+    const route: typeof routeNew = async (agent) => {
+      chosen.push(agent);
+      return { env: {} };
+    };
+    const available = {
+      ...settings,
+      agents: { codex: ["/missing/kiln-codex"], muse: [], opencode: [process.execPath], agy: [process.execPath] },
+    };
+    const options = { cwd: "/work", now, skip: ["default"] };
+    expect((await routeAfterLimit("claude", available, options, route)).agent).toBe("agy");
+    expect(chosen).toEqual(["claude", "agy"]);
+    await expect(routeAfterLimit("claude", available, { ...options, fallbacks: ["codex"] }, route)).rejects.toThrow(
+      "command unavailable",
+    );
   });
 });

@@ -48,6 +48,7 @@ import {
   spawnUsage,
   watchSpawnExit,
 } from "./spawn";
+import * as tmux from "./tmux";
 import { ended, exists, kill, kiln as kilnPath, paneIdentity, paneState, respawn, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
@@ -296,7 +297,7 @@ for (const status of [1, 0]) {
     Bun.env.CODEX_HOME = join(root, "codex");
     try {
       await expect(spawnAgent({ agent: "codex", dir: root, prompt: "go" }, "claude:parent")).rejects.toThrow(
-        `Codex exited with status ${status} before it started:\nNot inside a trusted directory.`,
+        `Codex exited with status ${status} before Kiln identified its conversation:\nNot inside a trusted directory.`,
       );
       // No pane, outbox or exit report is left for a child that never ran.
       const listed = Bun.spawnSync([
@@ -355,8 +356,8 @@ for (const lag of ["once", "past the wait"] as const) {
     try {
       await expect(spawnAgent({ agent: "codex", dir: root, prompt: "go" }, "claude:parent")).rejects.toThrow(
         lag === "once"
-          ? "Codex exited with status 0 before it started:\nNot inside a trusted directory."
-          : /^Codex exited with status (0|-1) before it started:\nNot inside a trusted directory\.$/,
+          ? "Codex exited with status 0 before Kiln identified its conversation:\nNot inside a trusted directory."
+          : /^Codex exited with status (0|-1) before Kiln identified its conversation:\nNot inside a trusted directory\.$/,
       );
       expect(lagged).toBe(true);
     } finally {
@@ -1650,6 +1651,75 @@ test("a live relay leaves its receipt queued if the spawn record cannot be read"
     discovery.mockRestore();
     if (state === undefined) delete Bun.env.XDG_STATE_HOME;
     else Bun.env.XDG_STATE_HOME = state;
+  }
+});
+
+test("a spawn carries its explicit account pin into its tmux launch", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  const config = Bun.env.XDG_CONFIG_HOME;
+  const root = join(paneDir, "spawn-account-pin");
+  Bun.env.XDG_STATE_HOME = join(root, "state");
+  Bun.env.XDG_CONFIG_HOME = join(root, "config");
+  mkdirSync(join(root, "config", "kiln"), { recursive: true });
+  writeFileSync(
+    join(root, "config", "kiln", "config.toml"),
+    `[agents]\nclaude = [${JSON.stringify(process.execPath)}]\n`,
+  );
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([{ agent: "claude", windows: [], source: "none" }]);
+  const pane = spyOn(tmux, "start").mockReturnValue(false);
+  try {
+    await expect(spawnAgent({ agent: "claude", dir: root, prompt: "continue", account: "default" })).rejects.toThrow(
+      "could not start Claude",
+    );
+    expect(pane.mock.calls[0]?.[8]?.accountPinned).toBe(true);
+  } finally {
+    pane.mockRestore();
+    usage.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    if (config === undefined) delete Bun.env.XDG_CONFIG_HOME;
+    else Bun.env.XDG_CONFIG_HOME = config;
+  }
+});
+
+test("a headless run explicitly pinned at launch records its refusal without restarting", async () => {
+  const name = "pin-at-launch";
+  const parent = "claude:pinned-child-parent";
+  const previous = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "pinned-launch-state");
+  const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([]);
+  const limit = spyOn(limits, "detectLimit").mockReturnValue({});
+  const route = spyOn(routing, "routeAfterLimit");
+  try {
+    expect(
+      start(name, paneDir, ["sh", "-c", "exit 1"], "pinned", true, undefined, {}, undefined, { accountPinned: true }),
+    ).toBe(true);
+    for (let waited = 0; !ended(name) && waited < 2000; waited += 20) await Bun.sleep(20);
+    recordSpawn({
+      agent: "codex",
+      id: "account-pinned-id",
+      account: "team",
+      cwd: paneDir,
+      pane: name,
+      startedAt: Date.now(),
+      brief: "continue the task",
+    });
+    await reportSpawnExit(name, "", parent);
+    expect(route).not.toHaveBeenCalled();
+    expect(
+      takeUnread(parent)
+        .map((message) => message.body)
+        .join("\n"),
+    ).toContain("pinned to codex account team");
+  } finally {
+    kill(name);
+    route.mockRestore();
+    limit.mockRestore();
+    usage.mockRestore();
+    discovery.mockRestore();
+    if (previous === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = previous;
   }
 });
 
