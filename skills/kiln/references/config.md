@@ -42,9 +42,9 @@ A new session or `kiln msg spawn` uses the account with the most headroom and sk
 the account as spent until its reset (shown red in the footer) and starts the work again on another
 account. Claude resumes the same conversation, since its accounts share one transcript store; Codex, Muse and
 OpenCode start fresh with the brief and the last output, and the parent is told which happened.
+When every Claude account is at its limit, an unpinned new task starts on the first available provider with reported allowance: Codex, Muse, then Antigravity on Gemini. A phone start can switch to Codex. Provider-specific model and effort overrides end when the provider changes.
 An interactive Claude session kiln started that stops on its usage limit is restarted in its own
-pane on another account, in the same conversation, with a notice and a desktop notification. A
-session no account can take stays where it is and the notice says why. When a spent account's
+pane on another account, in the same conversation, with a notice and a desktop notification. When Claude is exhausted, the successor opens in its own pane with the Claude transcript. If no provider can take the task, the notice says why. When a spent account's
 limit has passed, a notification says it has allowance again.
 
 A Claude account whose token expired while idle is renewed by Claude Code: kiln runs

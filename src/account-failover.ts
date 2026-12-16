@@ -7,19 +7,28 @@ import { claudeRecord } from "./claude-inbox";
 import { claudeUsageSince } from "./claude-usage";
 import { spendsAccount } from "./limit-scope";
 import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
-import { routeAfterLimit, routeNew } from "./routing";
-import type { Session } from "./sessions";
+import { routeAfterLimit, routeNew, withProviderFallback } from "./routing";
+import { type Agent, agentName, type Session } from "./sessions";
 import type { Settings } from "./settings";
-import { claudeRefusedAt, handoffReceiptNotice, headlessSpawn, moveClaude, moveToCodex } from "./spawn";
+import {
+  claudeRefusedAt,
+  handoffReceiptNotice,
+  headlessSpawn,
+  moveClaude,
+  moveToProvider,
+  ProviderLaunchUnconfirmed,
+} from "./spawn";
 import { recordSpent } from "./spent";
+import { paneState } from "./tmux";
 
 /** What became of a Claude session found stopped on its account's usage limit. */
 export type Failover =
   | { kind: "moved"; session: Session; to: string }
-  | { kind: "codex-started"; session: Session; to: string; child: string; receipt?: string }
+  | { kind: "handoff-started"; agent: Agent; session: Session; to: string; child: string; receipt?: string }
   /** No other account could take it; `reason` says when one has allowance again. */
   | { kind: "stuck"; session: Session; reason: string }
-  | { kind: "failed"; session: Session; to: string; agent?: "codex" };
+  | { kind: "unconfirmed"; session: Session; agent: Agent }
+  | { kind: "failed"; session: Session; to: string; agent: Agent };
 
 const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "failover");
 
@@ -76,7 +85,7 @@ let running = false;
 
 /**
  * Continue each interactive Claude session stopped on a usage limit on another Claude account in its own pane,
- * or in a fresh Codex conversation when Claude has no other account available. The limit comes from the session's transcript, with the reset time the
+ * or in a fresh conversation on an available provider when Claude has no other account available. The limit comes from the session's transcript, with the reset time the
  * provider gave, or for a run told to wrap up the one its account's usage first gives; once that time has passed, or
  * while that usage shows allowance left, its own account answers and it is left alone. A run told to wrap up is moved
  * only once Claude's own record says nothing of it runs. A headless spawn is left to its exit report, and a session
@@ -94,7 +103,7 @@ export async function failOverLimited(
   limitedUntil: typeof accountLimitedUntil = accountLimitedUntil,
   // The session's `activity` says whether it takes a prompt; only Claude's record says that nothing of it still runs.
   quiet: (pid: number) => boolean = (pid) => claudeRecord(pid).status === "idle",
-  moveCodex = moveToCodex,
+  moveProvider = moveToProvider,
 ): Promise<Failover[]> {
   if (running) return [];
   running = true;
@@ -123,6 +132,11 @@ export async function failOverLimited(
         }
         forgetReads();
       }
+      const pane = paneState(place.name);
+      if (pane !== "gone" && pane.accountPinned) {
+        if (first) events.push({ kind: "stuck", session, reason: `this run is pinned to Claude account ${account}` });
+        continue;
+      }
       let next: Awaited<ReturnType<typeof routeAfterLimit>>;
       try {
         next = await routeAfterLimit("claude", settings, { skip: [account], now, cwd: session.cwd }, route);
@@ -139,18 +153,31 @@ export async function failOverLimited(
         continue;
       }
       // A folder kiln never trusts for Claude, such as the home directory, cannot be restarted unattended.
-      const codex = next.agent === "codex";
+      const moved = await (next.agent === "claude"
+        ? move(place.name, id, session.cwd, next.route, settings)
+        : withProviderFallback(
+            next,
+            settings,
+            { cwd: session.cwd, now },
+            async (candidate) => {
+              next = candidate;
+              if (refusedAt(id) !== limited.at) return undefined;
+              return moveProvider(candidate.agent, place.name, id, session.cwd, candidate.route, settings);
+            },
+            route,
+          )
+      ).catch((error: unknown) => (error instanceof ProviderLaunchUnconfirmed ? error : false));
+      if (moved instanceof ProviderLaunchUnconfirmed) {
+        events.push({ kind: "unconfirmed", session, agent: next.agent });
+        continue;
+      }
       const to = next.route.name ?? defaultAccount;
-      const moved = await (codex ? moveCodex : move)(place.name, id, session.cwd, next.route, settings).catch(
-        () => false,
-      );
-      if (typeof moved === "object") events.push({ kind: "codex-started", session, to, ...moved });
+      if (typeof moved === "object") events.push({ kind: "handoff-started", agent: next.agent, session, to, ...moved });
       else if (moved) events.push({ kind: "moved", session, to });
       else {
         // A restart that failed is tried again on the next call, and reported once.
         rmSync(join(dir, `${id}.${limited.at}.moved`), { force: true });
-        if (claim(dir, id, limited.at, "failed"))
-          events.push({ kind: "failed", session, to, ...(codex ? { agent: "codex" } : {}) });
+        if (claim(dir, id, limited.at, "failed")) events.push({ kind: "failed", session, to, agent: next.agent });
       }
     }
   } finally {
@@ -166,12 +193,14 @@ export function failoverNotice(event: Failover): string {
   switch (event.kind) {
     case "moved":
       return `${title} reached its ${limit} and moved to Claude account ${event.to}`;
-    case "codex-started":
-      return `${title} reached its ${limit}. Codex handoff started on account ${event.to} as ${event.child}. Continuation unconfirmed. ${handoffReceiptNotice(event.receipt)}`;
+    case "handoff-started":
+      return `${title} reached its ${limit}. ${agentName(event.agent)} handoff started on account ${event.to} as ${event.child}. Continuation unconfirmed.${event.agent === "codex" ? ` ${handoffReceiptNotice(event.receipt)}` : ""}`;
     case "stuck":
       return `${title} reached its ${limit}${event.reason ? `: ${event.reason}` : ""}`;
+    case "unconfirmed":
+      return `${title} reached its ${limit}. Kiln could not confirm what ${agentName(event.agent)} ran. Check the provider history before resuming.`;
     case "failed": {
-      const destination = `${event.agent === "codex" ? "Codex" : "Claude"} account ${event.to}`;
+      const destination = `${agentName(event.agent)} account ${event.to}`;
       return `${title} reached its ${limit} and could not be restarted on ${destination}`;
     }
   }
