@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Claude tasks switch providers automatically when every Claude account is out of allowance.** Kiln tries Codex, then Muse, then Antigravity on Gemini. New tasks keep their prompt. Running tasks give the successor their Claude transcript. Phone starts can switch to Codex.
+
 ## [0.40.5] - 2026-12-11
 
 - **Pull request lookups no longer drain your GitHub rate limit.** Every kiln process on the machine shares one set of answers, so a branch or pull request is looked up once per minute in total instead of once per process. Lookups run through `ghp` when it is installed, and stop for every process after a rate-limit error until the reset time GitHub reports.

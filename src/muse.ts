@@ -213,6 +213,26 @@ function openLogId(pid: number): string | undefined {
   return undefined;
 }
 
+/** A terminal wrapper can stay alive while its child owns the Muse conversation. */
+export function museConversationId(pid: number): string | undefined {
+  const seen = new Set<number>();
+  while (!seen.has(pid)) {
+    seen.add(pid);
+    const id = openLogId(pid);
+    if (id) return id;
+    try {
+      // Follow only an unambiguous wrapper chain. A session can itself spawn multiple other conversations.
+      const children = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim().split(/\s+/);
+      const child = Number(children[0]);
+      if (children.length !== 1 || !child) return undefined;
+      pid = child;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 /** The live listing, or undefined when it could not be read: registry identity is then uncorroborated. */
 async function listedSessions(): Promise<Map<string, ListedMuse> | undefined> {
   if (!Bun.which("muse")) return undefined;

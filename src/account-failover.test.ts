@@ -1,13 +1,15 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
+import { startFromPhone } from "./launcher";
 import type { QuotaAccount } from "./quota";
+import * as quota from "./quota";
 import * as savedSessions from "./saved-sessions";
-import type { Session } from "./sessions";
+import { agentName, type Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
-import { moveClaude, moveToCodex } from "./spawn";
+import { moveClaude, moveToProvider } from "./spawn";
 import { spentUntil } from "./spent";
 import { exists, respawn, start } from "./tmux";
 import { killServer } from "./tmux-server";
@@ -129,7 +131,11 @@ test("a session no account can take is reported once and left in its pane", asyn
     limited: { resetsAt: now + 60_000, at: now },
     place: { kind: "kiln", name: "claude-none" },
   };
-  const settings: Settings = { ...defaults, accounts: [{ agent: "claude", name: "two", home: join(root, "two") }] };
+  const settings: Settings = {
+    ...defaults,
+    agents: { ...defaults.agents, codex: [process.execPath], muse: [], opencode: [], agy: [] },
+    accounts: [{ agent: "claude", name: "two", home: join(root, "two") }],
+  };
   const full = async (agent: string): Promise<never> => {
     throw new Error(`every ${agent} account is at its limit`);
   };
@@ -141,7 +147,7 @@ test("a session no account can take is reported once and left in its pane", asyn
   const dir = join(root, "stuck-claims");
   const events = await failOverLimited([session], settings, now, dir, full, move, () => now);
   expect(events.map(failoverNotice)).toEqual([
-    "stuck reached its usage limit: every claude account is at its limit. Codex fallback unavailable: every codex account is at its limit",
+    "stuck reached its usage limit: every claude account is at its limit. codex fallback unavailable: every codex account is at its limit",
   ]);
   expect(await failOverLimited([session], settings, now, dir, full, move, () => now)).toEqual([]);
   // An account that opens later takes it on the next look.
@@ -150,6 +156,49 @@ test("a session no account can take is reported once and left in its pane", asyn
     (await failOverLimited([session], settings, now, dir, open, move, () => now)).map((event) => event.kind),
   ).toEqual(["moved"]);
   expect(moved).toEqual(["claude-none"]);
+});
+
+test("a live session explicitly pinned at launch stays in its pane when its account is spent", async () => {
+  const now = Date.now();
+  const command = join(root, "pinned-claude");
+  writeFileSync(command, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([{ agent: "claude", windows: [], source: "none" }]);
+  let name: string;
+  try {
+    const launched = await startFromPhone(
+      "claude",
+      root,
+      "continue the work",
+      {
+        ...defaults,
+        zoxide: false,
+        agents: { ...defaults.agents, claude: [command] },
+      },
+      "default",
+    );
+    if (launched.kind !== "attach") throw new Error("pinned Claude fixture failed to start");
+    name = launched.name;
+  } finally {
+    usage.mockRestore();
+  }
+  const session: Session = {
+    id: "pinned-session",
+    agent: "claude",
+    account: "default",
+    title: "pinned",
+    cwd: root,
+    startedAt: now,
+    limited: { at: now, resetsAt: now + 60_000 },
+    place: { kind: "kiln", name },
+  };
+  const route = async () => {
+    throw new Error("unexpected route after an explicit pin");
+  };
+  const events = await failOverLimited([session], defaults, now, join(root, "pin-claims"), route);
+  expect(events.map(failoverNotice)).toEqual([
+    "pinned reached its usage limit: this run is pinned to Claude account default",
+  ]);
+  expect(exists(name)).toBe(true);
 });
 
 test("a session told to wrap up moves only while its account's usage shows it out of allowance", async () => {
@@ -290,10 +339,12 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
   const dir = join(root, "codex-claims");
   const failover = (settings: Settings, claims = dir) =>
     failOverLimited([session], settings, now, claims, route, move, () => now, undefined, undefined, moveCodex);
-  expect((await failover(defaults)).map(failoverNotice)).toEqual([
+  expect(
+    (await failover({ ...defaults, agents: { ...defaults.agents, codex: [process.execPath] } })).map(failoverNotice),
+  ).toEqual([
     `task reached its usage limit. Codex handoff started on account default as codex:child. Continuation unconfirmed. Check the first acknowledgment for this handoff with kiln msg handoff ${receipt}`,
   ]);
-  expect(await failover(defaults)).toEqual([]);
+  expect(await failover({ ...defaults, agents: { ...defaults.agents, codex: [process.execPath] } })).toEqual([]);
   expect(attempts.slice(0, 2)).toEqual(["claude", "codex"]);
   attempts.length = 0;
   expect(
@@ -341,9 +392,9 @@ test.each([true, false])(
     };
     const store = registered ? undefined : spyOn(savedSessions, "recordSpawn").mockReturnValue(false);
     const spawn = spyOn(Bun, "spawn");
-    let launch: Awaited<ReturnType<typeof moveToCodex>>;
+    let launch: Awaited<ReturnType<typeof moveToProvider>>;
     try {
-      launch = await moveToCodex(name, id, root, { env: {} }, settings);
+      launch = await moveToProvider("codex", name, id, root, { env: {} }, settings);
       const watch = spawn.mock.calls.find(([command]) => Array.isArray(command) && command.includes("watch"))?.[0];
       expect(watch?.slice(-6)).toEqual([
         "msg",
@@ -372,3 +423,80 @@ test.each([true, false])(
     expect(exists(name)).toBe(true);
   },
 );
+
+test.each([
+  ["muse", "full"],
+  ["muse", "failed before start"],
+  ["agy", "full"],
+  ["muse", "exited during discovery"],
+] as const)("a watched refusal starts one interactive %s handoff when Codex is %s", async (provider, codex) => {
+  const id = crypto.randomUUID();
+  const successor = crypto.randomUUID();
+  const name = `claude-${id}`;
+  const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
+  mkdirSync(project, { recursive: true });
+  const transcript = join(project, `${id}.jsonl`);
+  writeFileSync(transcript, "");
+  const log =
+    provider === "muse"
+      ? join(root, "muse", "sessions", "2026", "12", "01", successor, "session.jsonl")
+      : join(root, "antigravity-cli", "conversations", `${successor}.db`);
+  mkdirSync(dirname(log), { recursive: true });
+  const wrapper = join(root, "muse-wrapper");
+  writeFileSync(wrapper, '#!/bin/sh\n"$@" &\nwait\n', { mode: 0o755 });
+  const received = join(root, `${successor}-prompt`);
+  const fake = join(root, `fake-${provider}`);
+  writeFileSync(
+    fake,
+    ["#!/bin/sh", 'exec 3>"$1"', "shift", 'out="$1"; shift', 'printf "%s\\n" "$@" > "$out"', "exec sleep 30"].join(
+      "\n",
+    ),
+    { mode: 0o755 },
+  );
+  const now = Date.now();
+  const session: Session = {
+    agent: "claude",
+    id,
+    title: "task",
+    account: "default",
+    cwd: root,
+    startedAt: now,
+    limited: { resetsAt: now + 60_000, at: now },
+    place: { kind: "kiln", name },
+  };
+  const codexCommand = join(root, `codex-${id}`);
+  const actions = join(root, `actions-${id}`);
+  writeFileSync(codexCommand, '#!/bin/sh\nprintf "action\\n" >> "$1"\nexit 1\n', { mode: 0o755 });
+  const settings = {
+    ...defaults,
+    agents: {
+      ...defaults.agents,
+      codex: [codexCommand, actions],
+      muse: [],
+      [provider]: [...(provider === "muse" ? [wrapper] : []), fake, log, received],
+    },
+  };
+  const route = async (agent: string) => {
+    if (agent === "codex" && codex === "failed before start") rmSync(codexCommand);
+    if (agent !== provider && !(agent === "codex" && codex !== "full")) throw new Error(`${agent} is full`);
+    return { env: {} };
+  };
+  expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+  const check = () =>
+    failOverLimited([session], settings, now, join(root, "handoff-claims"), route, undefined, () => now);
+  if (codex === "exited during discovery") {
+    expect((await check()).map((event) => event.kind)).toEqual(["unconfirmed"]);
+    expect(await check()).toEqual([]);
+    expect(readFileSync(actions, "utf8")).toBe("action\n");
+    expect(existsSync(received)).toBe(false);
+    return;
+  }
+  expect((await check()).map(failoverNotice)).toEqual([
+    `task reached its usage limit. ${agentName(provider)} handoff started on account default as ${provider}:${successor}. Continuation unconfirmed.`,
+  ]);
+  expect(await check()).toEqual([]);
+  const prompt = readFileSync(received, "utf8");
+  expect(prompt).toStartWith(provider === "muse" ? "--\n" : "--prompt-interactive=");
+  expect(prompt).toContain(transcript);
+  expect(prompt).not.toContain("@handoff:");
+});

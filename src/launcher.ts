@@ -12,7 +12,7 @@ import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
-import { type Route, routed, routeNew } from "./routing";
+import { ProviderStartFailed, type Route, routed, routeForStart, routeNew, withProviderFallback } from "./routing";
 import { forget, restoreRow, savedRow } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
 import { type Agent, agentName, agents, listSessions, type Session } from "./sessions";
@@ -270,6 +270,7 @@ async function launch(
   prompt?: string,
   keep = false,
   route: Pick<Route, "env" | "unset"> = { env: {} },
+  { accountPinned, fallback }: { accountPinned?: boolean; fallback?: boolean } = {},
 ): Promise<Outcome> {
   const name = sessionName(agent, resume);
   if (resume && exists(name)) {
@@ -279,6 +280,7 @@ async function launch(
     if (!left || (!reapEnded(left) && exists(name))) return { kind: "attach", name };
   }
   if (!isDirectory(cwd)) return notice(`${tilde(cwd)} is not a directory`);
+  let attempted = false;
   try {
     const command = settings.agents[agent];
     if (!command[0] || !Bun.which(command[0])) throw new Error(`${command[0] ?? agentName(agent)} is not on PATH`);
@@ -286,12 +288,16 @@ async function launch(
     const codeMode = agent === "claude" && resume !== undefined && claudeCodeMode(cwd, resume);
     const env = { ...route.env, ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}) };
     const argv = routed(agentCommand(agent, settings, resume, prompt, codeMode), route);
-    if (!start(name, cwd, argv, title, keep, undefined, env, closedHook()))
+    // A tmux setup command can fail after its new-session command has already launched the provider.
+    attempted = true;
+    if (!start(name, cwd, argv, title, keep, undefined, env, closedHook(), { accountPinned }))
       throw new Error(`could not start ${agentName(agent)}: ${tmuxFailure()}`);
     if (settings.zoxide) recordDirectory(cwd);
     return { kind: "attach", name, notice: remoteProblem };
   } catch (error) {
-    return notice(error instanceof Error ? error.message : "Could not start session");
+    const reason = error instanceof Error ? error.message : "Could not start session";
+    if (fallback && !attempted) throw new ProviderStartFailed(reason);
+    return notice(reason);
   }
 }
 
@@ -437,7 +443,7 @@ async function resumeRoute(agent: Agent, cwd: string, settings: Settings): Promi
   }
 }
 
-/** A new session on the account with the most headroom; one whose every account is at its limit is not started. */
+/** Start a new conversation on the account selected for this directory. */
 export async function createSession(agent: Agent, cwd: string, settings: Settings): Promise<Outcome> {
   return startSession(agent, cwd, settings);
 }
@@ -463,7 +469,6 @@ async function startSession(
   { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean } = {},
   local = false,
 ): Promise<Outcome> {
-  const title = `${agent} · ${cwd}`;
   try {
     const target = local ? undefined : remoteDirectory(settings, cwd);
     if (target) {
@@ -483,19 +488,25 @@ async function startSession(
       const terminal = returnedTerminal(output);
       return phone
         ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
-        : attachRemote(target.remote, ["--pane", terminal], terminal, title);
+        : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
     }
-    const route = await routeNew(agent, settings, { cwd, requested: account });
-    return launch(
-      agent,
-      cwd,
-      phone ? { ...settings, remoteControl: true } : settings,
-      title,
-      undefined,
-      prompt,
-      false,
-      route,
-    );
+    const options = { cwd, requested: account, ...(phone ? { fallbacks: ["codex" as const] } : {}) };
+    const next = await routeForStart(agent, settings, options);
+    const startSelected = (selected: typeof next) =>
+      launch(
+        selected.agent,
+        cwd,
+        phone ? { ...settings, remoteControl: true } : settings,
+        `${selected.agent} · ${cwd}`,
+        undefined,
+        prompt,
+        false,
+        selected.route,
+        { accountPinned: account !== undefined, fallback: selected.agent !== agent },
+      );
+    return next.agent === agent
+      ? await startSelected(next)
+      : await withProviderFallback(next, settings, options, startSelected);
   } catch (error) {
     return notice(error instanceof Error ? error.message : "Could not choose an account");
   }
