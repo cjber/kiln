@@ -70,11 +70,12 @@ export function processAgent(args: readonly string[]): Agent | undefined {
   return undefined;
 }
 
-function nearestAgent(pid = process.ppid): Agent | undefined {
+/** The nearest agent process above `pid`, `pid` included. */
+export function agentAncestor(pid = process.ppid): { agent: Agent; pid: number } | undefined {
   for (let current: number | undefined = pid; current && current > 1; ) {
     try {
       const agent = processAgent(readFileSync(`/proc/${current}/cmdline`, "utf8").split("\0"));
-      if (agent) return agent;
+      if (agent) return { agent, pid: current };
       const stat: string = readFileSync(`/proc/${current}/stat`, "utf8");
       current = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
     } catch {
@@ -90,7 +91,7 @@ function nearestAgent(pid = process.ppid): Agent | undefined {
  */
 export function callerIdentity(
   environment: Record<string, string | undefined> = process.env,
-  nearest: Agent | null = nearestAgent() ?? null,
+  nearest: Agent | null = agentAncestor()?.agent ?? null,
 ): string | undefined {
   const present = (Object.entries(sessionVariables) as [Agent, string][]).filter(([, name]) => environment[name]);
   const own = nearest ? present.find(([agent]) => agent === nearest) : present.length === 1 ? present[0] : undefined;

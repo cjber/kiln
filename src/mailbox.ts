@@ -236,6 +236,28 @@ export function takeUnread(to: string, path = mailboxPath(), now = Date.now()): 
     .immediate();
 }
 
+/**
+ * Messages to `to` posted after mailbox position `after` (a row id; 0 is the start), whatever has become of them, with
+ * each one's position, oldest first. `end` is the newest position in the mailbox, to read on from next time.
+ */
+export function addressedAfter(
+  to: string,
+  after: number,
+  path = mailboxPath(),
+): { messages: (Message & { position: number })[]; end: number } {
+  if (!existsSync(path)) return { messages: [], end: after };
+  const db = open(path);
+  const { end } = db.query<{ end: number | null }, []>("SELECT max(rowid) AS end FROM messages").get() ?? { end: null };
+  // Row ids count on from the newest row, so they only fall back when expiry emptied the table: read it all again.
+  const from = (end ?? 0) < after ? 0 : after;
+  const rows = db
+    .query<Row & { position: number }, [string, number]>(
+      'SELECT rowid AS position, * FROM messages WHERE "to" = ? AND rowid > ? ORDER BY rowid',
+    )
+    .all(to, from);
+  return { messages: rows.map((row) => ({ ...message(row), position: row.position })), end: end ?? 0 };
+}
+
 /** Read pending messages without acknowledging them. The caller must ack each id after forwarding it. */
 export function peekUnread(to: string, path = mailboxPath()): Message[] {
   if (!existsSync(path)) return [];

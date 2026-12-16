@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Claude Code sessions can wait on kiln and GitHub events instead of polling.** `kiln mcp` is an MCP server offering three events: `kiln.message` for a new kiln message to the session, `github.pr` for a pull request turning red, conflicting, green, blocked, merged or closed, and `github.run` for a workflow run finishing. Register it with `claude mcp add -s user kiln -- kiln mcp`.
+
 ## [0.40.6] - 2026-12-16
 
 - **Claude tasks switch providers automatically when every Claude account is out of allowance.** Kiln tries Codex, then Muse, then Antigravity on Gemini. New tasks keep their prompt. Running tasks give the successor their Claude transcript. Phone starts can switch to Codex.

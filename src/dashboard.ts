@@ -107,7 +107,7 @@ type Run = (argv: string[], cwd: string) => Promise<string>;
 const ghCommand = () => Bun.which("ghp") ?? "gh";
 
 /** A command's stdout; a non-zero exit or a hang past the timeout is an error. */
-async function run(argv: string[], cwd: string): Promise<string> {
+export async function run(argv: string[], cwd: string): Promise<string> {
   const child = Bun.spawn(argv[0] === "gh" ? [ghCommand(), ...argv.slice(1)] : argv, {
     cwd,
     stdin: "ignore",
