@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.40.6] - 2026-12-16
+
 - **Claude tasks switch providers automatically when every Claude account is out of allowance.** Kiln tries Codex, then Muse, then Antigravity on Gemini. New tasks keep their prompt. Running tasks give the successor their Claude transcript. Phone starts can switch to Codex.
 
 ## [0.40.5] - 2026-12-11
