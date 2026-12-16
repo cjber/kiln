@@ -315,7 +315,7 @@ function queueLabel(root: string): string {
   }
 }
 
-const defaultShare = () => new GhShare(join(statusCacheDir(), "gh"));
+export const defaultShare = () => new GhShare(join(statusCacheDir(), "gh"));
 
 type Cached<T> = { value?: T; checkedAt: number; pending: boolean };
 
@@ -371,7 +371,7 @@ function plan<T>(share: GhShare | undefined, keys: readonly string[], age: numbe
 }
 
 /** After a rate-limit error, every process waits until the reset GitHub reports. */
-async function holdOffAfter(share: GhShare | undefined, exec: Run, error: unknown) {
+export async function holdOffAfter(share: GhShare | undefined, exec: Run, error: unknown) {
   if (!share || !isRateLimit(error)) return;
   const limits = await exec(["gh", "api", "rate_limit"], homedir()).catch(() => undefined);
   share.holdOff(resetFrom(limits, Date.now()));

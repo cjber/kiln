@@ -1,16 +1,14 @@
-import { watch } from "node:fs";
+import { mkdirSync, watch } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
 import { INVALID_PARAMS, McpServer, ProtocolError } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import packageJson from "../package.json";
 import { claudeRecord } from "./claude-inbox";
-import { run } from "./dashboard";
-import { GhShare, isRateLimit, resetFrom } from "./gh-shared";
+import { defaultShare, holdOffAfter, run } from "./dashboard";
 import { addressedAfter, mailboxPath, peerName } from "./mailbox";
 import { type EventSource, eventsExtension, type Occurrence } from "./mcp-events";
 import { agentAncestor, callerIdentity } from "./messages";
-import { statusCacheDir } from "./status-cache";
 
 /** GitHub is read no more often than this without an event to say something changed. */
 const GITHUB_POLL_MS = 60_000;
@@ -67,6 +65,8 @@ export const kilnMessage: EventSource<typeof messageInput> = {
   // directory hears every post without a timer.
   watch(_args, wake, signal) {
     const path = mailboxPath();
+    // The first message creates the mailbox; its directory has to exist before then to be watched.
+    mkdirSync(dirname(path), { recursive: true });
     const watcher = watch(dirname(path), { signal }, (_kind, file) => {
       if (file?.startsWith(basename(path))) wake();
     });
@@ -74,20 +74,15 @@ export const kilnMessage: EventSource<typeof messageInput> = {
   },
 };
 
-const share = () => new GhShare(join(statusCacheDir(), "gh"));
-
 /** A GitHub REST read through `ghp` when installed; a rate-limit error holds every kiln process off until the reset. */
 async function readGitHub(path: string): Promise<unknown> {
-  const shared = share();
-  const holdOff = shared.holdOffUntil();
+  const share = defaultShare();
+  const holdOff = share.holdOffUntil();
   if (holdOff > Date.now()) throw new Error(`GitHub rate limit reached; reads resume at ${iso(holdOff)}`);
   try {
     return JSON.parse(await run(["gh", "api", path], homedir()));
   } catch (error) {
-    if (isRateLimit(error)) {
-      const limits = await run(["gh", "api", "rate_limit"], homedir()).catch(() => undefined);
-      shared.holdOff(resetFrom(limits, Date.now()));
-    }
+    await holdOffAfter(share, run, error);
     throw error;
   }
 }

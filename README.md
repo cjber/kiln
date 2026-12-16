@@ -179,7 +179,7 @@ With `pr_messages = true` in `config.toml`, `kiln serve` (the service `kiln setu
 claude mcp add -s user kiln -- kiln mcp
 ```
 
-Claude Code subscribes in an interactive session with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` set, Code Mode off and a permission mode that asks: ask it which events it can subscribe to, and approve the prompt. `/tasks` lists the subscriptions.
+Claude Code subscribes in an interactive session with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` set, Code Mode off and a permission mode that asks: ask it which events it can subscribe to, and approve the prompt. `/tasks` lists the subscriptions. On the Team and Enterprise plans MCP events are off until an administrator turns them on for the organization.
 
 | Event | Arguments | Fires when |
 | --- | --- | --- |
