@@ -198,16 +198,18 @@ kiln dashboard --open     # and opens it in your browser
 kiln dashboard --port 8000
 ```
 
-A web page that keeps track of your pull requests across every repository, with the sessions working on them. A 24h, 7d or 30d toggle sets the range. At the top it shows how many pull requests you merged, how many you closed without merging, how many are open now and how many of those are drafts, lines added and removed by merged pull requests, and the median time from opening to merging. Below that:
+A web page that fits every repository you work in on one screen, sorted by what each one needs from you. A repository counts when you have a pull request open in it or merged or closed one there in the last 30 days. Each row has a strip of merges per day over the last 14 days, its open pull requests counted by stage (conflict, failing checks, changes requested, ready, pending, draft), when it last changed, and a dot when a session is working there. The lanes:
 
-- **Live now:** a strip of the sessions working or waiting on you, each with its agent, repository, title and open pull requests.
-- **Two charts:** merges per day (per hour at 24h), stacked by owner, and lines merged per day, added above the axis and removed below.
-- **A repository table:** open pull requests coloured by stage (failing, checks running, green, draft), merged and closed counts, a sparkline, lines added and removed, and the last activity.
-- **Two lists:** the oldest open pull requests and the biggest merges.
+- **Needs you:** a pull request has a merge conflict, a failing check or a review requesting changes. The most urgent one's title shows under the repository.
+- **Ready to merge:** a pull request is mergeable with every check passed.
+- **In flight:** only drafts and pull requests still pending: checks running, or GitHub has not yet said they merge cleanly.
+- **Shipped · 7 days:** nothing open, something merged or closed this week.
+
+Repositories quiet for longer sit as chips along the bottom. The header counts repositories, those active this week, open pull requests and merges over 30 days.
 
 History comes from GitHub search, one day at a time. Past days are kept for six hours and today for five minutes, shared by every kiln process on the machine, and searches only run while the page is open.
 
-<img src="assets/dashboard.png" alt="kiln dashboard with totals, a live session strip, merge and line charts and a per-repository table" />
+<img src="assets/dashboard.png" alt="kiln dashboard with every repository in four lanes: needs you, ready to merge, in flight and shipped this week, and quiet repositories as chips" />
 
 `dashboard_window` in the config (see [Settings](#settings)) opens the page in its own window when kiln starts on a desktop and no window already shows it, starting the server if none is running.
 

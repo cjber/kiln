@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **The dashboard shows every repository on one screen, sorted by what it needs from you.** Four lanes replace the charts and the repository table: needs you (a merge conflict, a failing check or requested changes, with the pull request's title), ready to merge, in flight, and shipped this week. Each repository has a 14-day merge strip, its open pull requests by stage and a dot when a session is working there. Repositories quiet for over a week sit as chips along the bottom.
+
 ## [0.42.0] - 2026-12-17
 
 - **`auto` is the default agent.** The new-session picker, `kiln start`, `kiln msg spawn` and the phone start offer `auto` first. It starts the first of Claude (every account, most headroom first), Codex, Antigravity, Muse, OpenCode and Pi that is visible, installed and has allowance, and the notice says why the others were skipped. The fallback after Claude's limit now tries Antigravity before Muse. Antigravity and Pi stay single-login: Antigravity keeps one Google login in the OS keyring and Pi reports no allowance to route on.

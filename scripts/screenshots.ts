@@ -450,13 +450,16 @@ async function shootEdits(
 async function shootDashboard(): Promise<void> {
   const now = Date.now();
   const minutesAgo = (minutes: number) => now - minutes * 60_000;
+  const ownerOf = (repository: string) =>
+    ["nebula", "nebula-desktop", "fastbrowse", "parallax"].includes(repository) ? "agent-labs-dev" : "cjber";
   const pull = (
     repository: string,
     number: number,
-    mode: "green" | "checks" | "failing" | "draft" | "done",
+    mode: "green" | "checks" | "failing" | "conflict" | "draft" | "done",
+    title = `Pull request ${number}`,
   ): PullRequest => ({
     number,
-    url: `https://github.com/cjber/${repository}/pull/${number}`,
+    url: `https://github.com/${ownerOf(repository)}/${repository}/pull/${number}`,
     state: mode === "done" ? "MERGED" : "OPEN",
     draft: mode === "draft",
     additions: 84,
@@ -468,8 +471,9 @@ async function shootDashboard(): Promise<void> {
       running: mode === "checks" ? 2 : 0,
     },
     repository,
-    title: `Pull request ${number}`,
+    title,
     createdAt: now - number * 9 * 60_000,
+    mergeable: mode === "conflict" ? "CONFLICTING" : "MERGEABLE",
   });
   const row = (
     title: string,
@@ -515,7 +519,6 @@ async function shootDashboard(): Promise<void> {
   ];
 
   // Thirty days of merged and closed pull requests across the fixture's repositories, the same every run.
-  const owners = ["cjber", "cjber", "agent-labs-dev"];
   const names = [
     "tweaks-forever",
     "forever-core",
@@ -525,6 +528,12 @@ async function shootDashboard(): Promise<void> {
     "kiln",
     "skills",
     "nebula-desktop",
+    "skillup-forever",
+    "legacy-forever",
+    "fastbrowse",
+    "keeper",
+    "dotfiles",
+    "parallax",
   ];
   const repoPrs: RepoPr[] = [];
   for (let day = 0; day < 30; day++)
@@ -532,7 +541,7 @@ async function shootDashboard(): Promise<void> {
       const which = (day * 3 + index * 5) % names.length;
       const closedAt = now - day * 86_400_000 - index * 47 * 60_000;
       repoPrs.push({
-        repository: `${owners[which % owners.length]}/${names[which]}`,
+        repository: `${ownerOf(names[which] ?? "")}/${names[which]}`,
         number: 900 - day * 20 - index,
         title:
           ["Quest XP on the XP bar", "Minimap button replaces micro button", "Reconnect after sleep", "Journal filter"][
@@ -545,6 +554,20 @@ async function shootDashboard(): Promise<void> {
         deletions: 5 + ((day * 17 + index * 53) % 300),
       });
     }
+  // Repositories with nothing merged for over a week sit as chips along the bottom.
+  for (const [index, name] of ["oxide", "gantry", "shrike", "mayhem-fm"].entries()) {
+    const closedAt = now - (9 + index * 5) * 86_400_000;
+    repoPrs.push({
+      repository: `cjber/${name}`,
+      number: 40 + index,
+      title: "Tidy the README",
+      openedAt: closedAt - 3_600_000,
+      closedAt,
+      merged: true,
+      additions: 12,
+      deletions: 4,
+    });
+  }
   const repos: RepoActivity = { prs: repoPrs, missing: 0, days: 30 };
   const snapshot: DashboardSnapshot = {
     updatedAt: now,
@@ -552,11 +575,16 @@ async function shootDashboard(): Promise<void> {
     checking: 0,
     rows,
     openPrs: [
-      pull("tweaks-forever", 412, "checks"),
-      pull("forever-core", 388, "checks"),
-      pull("nebula", 224, "green"),
-      pull("kiln", 77, "failing"),
-      pull("skills", 31, "draft"),
+      pull("nebula", 230, "conflict", "Reconnect after sleep"),
+      pull("nebula", 224, "green", "Land the share sheet"),
+      pull("nebula", 221, "green", "Reduce the cold start"),
+      pull("kiln", 77, "failing", "Journal filter for the edits view"),
+      pull("skillup-forever", 52, "failing", "Recipe tooltips show skill-up odds"),
+      pull("nebula-desktop", 118, "green", "Window chrome follows the system"),
+      pull("fastbrowse", 64, "green", "Keep downloads in the profile"),
+      pull("tweaks-forever", 412, "checks", "Hunter aspect WeakAura"),
+      pull("forever-core", 388, "checks", "Minimap button replaces micro button"),
+      pull("skills", 31, "draft", "Refresh the shared skill list"),
     ],
   };
 
@@ -605,7 +633,7 @@ async function shootDashboard(): Promise<void> {
         "--disable-gpu",
         "--hide-scrollbars",
         "--force-dark-mode",
-        "--window-size=1440,2200",
+        "--window-size=1440,760",
         "--remote-debugging-port=0",
         `--user-data-dir=${profile}`,
         `http://127.0.0.1:${server.port}/`,
@@ -660,15 +688,15 @@ async function shootDashboard(): Promise<void> {
           waiting.set(id, resolve);
           socket.send(JSON.stringify({ id, method, params }));
         });
-      // The first event stream frame draws the cards; wait for it before taking the picture.
+      // The first event stream frame draws the repository rows; wait for it before taking the picture.
       for (let tries = 0; ; tries++) {
         const evaluated = await send("Runtime.evaluate", {
-          expression: "document.querySelectorAll('.card').length",
+          expression: "document.querySelectorAll('.lr').length",
           returnByValue: true,
         });
         const result = evaluated.result as { result?: { value?: number } } | undefined;
         if ((result?.result?.value ?? 0) > 0) break;
-        if (tries === 99) throw new Error("Dashboard did not render any session cards");
+        if (tries === 99) throw new Error("Dashboard did not render any repository rows");
         await Bun.sleep(50);
       }
       await Bun.sleep(250);
@@ -691,7 +719,7 @@ try {
   await shoot("list", ["j"], ["Codex · fix/retry-backoff", "[cloud-dev] Cache map tiles"]);
   await shoot("unavailable", [], ["status unavailable from provider"]);
   await shoot("archive", ["j", "x"], ["archive Codex in ~/code/atlas? y to confirm"]);
-  await shoot("new", ["n", "l"], ["[Codex]", "h/l or j/k pick agent"]);
+  await shoot("new", ["n", "l", "l"], ["[Codex]", "h/l or j/k pick agent"]);
   await shoot("skills", ["p"], ["kiln skills · project"], "kiln skills");
   await shootEdits("edits", [], ["f follow newest edit"]);
   await shootEdits("edits-file", ["enter"], ["]/[ next change"]);
