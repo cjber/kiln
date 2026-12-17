@@ -91,7 +91,8 @@ zoxide = true
 
 # Opens the kiln dashboard when kiln starts on a desktop and no window shows it yet,
 # starting its server if none runs. {url} is the dashboard's address; [] never opens it.
-# dashboard_window = ["google-chrome-stable", "--app={url}", "--user-data-dir=~/.local/share/kiln/dashboard-chrome"]
+# --ozone-platform=wayland gives the window a stable app id (chrome-127.0.0.1__-Default) for window rules.
+# dashboard_window = ["google-chrome-stable", "--ozone-platform=wayland", "--app={url}", "--user-data-dir=~/.local/share/kiln/dashboard-chrome"]
 dashboard_window = []
 
 # Enable the provider's own remote control for native desktop sessions.

@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **The dashboard's scroll bars match its colours.** A lane that overflows shows a thin dark scroll bar that brightens on hover, instead of Chrome's light default. The example `dashboard_window` in the config adds `--ozone-platform=wayland`, which gives the window a fixed app id for window-manager rules.
+
 ## [0.43.0] - 2026-12-17
 
 - **The dashboard shows every repository on one screen, sorted by what it needs from you.** Four lanes replace the charts and the repository table: needs you (a merge conflict, a failing check or requested changes, with the pull request's title), ready to merge, in flight, and shipped this week. Each repository has a 14-day merge strip, its open pull requests by stage and a dot when a session is working there. Repositories quiet for over a week sit as chips along the bottom.
