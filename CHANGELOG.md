@@ -15,6 +15,8 @@ verbatim.
 
 - **A Claude session moved to another account carries on without waiting at a prompt.** Resuming a conversation under a different login made Claude Code stop at a "This session belongs to another account" dialog, so a session kiln restarted after a usage limit sat there until someone answered. Kiln now resumes it on the new account in the same conversation, from failover, `kiln msg spawn --resume` and resuming from the list alike.
 
+- **The dashboard tracks your pull requests across every repository.** It shows merged, closed and open pull requests, lines changed and time to merge over 24 hours, 7 days or 30 days, with merges and lines per day, a table of every repository you touched, the oldest open pull requests and the biggest merges. A strip of live sessions replaces the session cards. The page uses a dark palette.
+- **The dashboard can open with kiln.** Set `dashboard_window` to a browser command and kiln opens the page in its own window on start when none shows it yet.
 - **OpenCode replies show again on the phone, in `kiln msg view` and in the edits view.** OpenCode 2.5 stores each reply's text and tool calls in their own table, so kiln showed only your own messages. Kiln now reads both the new layout and the old one.
 
 ## [0.41.0] - 2026-12-16

@@ -198,9 +198,18 @@ kiln dashboard --open     # and opens it in your browser
 kiln dashboard --port 8000
 ```
 
-A web page of every running session's progress, for keeping an eye on many agents at once. The header counts agents working, sessions waiting on you, and pull requests ready to merge. Each top-level session gets a card with its own lane and a lane for every child under it, showing its agent, repository, worktree, a five-step bar from working through pull request, checks, green and merged, its pull request or no PR yet, and how many files changed. Projects other than the busiest one collapse into dim pills, such as `nebula · 5 sessions · 2 PRs green`, which open when clicked. Under the header, a stacked area chart covers working and waiting agents over the last six hours with a hover readout, a donut splits every open pull request by stage, and each lane has a sparkline of when that session was working. The page keeps a light and a dark palette, pulses a lane when its stage changes, and fades a session that has been idle for 30 minutes.
+A web page that keeps track of your pull requests across every repository, with the sessions working on them. A 24h, 7d or 30d toggle sets the range. At the top it shows how many pull requests you merged, how many you closed without merging, how many are open now and how many of those are drafts, lines added and removed by merged pull requests, and the median time from opening to merging. Below that:
 
-<img src="assets/dashboard.png" alt="kiln dashboard with session cards, lanes and history graphs" />
+- **Live now:** a strip of the sessions working or waiting on you, each with its agent, repository, title and open pull requests.
+- **Two charts:** merges per day (per hour at 24h), stacked by owner, and lines merged per day, added above the axis and removed below.
+- **A repository table:** open pull requests coloured by stage (failing, checks running, green, draft), merged and closed counts, a sparkline, lines added and removed, and the last activity.
+- **Two lists:** the oldest open pull requests and the biggest merges.
+
+History comes from GitHub search, one day at a time. Past days are kept for six hours and today for five minutes, shared by every kiln process on the machine, and searches only run while the page is open.
+
+<img src="assets/dashboard.png" alt="kiln dashboard with totals, a live session strip, merge and line charts and a per-repository table" />
+
+`dashboard_window` in the config (see [Settings](#settings)) opens the page in its own window when kiln starts on a desktop and no window already shows it, starting the server if none is running.
 
 A session's project is the repository its directory belongs to, so worktrees count as their repository. A session's pull requests are the one for its branch and every one it opened with `gh pr create`, read from a Claude, Codex or Pi session's transcript. Its stage comes from the most urgent of them: Working with no pull request or a closed one, PR failing when a check failed, PR checks running, PR green, and Done once it is merged. A pull request labelled for the MergeLoop queue (the `label` in `.mergepatrol/mergepatrol.yml`, `mergepatrol` by default) is marked queued. A session on `main` or `master` has no branch pull request, only the ones it opened.
 
@@ -299,6 +308,10 @@ sort = "project"
 detach_key = "C-q"
 status_bar = true
 zoxide = true
+# Opens the kiln dashboard when kiln starts on a desktop and no window shows it yet,
+# starting its server if none runs. {url} is the dashboard's address; [] never opens it.
+# dashboard_window = ["google-chrome-stable", "--app={url}", "--user-data-dir=~/.local/share/kiln/dashboard-chrome"]
+dashboard_window = []
 cloud = true
 notifications = true
 claude_cloud = false

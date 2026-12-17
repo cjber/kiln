@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { type AppOptions, type Color, createTestApp } from "tui";
 import { createApp } from "../src/app";
 import type { DashboardRow, DashboardSnapshot, PullRequest } from "../src/dashboard";
+import type { RepoActivity, RepoPr } from "../src/dashboard-repos";
 import type { Ledger } from "../src/edits";
 import { createEditsView } from "../src/edits-view";
 import type { QuotaAccount } from "../src/quota";
@@ -467,189 +468,103 @@ async function shootDashboard(): Promise<void> {
       running: mode === "checks" ? 2 : 0,
     },
     repository,
+    title: `Pull request ${number}`,
+    createdAt: now - number * 9 * 60_000,
   });
-  const samples = (activity: Session["activity"]) =>
-    Array.from({ length: 120 }, (_, index) => {
-      switch (activity) {
-        case "working":
-          return index % 9 < 7 ? 1 : 0;
-        case "waiting":
-          return index % 11 < 3 ? 1 : 0;
-        case "idle":
-          return index % 20 < 2 ? 1 : 0;
-        default:
-          return 0;
-      }
-    });
   const row = (
-    id: string,
     title: string,
     agent: string,
     activity: Session["activity"],
     project: string,
-    worktree: string,
-    options: {
-      parent?: string;
-      stage?: DashboardRow["stage"];
-      prs?: PullRequest[];
-      changes?: number;
-      lastActiveAt?: number;
-      startedAt?: number;
-      lifecycle?: DashboardRow["lifecycle"];
-      branch?: string;
-    } = {},
+    options: { prs?: PullRequest[]; lastActiveAt?: number } = {},
   ): DashboardRow => ({
-    id,
-    parent: options.parent,
     title,
     agent,
     activity,
-    lifecycle: options.lifecycle,
     project,
-    worktree,
-    branch: options.branch,
     lastActiveAt: options.lastActiveAt ?? minutesAgo(1),
-    startedAt: options.startedAt ?? minutesAgo(38),
-    changes: options.changes,
     prs: options.prs ?? [],
-    stage: options.stage ?? "working",
-    workingSamples: samples(activity),
   });
-
-  const releases = row(
-    "claude:addon-releases",
-    "Addon releases, quest XP, asset rules",
-    "Claude",
-    "working",
-    "tweaks-forever",
-    "tweaks-forever",
-    { changes: 3, lastActiveAt: minutesAgo(0), startedAt: minutesAgo(46), branch: "cb/addon-releases" },
-  );
-  const aura = row(
-    "claude:hunter-aura",
-    "Hunter aspect WeakAura",
-    "Claude",
-    "waiting",
-    "tweaks-forever",
-    "tweaks-forever",
-    {
-      stage: "checks",
-      prs: [pull("tweaks-forever", 412, "checks")],
-      changes: 6,
-      lastActiveAt: minutesAgo(4),
-      startedAt: minutesAgo(22),
-      branch: "cb/hunter-aspect",
-    },
-  );
   const rows: DashboardRow[] = [
-    releases,
-    row("opencode:quest-xp", "Quest XP on the XP bar", "OpenCode", "working", "tweaks-forever", "tweaks-quest-xp", {
-      parent: releases.id,
-      changes: 19,
+    row("Addon releases, quest XP, asset rules", "Claude", "working", "tweaks-forever", {
+      lastActiveAt: minutesAgo(0),
     }),
-    row("opencode:asset-age", "Pre-Legion asset age check", "OpenCode", "working", "forever-core", "core-asset-age", {
-      parent: releases.id,
-      changes: 4,
+    row("Quest XP on the XP bar", "OpenCode", "working", "tweaks-forever"),
+    row("Pre-Legion asset age check", "OpenCode", "working", "forever-core"),
+    row("Minimap button replaces micro button", "OpenCode", "working", "forever-core", {
+      prs: [pull("forever-core", 388, "checks")],
     }),
-    row(
-      "opencode:minimap-button",
-      "Minimap button replaces micro button",
-      "OpenCode",
-      "working",
-      "forever-core",
-      "core-minimap-button",
-      { parent: releases.id, stage: "checks", prs: [pull("forever-core", 388, "checks")], changes: 7 },
-    ),
-    row("claude:release-notes", "SPF 1.22.36 · AGF 1.1.0 · FGF 0.3.37", "Claude", "idle", "forever-core", "main", {
-      parent: releases.id,
-      stage: "done",
-      prs: [pull("forever-core", 381, "done")],
-      changes: 0,
-      lastActiveAt: minutesAgo(9),
+    row("Hunter aspect WeakAura", "Claude", "waiting", "tweaks-forever", {
+      prs: [pull("tweaks-forever", 412, "checks")],
+      lastActiveAt: minutesAgo(4),
     }),
-    aura,
-    row(
-      "opencode:nameplates",
-      "Nameplate arrows, micro glyph",
-      "OpenCode",
-      "working",
-      "adventure-guide-forever",
-      "agf-410-411",
-      { parent: aura.id, changes: 17 },
-    ),
-    row(
-      "opencode:journal",
-      "Journal filter, tier frame recolour",
-      "OpenCode",
-      "waiting",
-      "field-guide-forever",
-      "fgf-tier-frame",
-      { parent: aura.id, changes: 41 },
-    ),
-  ];
-
-  const nebula = [
-    ["Fix the tray icon", "working", 0, undefined],
-    ["Land the share sheet", "waiting", 1, pull("nebula", 224, "green")],
-    ["Reduce the cold start", "working", 2, pull("nebula", 221, "green")],
-    ["Tidy the settings copy", "idle", 3, pull("nebula", 219, "checks")],
-    ["Reconnect after sleep", "idle", 4, undefined],
-  ] as const;
-  for (const [title, activity, index, pr] of nebula)
-    rows.push(
-      row(`claude:nebula-${index}`, title, "Claude", activity, "nebula", `nebula-${index}`, {
-        stage: pr ? "green" : "working",
-        prs: pr ? [pr] : [],
-        changes: 2 + (index ?? 0) * 3,
-        lastActiveAt: minutesAgo(8 + index * 4),
-      }),
-    );
-  rows.push(
-    row("codex:desktop", "Window chrome follows the system", "Codex", "waiting", "nebula-desktop", "desktop-chrome", {
-      changes: 11,
+    row("Nameplate arrows, micro glyph", "OpenCode", "working", "adventure-guide-forever"),
+    row("Journal filter, tier frame recolour", "OpenCode", "waiting", "field-guide-forever"),
+    row("Fix the tray icon", "Claude", "working", "nebula", { lastActiveAt: minutesAgo(8) }),
+    row("Land the share sheet", "Claude", "waiting", "nebula", {
+      prs: [pull("nebula", 224, "green")],
       lastActiveAt: minutesAgo(12),
     }),
-    row("opencode:mobile", "Offline queue for messages", "OpenCode", "working", "nebula-mobile", "mobile-queue", {
-      changes: 8,
+    row("Reduce the cold start", "Claude", "working", "nebula", {
+      prs: [pull("nebula", 221, "green")],
+      lastActiveAt: minutesAgo(16),
     }),
-    row("pi:skills", "Refresh the shared skill list", "Pi", "idle", "skills", "skills-store", {
-      changes: 1,
-      lastActiveAt: minutesAgo(74),
-      startedAt: minutesAgo(96),
-    }),
-    row("muse:audit", "Audit the session list", "Muse", undefined, "kiln", "cb/muse-agent", {
-      changes: 4,
-      lastActiveAt: minutesAgo(3),
-      startedAt: minutesAgo(31),
-    }),
-    row("agy:review", "Review the spawn flow", "Agy", "idle", "kiln", "cb/agy-harness", {
-      changes: 2,
-      lastActiveAt: minutesAgo(5),
-      startedAt: minutesAgo(22),
-    }),
-  );
+    row("Window chrome follows the system", "Codex", "waiting", "nebula-desktop", { lastActiveAt: minutesAgo(12) }),
+    row("Offline queue for messages", "OpenCode", "working", "nebula-mobile"),
+    row("Refresh the shared skill list", "Pi", "idle", "skills", { lastActiveAt: minutesAgo(74) }),
+  ];
 
-  const history = Array.from({ length: 73 }, (_, index) => {
-    const working = Math.max(1, Math.round(4 + 1.8 * Math.sin(index / 5) + (index > 54 ? 1 : 0)));
-    const waiting = Math.max(0, Math.round(1 + Math.sin(index / 7) + (index % 17 === 0 ? 1 : 0)));
-    return {
-      at: now - (72 - index) * 5 * 60_000,
-      working,
-      waiting,
-      idle: Math.max(0, 9 - working - waiting),
-      prs: { failing: index % 19 === 0 ? 1 : 0, checks: 3, green: 2, draft: 1 },
-    };
-  });
+  // Thirty days of merged and closed pull requests across the fixture's repositories, the same every run.
+  const owners = ["cjber", "cjber", "agent-labs-dev"];
+  const names = [
+    "tweaks-forever",
+    "forever-core",
+    "nebula",
+    "adventure-guide-forever",
+    "field-guide-forever",
+    "kiln",
+    "skills",
+    "nebula-desktop",
+  ];
+  const repoPrs: RepoPr[] = [];
+  for (let day = 0; day < 30; day++)
+    for (let index = 0; index < 6 + ((day * 7) % 11); index++) {
+      const which = (day * 3 + index * 5) % names.length;
+      const closedAt = now - day * 86_400_000 - index * 47 * 60_000;
+      repoPrs.push({
+        repository: `${owners[which % owners.length]}/${names[which]}`,
+        number: 900 - day * 20 - index,
+        title:
+          ["Quest XP on the XP bar", "Minimap button replaces micro button", "Reconnect after sleep", "Journal filter"][
+            index % 4
+          ] ?? "",
+        openedAt: closedAt - (10 + ((index * 13) % 50)) * 60_000,
+        closedAt,
+        merged: index % 9 !== 8,
+        additions: 40 + ((day * 37 + index * 91) % 900),
+        deletions: 5 + ((day * 17 + index * 53) % 300),
+      });
+    }
+  const repos: RepoActivity = { prs: repoPrs, missing: 0, days: 30 };
   const snapshot: DashboardSnapshot = {
     updatedAt: now,
     problem: "",
     checking: 0,
     rows,
-    openPrs: [pull("tweaks-forever", 412, "checks"), pull("forever-core", 388, "checks")],
-    history,
+    openPrs: [
+      pull("tweaks-forever", 412, "checks"),
+      pull("forever-core", 388, "checks"),
+      pull("nebula", 224, "green"),
+      pull("kiln", 77, "failing"),
+      pull("skills", 31, "draft"),
+    ],
   };
 
-  const page = readFileSync(join(import.meta.dir, "..", "src", "dashboard.html"), "utf8");
+  // The page reads the browser's clock, so pin it to the fixture's.
+  const page = readFileSync(join(import.meta.dir, "..", "src", "dashboard.html"), "utf8").replace(
+    "<script>",
+    `<script>Date.now = () => ${now};`,
+  );
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -660,6 +575,7 @@ async function shootDashboard(): Promise<void> {
         return new Response(page, {
           headers: { "Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8" },
         });
+      if (path === "/v1/repos") return Response.json(repos);
       if (path === "/v1/events") {
         const stream = new ReadableStream<string>({
           start(controller) {
@@ -688,9 +604,8 @@ async function shootDashboard(): Promise<void> {
         "--no-sandbox",
         "--disable-gpu",
         "--hide-scrollbars",
-        "--force-device-scale-factor=2",
         "--force-dark-mode",
-        "--window-size=1000,1500",
+        "--window-size=1440,2200",
         "--remote-debugging-port=0",
         `--user-data-dir=${profile}`,
         `http://127.0.0.1:${server.port}/`,
