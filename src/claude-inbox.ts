@@ -33,18 +33,19 @@ export function findClaudeTranscript(id: string, cwd?: string): string | undefin
 }
 
 /** What kiln reads from the record Claude keeps for each running session, `sessions/<pid>.json`. */
-export type ClaudeRecord = { status?: string; entrypoint?: string; messagingSocketPath?: string };
+export type ClaudeRecord = { status?: string; entrypoint?: string; messagingSocketPath?: string; sessionId?: string };
 
 /** A session's record, or nothing of it once the process has gone. */
 export function claudeRecord(pid: number, dir = claudeConfigDir()): ClaudeRecord {
   try {
-    const { status, entrypoint, messagingSocketPath } = JSON.parse(
+    const { status, entrypoint, messagingSocketPath, sessionId } = JSON.parse(
       readFileSync(join(dir, "sessions", `${pid}.json`), "utf8"),
     );
     return {
       status: typeof status === "string" ? status : undefined,
       entrypoint: typeof entrypoint === "string" ? entrypoint : undefined,
       messagingSocketPath: typeof messagingSocketPath === "string" ? messagingSocketPath : undefined,
+      sessionId: typeof sessionId === "string" ? sessionId : undefined,
     };
   } catch {
     return {};

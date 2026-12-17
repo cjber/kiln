@@ -43,6 +43,7 @@ Install Claude Code, Codex CLI, OpenCode, Pi, Muse or Antigravity CLI (`agy`), a
 ```sh
 kiln                                  # the list; n starts a session, Enter opens one, Ctrl+Q comes back
 kiln msg spawn codex --dir ~/repo --title "review" -- "Review the diff on this branch and message me what is wrong"
+kiln msg spawn auto --dir ~/repo -- "Fix the failing tests"   # first of Claude, Codex, Antigravity, Muse, OpenCode, Pi with allowance
 kiln msg list                         # the reviewer nests under the session that spawned it
 ```
 
@@ -171,6 +172,24 @@ Anything else, and a message whose recipient never becomes idle, waits for `kiln
 
 With `pr_messages = true` in `config.toml`, `kiln serve` (the service `kiln setup` installs) watches each session's pull requests and sends its agent a kiln message when its checks fail, naming the failed checks; when it has merge conflicts; when it gets a new review; and when it merges. A pull request's messages go to the session that opened it, or else to the most recently active session on its branch. Each message is sent once, failures and conflicts once per commit, and follows the same delivery rules as other messages. A review message names the reviewer and verdict but never quotes them, since anyone can review a public pull request. Messages come from `kiln-autopilot`, which takes no replies. Pull requests are looked up once a minute with the GitHub CLI while this is on, whether or not a phone is open. OpenCode sessions keep their history in a database kiln does not scan, so only the pull request for their branch counts.
 
+### Events for Claude Code
+
+`kiln mcp` is an MCP server on stdio that offers events a Claude Code session can subscribe to, so an agent waits for a message or a pull request instead of polling for it. Register it once for every session:
+
+```sh
+claude mcp add -s user kiln -- kiln mcp
+```
+
+Claude Code subscribes in an interactive session with `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1` set, Code Mode off and a permission mode that asks: ask it which events it can subscribe to, and approve the prompt. `/tasks` lists the subscriptions. On the Team and Enterprise plans MCP events are off until an administrator turns them on for the organization.
+
+| Event | Arguments | Fires when |
+| --- | --- | --- |
+| `kiln.message` | `as` (optional peer name) | A kiln message arrives for this session, or for the peer. The mailbox is watched with inotify. |
+| `github.pr` | `repo`, `number`, `on` (optional states) | The pull request turns red (its first failed check), conflicting, green (all checks passed and mergeable), blocked (a required check or review is missing), merged or closed. Each state fires once per head commit, and a state it is already in fires at once. `gh event listen` wakes it, so an idle wait reads nothing. |
+| `github.run` | `repo`, and `run_id` or `workflow` (with optional `branch`) | A workflow run finishes: that one run, or each run of the workflow from now on. GitHub pushes no run events, so it reads once a minute. |
+
+GitHub reads go through `ghp` when it is installed and share kiln's rate-limit hold-off.
+
 ## Dashboard
 
 ```sh
@@ -179,9 +198,20 @@ kiln dashboard --open     # and opens it in your browser
 kiln dashboard --port 8000
 ```
 
-A web page of every running session's progress, for keeping an eye on many agents at once. The header counts agents working, sessions waiting on you, and pull requests ready to merge. Each top-level session gets a card with its own lane and a lane for every child under it, showing its agent, repository, worktree, a five-step bar from working through pull request, checks, green and merged, its pull request or no PR yet, and how many files changed. Projects other than the busiest one collapse into dim pills, such as `nebula · 5 sessions · 2 PRs green`, which open when clicked. Under the header, a stacked area chart covers working and waiting agents over the last six hours with a hover readout, a donut splits every open pull request by stage, and each lane has a sparkline of when that session was working. The page keeps a light and a dark palette, pulses a lane when its stage changes, and fades a session that has been idle for 30 minutes.
+A web page that fits every repository you work in on one screen, sorted by what each one needs from you. A repository counts when you have a pull request open in it or merged or closed one there in the last 30 days. Each row has a strip of merges per day over the last 14 days, its open pull requests counted by stage (conflict, failing checks, changes requested, ready, pending, draft), when it last changed, and a dot when a session is working there. The lanes:
 
-<img src="assets/dashboard.png" alt="kiln dashboard with session cards, lanes and history graphs" />
+- **Needs you:** a pull request has a merge conflict, a failing check or a review requesting changes. The most urgent one's title shows under the repository.
+- **Ready to merge:** a pull request is mergeable with every check passed.
+- **In flight:** only drafts and pull requests still pending: checks running, or GitHub has not yet said they merge cleanly.
+- **Shipped · 7 days:** nothing open, something merged or closed this week.
+
+Repositories quiet for longer sit as chips along the bottom. The header counts repositories, those active this week, open pull requests and merges over 30 days.
+
+History comes from GitHub search, one day at a time. Past days are kept for six hours and today for five minutes, shared by every kiln process on the machine, and searches only run while the page is open.
+
+<img src="assets/dashboard.png" alt="kiln dashboard with every repository in four lanes: needs you, ready to merge, in flight and shipped this week, and quiet repositories as chips" />
+
+`dashboard_window` in the config (see [Settings](#settings)) opens the page in its own window when kiln starts on a desktop and no window already shows it, starting the server if none is running.
 
 A session's project is the repository its directory belongs to, so worktrees count as their repository. A session's pull requests are the one for its branch and every one it opened with `gh pr create`, read from a Claude, Codex or Pi session's transcript. Its stage comes from the most urgent of them: Working with no pull request or a closed one, PR failing when a check failed, PR checks running, PR green, and Done once it is merged. A pull request labelled for the MergeLoop queue (the `label` in `.mergepatrol/mergepatrol.yml`, `mergepatrol` by default) is marked queued. A session on `main` or `master` has no branch pull request, only the ones it opened.
 
@@ -280,6 +310,10 @@ sort = "project"
 detach_key = "C-q"
 status_bar = true
 zoxide = true
+# Opens the kiln dashboard when kiln starts on a desktop and no window shows it yet,
+# starting its server if none runs. {url} is the dashboard's address; [] never opens it.
+# dashboard_window = ["google-chrome-stable", "--app={url}", "--user-data-dir=~/.local/share/kiln/dashboard-chrome"]
+dashboard_window = []
 cloud = true
 notifications = true
 claude_cloud = false

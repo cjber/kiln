@@ -521,7 +521,7 @@ test("phone writes pass the gate only when on, for an offered directory, an enab
     current = { ...current, phoneWrite: true };
     expect(await (await call("/v1/directories")).json()).toEqual({
       directories: [project],
-      agents: ["claude", "codex", "opencode", "pi", "muse", "agy"],
+      agents: ["auto", "claude", "codex", "opencode", "pi", "muse", "agy"],
       // An agent with one account offers no choice.
       accounts: [
         { agent: "claude", name: "default", state: "ok" },

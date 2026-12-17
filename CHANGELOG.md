@@ -11,6 +11,30 @@ verbatim.
 
 - **Scheduled tools can verify a quota replacement.** `kiln msg whoami --json` lists the sessions Kiln replaced with the calling Codex process, so a scheduler can transfer a lease to its successor.
 
+## [0.43.1] - 2026-12-17
+
+- **The dashboard's scroll bars match its colours.** A lane that overflows shows a thin dark scroll bar that brightens on hover, instead of Chrome's light default. The example `dashboard_window` in the config adds `--ozone-platform=wayland`, which gives the window a fixed app id for window-manager rules.
+
+## [0.43.0] - 2026-12-17
+
+- **The dashboard shows every repository on one screen, sorted by what it needs from you.** Four lanes replace the charts and the repository table: needs you (a merge conflict, a failing check or requested changes, with the pull request's title), ready to merge, in flight, and shipped this week. Each repository has a 14-day merge strip, its open pull requests by stage and a dot when a session is working there. Repositories quiet for over a week sit as chips along the bottom.
+
+## [0.42.0] - 2026-12-17
+
+- **`auto` is the default agent.** The new-session picker, `kiln start`, `kiln msg spawn` and the phone start offer `auto` first. It starts the first of Claude (every account, most headroom first), Codex, Antigravity, Muse, OpenCode and Pi that is visible, installed and has allowance, and the notice says why the others were skipped. The fallback after Claude's limit now tries Antigravity before Muse. Antigravity and Pi stay single-login: Antigravity keeps one Google login in the OS keyring and Pi reports no allowance to route on.
+
+- **The new-session directory picker starts where you are.** The first suggestion is the directory kiln runs in, then the highlighted session's directory when that session is on this machine. Spawned children already start in their parent's directory.
+
+- **A Claude session moved to another account carries on without waiting at a prompt.** Resuming a conversation under a different login made Claude Code stop at a "This session belongs to another account" dialog, so a session kiln restarted after a usage limit sat there until someone answered. Kiln now resumes it on the new account in the same conversation, from failover, `kiln msg spawn --resume` and resuming from the list alike.
+
+- **The dashboard tracks your pull requests across every repository.** It shows merged, closed and open pull requests, lines changed and time to merge over 24 hours, 7 days or 30 days, with merges and lines per day, a table of every repository you touched, the oldest open pull requests and the biggest merges. A strip of live sessions replaces the session cards. The page uses a dark palette.
+- **The dashboard can open with kiln.** Set `dashboard_window` to a browser command and kiln opens the page in its own window on start when none shows it yet.
+- **OpenCode replies show again on the phone, in `kiln msg view` and in the edits view.** OpenCode 2.5 stores each reply's text and tool calls in their own table, so kiln showed only your own messages. Kiln now reads both the new layout and the old one.
+
+## [0.41.0] - 2026-12-16
+
+- **Claude Code sessions can wait on kiln and GitHub events instead of polling.** `kiln mcp` is an MCP server offering three events: `kiln.message` for a new kiln message to the session, `github.pr` for a pull request turning red, conflicting, green, blocked, merged or closed, and `github.run` for a workflow run finishing. Register it with `claude mcp add -s user kiln -- kiln mcp`.
+
 ## [0.40.6] - 2026-12-16
 
 - **Claude tasks switch providers automatically when every Claude account is out of allowance.** Kiln tries Codex, then Muse, then Antigravity on Gemini. New tasks keep their prompt. Running tasks give the successor their Claude transcript. Phone starts can switch to Codex.

@@ -12,12 +12,22 @@ import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
-import { ProviderStartFailed, type Route, routed, routeForStart, routeNew, withProviderFallback } from "./routing";
+import {
+  type AgentChoice,
+  autoChain,
+  isAgentChoice,
+  ProviderStartFailed,
+  type Route,
+  routed,
+  routeForStart,
+  routeNew,
+  withProviderFallback,
+} from "./routing";
 import { forget, restoreRow, savedRow } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
-import { type Agent, agentName, agents, listSessions, type Session } from "./sessions";
+import { type Agent, agentName, listSessions, type Session } from "./sessions";
 import { loadSettings, type Settings } from "./settings";
-import { closedHook, headlessSpawn } from "./spawn";
+import { closedHook, headlessSpawn, resumeOnAnyAccount } from "./spawn";
 import { awaitStart, endedPane, exists, kill, reapEnded, respawn, start, survives, tmuxFailure } from "./tmux";
 import { readTranscript } from "./transcript";
 import { tilde } from "./tui";
@@ -260,6 +270,8 @@ function sessionName(agent: Agent, resume?: string): string {
   return `${agent}-${resume ? createHash("sha256").update(resume).digest("hex").slice(0, 16) : crypto.randomUUID()}`;
 }
 
+const phoneChain: readonly Agent[] = ["claude", "codex"];
+
 /** Start an agent in a session on kiln's tmux server. A resumed conversation has one session, named after it, that a second open reuses. */
 async function launch(
   agent: Agent,
@@ -286,7 +298,12 @@ async function launch(
     if (!command[0] || !Bun.which(command[0])) throw new Error(`${command[0] ?? agentName(agent)} is not on PATH`);
     const remoteProblem = agent === "codex" && settings.remoteControl ? await startCodexRemoteControl() : undefined;
     const codeMode = agent === "claude" && resume !== undefined && claudeCodeMode(cwd, resume);
-    const env = { ...route.env, ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}) };
+    // A list resume moves to the account with most headroom, which can differ from the one the conversation began on.
+    const env = {
+      ...route.env,
+      ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}),
+      ...(agent === "claude" && resume ? resumeOnAnyAccount : {}),
+    };
     const argv = routed(agentCommand(agent, settings, resume, prompt, codeMode), route);
     // A tmux setup command can fail after its new-session command has already launched the provider.
     attempted = true;
@@ -444,7 +461,7 @@ async function resumeRoute(agent: Agent, cwd: string, settings: Settings): Promi
 }
 
 /** Start a new conversation on the account selected for this directory. */
-export async function createSession(agent: Agent, cwd: string, settings: Settings): Promise<Outcome> {
+export async function createSession(agent: AgentChoice, cwd: string, settings: Settings): Promise<Outcome> {
   return startSession(agent, cwd, settings);
 }
 
@@ -453,7 +470,7 @@ export async function createSession(agent: Agent, cwd: string, settings: Setting
  * phone follows it there rather than showing a transcript of its own.
  */
 export async function startFromPhone(
-  agent: Agent,
+  agent: AgentChoice,
   cwd: string,
   prompt: string,
   settings: Settings,
@@ -463,7 +480,7 @@ export async function startFromPhone(
 }
 
 async function startSession(
-  agent: Agent,
+  agent: AgentChoice,
   cwd: string,
   settings: Settings,
   { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean } = {},
@@ -490,7 +507,15 @@ async function startSession(
         ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
         : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
     }
-    const options = { cwd, requested: account, ...(phone ? { fallbacks: ["codex" as const] } : {}) };
+    // The phone follows a session through remote control, which only Claude and Codex offer.
+    const fallbacks = phone
+      ? agent === "auto"
+        ? phoneChain
+        : ["codex" as const]
+      : agent === "auto"
+        ? autoChain
+        : undefined;
+    const options = { cwd, requested: account, ...(fallbacks ? { fallbacks } : {}) };
     const next = await routeForStart(agent, settings, options);
     const startSelected = (selected: typeof next) =>
       launch(
@@ -502,7 +527,7 @@ async function startSession(
         prompt,
         false,
         selected.route,
-        { accountPinned: account !== undefined, fallback: selected.agent !== agent },
+        { accountPinned: account !== undefined, fallback: agent === "auto" || selected.agent !== agent },
       );
     return next.agent === agent
       ? await startSelected(next)
@@ -525,11 +550,11 @@ export async function runStartCli(args: string[]): Promise<number> {
       json: { type: "boolean" },
     },
   });
-  const agent = positionals[0] as Agent | undefined;
+  const agent = positionals[0] as AgentChoice | undefined;
   if (
     positionals.length !== 1 ||
     !agent ||
-    !agents.includes(agent) ||
+    !isAgentChoice(agent) ||
     !values.dir ||
     !isAbsolute(values.dir) ||
     !values.json
