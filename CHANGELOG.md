@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-17
+
 - **The dashboard's scroll bars match its colours.** A lane that overflows shows a thin dark scroll bar that brightens on hover, instead of Chrome's light default. The example `dashboard_window` in the config adds `--ozone-platform=wayland`, which gives the window a fixed app id for window-manager rules.
 
 ## [0.43.0] - 2026-12-17
