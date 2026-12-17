@@ -27,7 +27,7 @@ import { forget, restoreRow, savedRow } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
 import { type Agent, agentName, listSessions, type Session } from "./sessions";
 import { loadSettings, type Settings } from "./settings";
-import { closedHook, headlessSpawn } from "./spawn";
+import { closedHook, headlessSpawn, resumeOnAnyAccount } from "./spawn";
 import { awaitStart, endedPane, exists, kill, reapEnded, respawn, start, survives, tmuxFailure } from "./tmux";
 import { readTranscript } from "./transcript";
 import { tilde } from "./tui";
@@ -298,7 +298,12 @@ async function launch(
     if (!command[0] || !Bun.which(command[0])) throw new Error(`${command[0] ?? agentName(agent)} is not on PATH`);
     const remoteProblem = agent === "codex" && settings.remoteControl ? await startCodexRemoteControl() : undefined;
     const codeMode = agent === "claude" && resume !== undefined && claudeCodeMode(cwd, resume);
-    const env = { ...route.env, ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}) };
+    // A list resume moves to the account with most headroom, which can differ from the one the conversation began on.
+    const env = {
+      ...route.env,
+      ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}),
+      ...(agent === "claude" && resume ? resumeOnAnyAccount : {}),
+    };
     const argv = routed(agentCommand(agent, settings, resume, prompt, codeMode), route);
     // A tmux setup command can fail after its new-session command has already launched the provider.
     attempted = true;

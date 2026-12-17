@@ -374,7 +374,7 @@ export function interactiveClaudeCommand(
   return [
     "env",
     ...(configDir ? [`CLAUDE_CONFIG_DIR=${configDir}`] : ["-u", "CLAUDE_CONFIG_DIR"]),
-    ...(resume ? [resumeOnAnyAccount] : []),
+    ...(resume ? Object.entries(resumeOnAnyAccount).map(([key, value]) => `${key}=${value}`) : []),
     ...claudeCodeMode(resume),
     ...claudeCommand(command, resume?.codeMode === true),
     ...claudeSession(id, resume),
@@ -428,7 +428,7 @@ export function claudeGrants(command: readonly string[], dir: string, writable: 
  * the interactive resume continue the same conversation; a print-mode resume takes `--allow-account-switch` instead.
  * Claude documents only that flag; the variable is read from the installed binary (2.1.348).
  */
-const resumeOnAnyAccount = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1";
+export const resumeOnAnyAccount = { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "1" } as const;
 
 /** Claude starts a conversation under the id kiln chose, or carries one on under its own id. */
 function claudeSession(id: string, resume: SpawnOptions["resume"]): string[] {

@@ -13,7 +13,7 @@ verbatim.
 
 - **The new-session directory picker starts where you are.** The first suggestion is the directory kiln runs in, then the highlighted session's directory when that session is on this machine. Spawned children already start in their parent's directory.
 
-- **A Claude session moved to another account carries on without waiting at a prompt.** Resuming a conversation under a different login made Claude Code stop at a "This session belongs to another account" dialog, so a session kiln restarted after a usage limit sat there until someone answered. Kiln now resumes it on the new account in the same conversation, and print-mode resumes pass `--allow-account-switch`.
+- **A Claude session moved to another account carries on without waiting at a prompt.** Resuming a conversation under a different login made Claude Code stop at a "This session belongs to another account" dialog, so a session kiln restarted after a usage limit sat there until someone answered. Kiln now resumes it on the new account in the same conversation, from failover, `kiln msg spawn --resume` and resuming from the list alike.
 
 ## [0.41.0] - 2026-12-16
 
