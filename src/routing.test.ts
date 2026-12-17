@@ -182,6 +182,46 @@ describe("automatic provider routing", () => {
     expect(calls).toEqual(["claude", "codex", "muse"]);
   });
 
+  test("auto takes the first provider of its chain that can start, and says why the others could not", async () => {
+    const auto = {
+      ...settings,
+      agents: {
+        claude: [process.execPath],
+        codex: [process.execPath],
+        muse: [process.execPath],
+        opencode: [],
+        agy: [],
+        pi: [],
+      },
+    };
+    const calls: string[] = [];
+    const route: typeof routeNew = async (agent, _, options) => {
+      calls.push(`${agent}:${options?.fallback === true}`);
+      if (agent === "claude") return chooseRoute(agent, spent, [], now);
+      if (agent === "codex") throw new Error("all Codex accounts are spent");
+      return { env: {}, name: "available" };
+    };
+    expect(await routeForStart("auto", auto, { cwd: "/work", now }, route)).toEqual({
+      agent: "muse",
+      route: { name: "available", env: {} },
+    });
+    // Claude is an ordinary start; the others need confirmed allowance. Hidden agents are never asked.
+    expect(calls).toEqual(["claude:false", "codex:true", "muse:true"]);
+    expect((await routeForStart("auto", auto, { cwd: "/work", now }, async () => ({ env: {}, name: "x" }))).agent).toBe(
+      "claude",
+    );
+    await expect(
+      routeForStart("auto", auto, { cwd: "/work", now }, async () => {
+        throw new Error("spent");
+      }),
+    ).rejects.toThrow(
+      "no agent can start: claude: spent; codex: spent; agy: hidden in [agents]; muse: spent; opencode: hidden in [agents]; pi: hidden in [agents]",
+    );
+    await expect(routeForStart("auto", auto, { cwd: "/work", requested: "work" }, route)).rejects.toThrow(
+      "auto picks the account itself",
+    );
+  });
+
   test("a fresh task preserves explicit account and directory pins, and reports non-quota failures", async () => {
     const route: typeof routeNew = async (agent) => chooseRoute(agent, spent, [], now);
     await expect(routeForStart("claude", settings, { cwd: "/work", requested: "work" }, route)).rejects.toThrow(

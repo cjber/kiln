@@ -102,7 +102,8 @@ try {
   assert.ok((await screen()).includes("status unavailable from provider"));
   await press("esc", "Review changes");
   for (const order of ["last active", "age", "harness", "directory", "repository / task"]) await press("o", order);
-  await press("n", "[Claude]");
+  await press("n", "[Auto]");
+  await press("l", "[Claude]");
   await press("l", "[Codex]");
   await press("esc", "q quit");
   await press("S", "kiln skills");

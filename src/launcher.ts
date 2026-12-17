@@ -12,10 +12,20 @@ import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import { type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
-import { ProviderStartFailed, type Route, routed, routeForStart, routeNew, withProviderFallback } from "./routing";
+import {
+  type AgentChoice,
+  autoChain,
+  isAgentChoice,
+  ProviderStartFailed,
+  type Route,
+  routed,
+  routeForStart,
+  routeNew,
+  withProviderFallback,
+} from "./routing";
 import { forget, restoreRow, savedRow } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
-import { type Agent, agentName, agents, listSessions, type Session } from "./sessions";
+import { type Agent, agentName, listSessions, type Session } from "./sessions";
 import { loadSettings, type Settings } from "./settings";
 import { closedHook, headlessSpawn } from "./spawn";
 import { awaitStart, endedPane, exists, kill, reapEnded, respawn, start, survives, tmuxFailure } from "./tmux";
@@ -260,6 +270,8 @@ function sessionName(agent: Agent, resume?: string): string {
   return `${agent}-${resume ? createHash("sha256").update(resume).digest("hex").slice(0, 16) : crypto.randomUUID()}`;
 }
 
+const phoneChain: readonly Agent[] = ["claude", "codex"];
+
 /** Start an agent in a session on kiln's tmux server. A resumed conversation has one session, named after it, that a second open reuses. */
 async function launch(
   agent: Agent,
@@ -444,7 +456,7 @@ async function resumeRoute(agent: Agent, cwd: string, settings: Settings): Promi
 }
 
 /** Start a new conversation on the account selected for this directory. */
-export async function createSession(agent: Agent, cwd: string, settings: Settings): Promise<Outcome> {
+export async function createSession(agent: AgentChoice, cwd: string, settings: Settings): Promise<Outcome> {
   return startSession(agent, cwd, settings);
 }
 
@@ -453,7 +465,7 @@ export async function createSession(agent: Agent, cwd: string, settings: Setting
  * phone follows it there rather than showing a transcript of its own.
  */
 export async function startFromPhone(
-  agent: Agent,
+  agent: AgentChoice,
   cwd: string,
   prompt: string,
   settings: Settings,
@@ -463,7 +475,7 @@ export async function startFromPhone(
 }
 
 async function startSession(
-  agent: Agent,
+  agent: AgentChoice,
   cwd: string,
   settings: Settings,
   { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean } = {},
@@ -490,7 +502,15 @@ async function startSession(
         ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
         : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
     }
-    const options = { cwd, requested: account, ...(phone ? { fallbacks: ["codex" as const] } : {}) };
+    // The phone follows a session through remote control, which only Claude and Codex offer.
+    const fallbacks = phone
+      ? agent === "auto"
+        ? phoneChain
+        : ["codex" as const]
+      : agent === "auto"
+        ? autoChain
+        : undefined;
+    const options = { cwd, requested: account, ...(fallbacks ? { fallbacks } : {}) };
     const next = await routeForStart(agent, settings, options);
     const startSelected = (selected: typeof next) =>
       launch(
@@ -502,7 +522,7 @@ async function startSession(
         prompt,
         false,
         selected.route,
-        { accountPinned: account !== undefined, fallback: selected.agent !== agent },
+        { accountPinned: account !== undefined, fallback: agent === "auto" || selected.agent !== agent },
       );
     return next.agent === agent
       ? await startSelected(next)
@@ -525,11 +545,11 @@ export async function runStartCli(args: string[]): Promise<number> {
       json: { type: "boolean" },
     },
   });
-  const agent = positionals[0] as Agent | undefined;
+  const agent = positionals[0] as AgentChoice | undefined;
   if (
     positionals.length !== 1 ||
     !agent ||
-    !agents.includes(agent) ||
+    !isAgentChoice(agent) ||
     !values.dir ||
     !isAbsolute(values.dir) ||
     !values.json

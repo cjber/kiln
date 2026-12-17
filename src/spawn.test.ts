@@ -89,6 +89,10 @@ test("spawn takes the agent, an optional directory and title, and the prompt aft
       model: undefined,
       prompt: "run the API tests and fix them",
     });
+    expect(spawnOptions(["auto", "--", "work"], "/tmp").agent).toBe("auto");
+    expect(() => spawnOptions(["auto", "--model", "sonnet", "--", "work"], "/tmp")).toThrow(
+      "--model names one agent's own choice",
+    );
     expect(spawnOptions(["claude", "--", "--not-a-flag"], "/tmp")).toEqual({
       agent: "claude",
       dir: "/tmp",
