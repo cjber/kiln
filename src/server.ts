@@ -33,11 +33,11 @@ import { moves, parsePrompt } from "./prompt";
 import { failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { remoteDirectory } from "./remotes";
+import type { AgentChoice } from "./routing";
 import { reparent } from "./saved-sessions";
 import { serveFile } from "./session-files";
 import { sessionTitle } from "./session-list";
 import {
-  type Agent,
   agents,
   answersTo,
   type Discovered,
@@ -206,6 +206,12 @@ function settingsDiscovery(): () => Promise<Discovered> {
   return () => discover(loadSettings());
 }
 
+/** The agents a phone may start: `auto` first, which the phone's remote control reaches when Claude or Codex is enabled. */
+function offeredAgents(current: Settings): AgentChoice[] {
+  const enabled = agents.filter((agent) => current.agents[agent].length);
+  return enabled.some((agent) => agent === "claude" || agent === "codex") ? ["auto", ...enabled] : enabled;
+}
+
 export function startServer({
   port,
   pairing,
@@ -346,9 +352,8 @@ export function startServer({
   const startSession = async (device: { id: string }, request: Request) => {
     const current = writeSettings();
     const body = await jsonBody(request, 4 * promptLimit, "Invalid session request");
-    const agent = body.agent as Agent;
-    if (!agents.includes(agent) || !current.agents[agent].length)
-      throw new Refusal(400, "That agent is not enabled on this computer");
+    const agent = body.agent as AgentChoice;
+    if (!offeredAgents(current).includes(agent)) throw new Refusal(400, "That agent is not enabled on this computer");
     if (typeof body.directory !== "string" || !offered().includes(body.directory))
       throw new Refusal(400, "Pick a directory from the list");
     const prompt = typedText(body.prompt, "prompt");
@@ -630,7 +635,7 @@ export function startServer({
           const current = writeSettings();
           return response({
             directories: offered(),
-            agents: agents.filter((agent) => current.agents[agent].length),
+            agents: offeredAgents(current),
             accounts: await offeredAccounts(current),
           });
         }

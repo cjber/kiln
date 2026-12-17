@@ -43,6 +43,7 @@ Install Claude Code, Codex CLI, OpenCode, Pi, Muse or Antigravity CLI (`agy`), a
 ```sh
 kiln                                  # the list; n starts a session, Enter opens one, Ctrl+Q comes back
 kiln msg spawn codex --dir ~/repo --title "review" -- "Review the diff on this branch and message me what is wrong"
+kiln msg spawn auto --dir ~/repo -- "Fix the failing tests"   # first of Claude, Codex, Antigravity, Muse, OpenCode, Pi with allowance
 kiln msg list                         # the reviewer nests under the session that spawned it
 ```
 
