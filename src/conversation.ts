@@ -383,11 +383,18 @@ export function messageParts(
   const ids = rows.filter((row) => row.type === "assistant").map((row) => row.id);
   if (!ids.length || !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'").get())
     return parts;
-  const found = db
-    .query<{ message_id: string; data: string }, string[]>(
-      `SELECT message_id, data FROM session_part WHERE session_id = ? AND message_id IN (${ids.map(() => "?").join(", ")}) ORDER BY message_id, ordinal`,
-    )
-    .all(session, ...ids);
+  // Chunked so a long session's first read stays under SQLite's limit on bound variables.
+  const found: { message_id: string; data: string }[] = [];
+  for (let start = 0; start < ids.length; start += 500) {
+    const chunk = ids.slice(start, start + 500);
+    found.push(
+      ...db
+        .query<{ message_id: string; data: string }, string[]>(
+          `SELECT message_id, data FROM session_part WHERE session_id = ? AND message_id IN (${chunk.map(() => "?").join(", ")}) ORDER BY message_id, ordinal`,
+        )
+        .all(session, ...chunk),
+    );
+  }
   for (const { message_id, data } of found) {
     let part: unknown;
     try {
