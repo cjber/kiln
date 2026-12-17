@@ -1368,6 +1368,7 @@ test("a resumed Claude child carries on its conversation in the directory it beg
       "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0",
       "claude",
       "-p",
+      "--allow-account-switch",
       "--resume",
       id,
       "carry on",
@@ -1378,6 +1379,7 @@ test("a resumed Claude child carries on its conversation in the directory it beg
     ).toEqual([
       "env",
       "CLAUDE_CONFIG_DIR=/account",
+      "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1",
       "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1",
       "claude",
       "--resume",
@@ -1394,6 +1396,7 @@ test("a resumed Claude child carries on its conversation in the directory it beg
         "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1",
         "claude",
         "-p",
+        "--allow-account-switch",
         "--resume",
         id,
         "go",

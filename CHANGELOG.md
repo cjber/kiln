@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **A Claude session moved to another account carries on without waiting at a prompt.** Resuming a conversation under a different login made Claude Code stop at a "This session belongs to another account" dialog, so a session kiln restarted after a usage limit sat there until someone answered. Kiln now resumes it on the new account in the same conversation, and print-mode resumes pass `--allow-account-switch`.
+
 ## [0.41.0] - 2026-12-16
 
 - **Claude Code sessions can wait on kiln and GitHub events instead of polling.** `kiln mcp` is an MCP server offering three events: `kiln.message` for a new kiln message to the session, `github.pr` for a pull request turning red, conflicting, green, blocked, merged or closed, and `github.run` for a workflow run finishing. Register it with `claude mcp add -s user kiln -- kiln mcp`.

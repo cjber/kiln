@@ -307,6 +307,7 @@ export function headlessCommand(
         ...claudeCodeMode(resume),
         ...claudeCommand(command, resume?.codeMode === true),
         "-p",
+        ...(resume ? ["--allow-account-switch"] : []),
         ...claudeSession(id, resume),
         ...(title ? ["--name", title] : []),
         ...chosen,
@@ -360,6 +361,7 @@ export function interactiveClaudeCommand(
   return [
     "env",
     ...(configDir ? [`CLAUDE_CONFIG_DIR=${configDir}`] : ["-u", "CLAUDE_CONFIG_DIR"]),
+    ...(resume ? [resumeOnAnyAccount] : []),
     ...claudeCodeMode(resume),
     ...claudeCommand(command, resume?.codeMode === true),
     ...claudeSession(id, resume),
@@ -405,6 +407,15 @@ export function claudeGrants(command: readonly string[], dir: string, writable: 
     ...command.slice(rest),
   ];
 }
+
+/**
+ * Every account's `projects` and `sessions` are one shared store, so a conversation resumes on any of them. Claude
+ * records the account that began a conversation and, resuming on another, stops at a "This session belongs to another
+ * account" dialog (copy, change login or exit), which holds an unattended failover at its prompt. This variable makes
+ * the interactive resume continue the same conversation; a print-mode resume takes `--allow-account-switch` instead.
+ * Claude documents only that flag; the variable is read from the installed binary (2.1.348).
+ */
+const resumeOnAnyAccount = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1";
 
 /** Claude starts a conversation under the id kiln chose, or carries one on under its own id. */
 function claudeSession(id: string, resume: SpawnOptions["resume"]): string[] {
