@@ -28,7 +28,9 @@ jobs:
       - name: Build tmux 3.8
         working-directory: ${{ runner.temp }}
         # A stalled package mirror once held this step until the job's time limit; each request now times out and retries.
+        # The runner image's Microsoft package source can refuse requests and fail the update; nothing here installs from it.
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends bison libevent-dev libncurses-dev pkg-config
           curl -sSfL --retry 5 --retry-all-errors --max-time 120 -o tmux.tar.gz https://github.com/tmux/tmux/releases/download/3.8/tmux-3.8.tar.gz
