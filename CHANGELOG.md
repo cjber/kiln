@@ -9,6 +9,9 @@ verbatim.
 
 ## [Unreleased]
 
+- **The dashboard tracks your pull requests across every repository.** It shows merged, closed and open pull requests, lines changed and time to merge over 24 hours, 7 days or 30 days, with merges and lines per day, a table of every repository you touched, the oldest open pull requests and the biggest merges. A strip of live sessions replaces the session cards. The page uses a dark palette.
+- **The dashboard can open with kiln.** Set `dashboard_window` to a browser command and kiln opens the page in its own window on start when none shows it yet.
+
 ## [0.41.0] - 2026-12-16
 
 - **Claude Code sessions can wait on kiln and GitHub events instead of polling.** `kiln mcp` is an MCP server offering three events: `kiln.message` for a new kiln message to the session, `github.pr` for a pull request turning red, conflicting, green, blocked, merged or closed, and `github.run` for a workflow run finishing. Register it with `claude mcp add -s user kiln -- kiln mcp`.

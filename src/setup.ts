@@ -32,7 +32,7 @@ WantedBy=default.target
 `;
 }
 
-function kilnCommand(): string[] {
+export function kilnCommand(): string[] {
   return process.execPath.endsWith("bun") ? [process.execPath, join(import.meta.dir, "index.ts")] : [process.execPath];
 }
 

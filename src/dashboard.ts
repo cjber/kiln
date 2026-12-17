@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import page from "./dashboard.html" with { type: "text" };
+import { repoActivity } from "./dashboard-repos";
 import { GhShare, isRateLimit, resetFrom } from "./gh-shared";
 import { parsePort } from "./serve";
 import { sessionTitle } from "./session-list";
@@ -38,6 +39,9 @@ export type PullRequest = {
   checks: Checks;
   /** The repository's name, read from the URL. */
   repository: string;
+  title?: string;
+  /** When it was opened, from GraphQL lookups. */
+  createdAt?: number;
   /** The head commit, once looked up by URL. */
   head?: string;
   mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
@@ -51,7 +55,7 @@ export type PullRequest = {
 };
 
 export type DashboardRow = {
-  /** Stable session identity, used to nest a child lane under its parent and to keep its samples. */
+  /** Stable session identity, used to nest a child session under its parent. */
   id: string;
   /** The identity of the session whose lane holds this one, or undefined for a top-level card. */
   parent?: string;
@@ -71,18 +75,6 @@ export type DashboardRow = {
   /** Every pull request the session's branch has or the session opened, most urgent first. */
   prs: PullRequest[];
   stage: Stage;
-  /** One flag per recent sample, oldest first: 1 while the session was working. */
-  workingSamples: number[];
-};
-
-/** The counts drawn as one point on the dashboard's history chart. */
-export type HistorySample = {
-  at: number;
-  working: number;
-  waiting: number;
-  idle: number;
-  /** Open pull requests by stage, drafts kept apart. */
-  prs: Record<"failing" | "checks" | "green" | "draft", number>;
 };
 
 export type DashboardSnapshot = {
@@ -93,8 +85,6 @@ export type DashboardSnapshot = {
   rows: DashboardRow[];
   /** Every open pull request you authored, sessions or not, once GitHub has answered. */
   openPrs: PullRequest[];
-  /** One sample every 30 seconds for the last 6 hours, oldest first. */
-  history: HistorySample[];
 };
 
 type Run = (argv: string[], cwd: string) => Promise<string>;
@@ -233,7 +223,7 @@ export function parsePullRequest(output: string, queueLabel: string): PullReques
 }
 
 /** The fields every GraphQL pull request lookup asks for. */
-const pullFields = `number url state isDraft additions deletions mergeable headRefOid
+const pullFields = `number title createdAt url state isDraft additions deletions mergeable headRefOid
   labels(first: 20) { nodes { name } }
   reviews(last: 1) { totalCount nodes { author { login } state } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
@@ -242,6 +232,8 @@ const pullFields = `number url state isDraft additions deletions mergeable headR
 
 type PullNode = {
   number?: number;
+  title?: string;
+  createdAt?: string;
   url: string;
   state: PullRequest["state"];
   isDraft: boolean;
@@ -261,6 +253,8 @@ function parsePullNode(node: PullNode | null | undefined, queueLabel = "mergepat
   const review = node.reviews.nodes.at(-1);
   return {
     number: node.number,
+    title: node.title,
+    createdAt: node.createdAt ? Date.parse(node.createdAt) : undefined,
     url: node.url,
     state: node.state,
     draft: node.isDraft,
@@ -599,23 +593,13 @@ export function dashboardData({
   })(),
   exec = run,
   statusAge = 10_000,
-  historyAge = 30_000,
-  historySpan = 6 * 60 * 60_000,
   ...options
 }: {
   discover?: () => Promise<Discovered>;
   statusAge?: number;
-  /** At least this long between history samples; one refresh adds at most one. */
-  historyAge?: number;
-  /** How much history to keep. */
-  historySpan?: number;
 } & PullRequestOptions = {}) {
   const changes = new Map<string, Cached<number>>();
   const used = new Set<string>();
-  const activity = new Map<string, { at: number; samples: number[] }>();
-  const history: HistorySample[] = [];
-  const mostSamples = Math.min(1440, Math.max(2, Math.ceil(historySpan / Math.max(historyAge, 1)) + 1));
-  let sampledAt = 0;
   const share = options.share ?? (exec === run ? defaultShare() : undefined);
   const prs = pullRequests({ exec, ...options, share });
 
@@ -679,37 +663,7 @@ export function dashboardData({
       changes: root ? changes.get(root)?.value : undefined,
       prs: found,
       stage: stageOf(found[0]),
-      workingSamples: [],
     };
-  };
-
-  /** Open pull requests by stage, drafts kept apart, from sessions and the authored search alike. */
-  const prCounts = (rows: readonly DashboardRow[], authoredPrs: readonly PullRequest[]) => {
-    const counts: HistorySample["prs"] = { failing: 0, checks: 0, green: 0, draft: 0 };
-    const open = new Map<string, PullRequest>();
-    for (const pr of [...authoredPrs, ...rows.flatMap((row) => row.prs)])
-      if (pr.state === "OPEN") open.set(pr.url.toLowerCase(), pr);
-    for (const pr of open.values()) {
-      if (pr.draft) {
-        counts.draft++;
-        continue;
-      }
-      switch (stageOf(pr)) {
-        case "failing":
-          counts.failing++;
-          break;
-        case "checks":
-          counts.checks++;
-          break;
-        case "green":
-          counts.green++;
-          break;
-        case "working":
-        case "done":
-          break;
-      }
-    }
-    return counts;
   };
 
   return async (): Promise<DashboardSnapshot> => {
@@ -718,35 +672,6 @@ export function dashboardData({
     const parents = sessionParents(live);
     const rows = live.map((session) => row(session, parents.get(session)));
     const now = Date.now();
-    // Keep each lane's recent activity, so it can draw when the session was working.
-    const seen = new Set<string>();
-    for (const current of rows) {
-      seen.add(current.id);
-      const entry = activity.get(current.id) ?? { at: 0, samples: [] };
-      if (now - entry.at >= historyAge) {
-        entry.samples.push(current.activity === "working" && !current.lifecycle ? 1 : 0);
-        if (entry.samples.length > mostSamples) entry.samples.splice(0, entry.samples.length - mostSamples);
-        entry.at = now;
-      }
-      activity.set(current.id, entry);
-      current.workingSamples = [...entry.samples];
-    }
-    for (const id of activity.keys()) if (!seen.has(id)) activity.delete(id);
-    const authoredPrs = authored.value ?? [];
-    if (now - sampledAt >= historyAge) {
-      const count = (state: Activity) => rows.filter((row) => !row.lifecycle && row.activity === state).length;
-      history.push({
-        at: now,
-        working: count("working"),
-        waiting: count("waiting"),
-        idle: rows.filter((row) => row.lifecycle || !row.activity || row.activity === "idle").length,
-        prs: prCounts(rows, authoredPrs),
-      });
-      if (history.length > mostSamples) history.splice(0, history.length - mostSamples);
-      const oldest = now - historySpan;
-      while (history[0] && history[0].at < oldest) history.shift();
-      sampledAt = now;
-    }
     searchAuthored();
     // Forget checkouts and branches no session works in any more.
     sweep(changes, used);
@@ -756,8 +681,7 @@ export function dashboardData({
       problem: [problem, prs.gh ? "" : "Install the GitHub CLI (gh) to see pull requests"].filter(Boolean).join(" · "),
       checking: prs.pending() + (authored.pending ? 1 : 0),
       rows,
-      openPrs: authoredPrs,
-      history: [...history],
+      openPrs: authored.value ?? [],
     };
   };
 }
@@ -795,7 +719,10 @@ export function startDashboard({
   interval = 2_000,
   ...options
 }: { port: number; interval?: number } & Parameters<typeof dashboardData>[0]) {
-  const snapshot = dashboardData(options);
+  const exec = options.exec ?? run;
+  const share = options.share ?? (exec === run ? defaultShare() : undefined);
+  const snapshot = dashboardData({ ...options, share });
+  const repos = repoActivity({ exec, share, pace: exec === run ? undefined : 0 });
   const clients = new Set<ReadableStreamDefaultController<string>>();
   let current = "";
   let refreshing = false;
@@ -813,7 +740,6 @@ export function startDashboard({
         checking: 0,
         rows: [],
         openPrs: [],
-        history: [],
       });
     } finally {
       refreshing = false;
@@ -845,6 +771,12 @@ export function startDashboard({
               "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
           },
         });
+      if (path === "/v1/repos") {
+        void repos.refresh();
+        return Response.json(repos.value(), { headers });
+      }
+      // How many pages are open, so `kiln` opens a window only when none is.
+      if (path === "/v1/status") return Response.json({ viewers: clients.size }, { headers });
       if (path === "/v1/events") {
         let self: ReadableStreamDefaultController<string> | undefined;
         const stream = new ReadableStream<string>({
@@ -865,7 +797,9 @@ export function startDashboard({
   });
   // Discovery starts provider CLIs, so it runs only while a page is open; each refresh also picks up finished background lookups.
   const timer = setInterval(() => {
-    if (clients.size) void refresh();
+    if (!clients.size) return;
+    void refresh();
+    void repos.refresh();
   }, interval);
   void refresh();
   return {

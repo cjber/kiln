@@ -15,6 +15,7 @@ try {
 }
 
 const skillProblems = syncBundledSkills();
+void import("./dashboard-open").then(({ openDashboard }) => openDashboard(settings.dashboardWindow));
 const { runKilnApp } = await import("./app");
 const { quit, done } = runKilnApp({ initialSettings: settings, initialNotice: skillProblems.join("; ") });
 process.once("SIGINT", () => quit());

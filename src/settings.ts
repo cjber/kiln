@@ -23,6 +23,8 @@ export type Settings = {
   statusBar: boolean;
   /** Rank new-session directories with zoxide, and record the ones kiln opens. */
   zoxide: boolean;
+  /** Run when kiln starts and no window shows the dashboard, with `{url}` replaced by its address; [] never opens one. */
+  dashboardWindow: string[];
   /** Enable provider-native remote control when launching desktop sessions. */
   remoteControl: boolean;
   /** Include read-only Codex Cloud tasks. */
@@ -55,6 +57,7 @@ export const defaults: Settings = {
   sort: "project",
   statusBar: true,
   zoxide: true,
+  dashboardWindow: [],
   remoteControl: true,
   cloud: true,
   notifications: true,
@@ -85,6 +88,11 @@ status_bar = true
 
 # Rank new-session directories with zoxide and record the ones kiln opens.
 zoxide = true
+
+# Opens the kiln dashboard when kiln starts on a desktop and no window shows it yet,
+# starting its server if none runs. {url} is the dashboard's address; [] never opens it.
+# dashboard_window = ["google-chrome-stable", "--app={url}", "--user-data-dir=~/.local/share/kiln/dashboard-chrome"]
+dashboard_window = []
 
 # Enable the provider's own remote control for native desktop sessions.
 remote_control = true
@@ -256,6 +264,9 @@ export function parseSettings(source: string, path = settingsPath()): Settings {
       case "remote_control":
         if (typeof value !== "boolean") fail(path, `${key} must be true or false`);
         settings[key === "status_bar" ? "statusBar" : key === "remote_control" ? "remoteControl" : "zoxide"] = value;
+        break;
+      case "dashboard_window":
+        settings.dashboardWindow = stringList(path, key, value);
         break;
       case "cloud":
         if (typeof value !== "boolean") fail(path, "cloud must be true or false");
