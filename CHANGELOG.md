@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Codex Cloud tasks are no longer listed.** Codex CLI 0.178 removed `codex cloud`, which kiln used to list those tasks, and offers no other way to list them, so kiln showed a "Discovery needs attention" warning blaming the login. Open Codex Cloud tasks with `codex --cloud` or `/agents` in Codex. Claude cloud sessions are unchanged.
+
 ## [0.44.0] - 2026-12-17
 
 - **Scheduled tools can verify a quota replacement.** `kiln msg whoami --json` lists the sessions Kiln replaced with the calling Codex process, so a scheduler can transfer a lease to its successor.

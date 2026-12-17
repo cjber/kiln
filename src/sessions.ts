@@ -2,7 +2,6 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Routing } from "./accounts";
 import { claudeCloudSnapshot } from "./claude-cloud";
-import { cloudSnapshot } from "./cloud";
 import type { Question } from "./opencode";
 import { type RemoteSession, remoteSources } from "./remote-sessions";
 import type { Remote } from "./remotes";
@@ -355,10 +354,7 @@ export function discovery(remoteRefreshMs = 5_000) {
     remotes?: readonly Remote[];
   } & Partial<Routing> = {}): Promise<Discovered> => {
     const [seen, devices] = await Promise.all([observed(kitty), remote(remotes)]);
-    const clouds = [
-      ...(cloud ? [cloudSnapshot()] : []),
-      ...(cloud && claudeCloud ? [claudeCloudSnapshot({ accounts, defaultsOff })] : []),
-    ];
+    const clouds = cloud && claudeCloud ? [claudeCloudSnapshot({ accounts, defaultsOff })] : [];
     const merged = [...seen.sessions, ...[...clouds, ...devices].flatMap((snapshot) => snapshot.sessions)]
       // Without the kitty lookup a kitty window reads as elsewhere, so only a full lookup can tell.
       .filter((session) => !kitty || openable(session))

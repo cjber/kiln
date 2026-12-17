@@ -144,14 +144,6 @@ const demo: Session[] = [
     place: kiln("01a0f1ac"),
   },
   {
-    agent: "codex",
-    cwd: homedir(),
-    lastActiveAt: minutes(2),
-    startedAt: minutes(12),
-    activity: "waiting",
-    place: { kind: "cloud", id: "task_demo", title: "atlas: update search index" },
-  },
-  {
     agent: "claude",
     cwd: homedir(),
     startedAt: minutes(24),

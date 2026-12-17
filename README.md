@@ -18,7 +18,7 @@
 [![AUR](https://img.shields.io/aur/version/kiln-agents-bin)](https://aur.archlinux.org/packages/kiln-agents-bin)
 [![Licence: MIT](https://img.shields.io/github/license/cjber/kiln)](LICENSE)
 
-Each agent keeps its own native TUI for messages, prompts and approvals. Kiln discovers native sessions and reads provider status updates without starting a second agent. Terminal output never establishes activity. It also lists read-only Codex Cloud tasks and optional Claude cloud sessions.
+Each agent keeps its own native TUI for messages, prompts and approvals. Kiln discovers native sessions and reads provider status updates without starting a second agent. Terminal output never establishes activity. It can also list read-only Claude cloud sessions.
 
 <img src="assets/list.png" alt="kiln sessions grouped by repository" />
 
@@ -277,7 +277,7 @@ OpenCode status comes from its background service. Kiln starts each OpenCode ses
 
 Desktop notifications fire only when a top-level session goes from working to needs input (yellow) or ready or completed (green), and name that session. Enable `notify-send` and a desktop notification service to receive them.
 
-Cloud tasks retain their provider status and verified HTTPS links. Claude cloud tasks open in a browser. Codex Cloud tasks open a read-only CLI status/diff viewer. Cloud tasks cannot be closed or prompted from kiln.
+Claude cloud sessions retain their provider status and verified HTTPS links, and open in a browser. They cannot be closed or prompted from kiln.
 
 ## Edits
 
@@ -331,7 +331,7 @@ pi = ["pi"]
 write = false
 ```
 
-Set an agent command to `[]` to hide it from the new-session picker. `detach_key` and `status_bar` apply to native sessions and the Codex Cloud viewer. The status bar's session counts are shared by every attached session and refreshed at most every 15 seconds. `remote_control` enables Claude Remote Control per new session and starts Codex Remote Control on its shared daemon.
+Set an agent command to `[]` to hide it from the new-session picker. `detach_key` and `status_bar` apply to native sessions. The status bar's session counts are shared by every attached session and refreshed at most every 15 seconds. `remote_control` enables Claude Remote Control per new session and starts Codex Remote Control on its shared daemon.
 
 `sort` accepts `project`, `directory`, `last_active`, `age` and `harness`. `project` groups sessions by git repository, with linked worktrees under the repository that owns them; a directory outside git is its own group. Within a group, sessions are ordered by their most recent provider update, and the time since that update fades from green to grey as it ages. Branches are reread from the session directory on refresh.
 
