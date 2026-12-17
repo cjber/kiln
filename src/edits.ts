@@ -1,7 +1,16 @@
 import { Database } from "bun:sqlite";
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { codexItems, type Item, opencodeDatabase, piItems, recordItems, texts, transcriptFile } from "./conversation";
+import {
+  codexItems,
+  type Item,
+  messageParts,
+  opencodeDatabase,
+  piItems,
+  recordItems,
+  texts,
+  transcriptFile,
+} from "./conversation";
 import { kilnNotice } from "./messages";
 import type { Session } from "./sessions";
 
@@ -387,6 +396,7 @@ export function opencodeLedger(
         "SELECT seq, id, type, data FROM session_message WHERE session_id = ? AND seq > ? ORDER BY seq",
       )
       .all(session, seq);
+    const parts = messageParts(db, session, rows);
     for (const row of rows) {
       let data: Record<string, unknown> = {};
       try {
@@ -394,6 +404,8 @@ export function opencodeLedger(
       } catch {
         // A malformed message holds no edit.
       }
+      const stored = parts.get(row.id);
+      if (stored) data.content = stored;
       const time = (data.time ?? {}) as { created?: number; completed?: number };
       if (row.type === "assistant" && time.completed === undefined) break;
       seq = row.seq;
