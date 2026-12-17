@@ -2,7 +2,7 @@
 # Fast local gate for the branch's changed files: biome on them, tsc, then the tests named for them.
 set -euo pipefail
 base=$(git merge-base origin/main HEAD)
-mapfile -t files < <(git diff --name-only --diff-filter=d "$base" -- '*.ts' '*.js' '*.json')
+mapfile -t files < <(git diff --name-only --diff-filter=d "$base" -- '*.ts' '*.js' '*.json' '*.html' '*.css')
 if [ "${#files[@]}" -gt 0 ]; then bunx biome ci "${files[@]}"; fi
 bunx tsc --noEmit -p .
 tests=()
