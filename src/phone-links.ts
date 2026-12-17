@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { cloudLink } from "./cloud-links";
+import { claudeCloudLink } from "./cloud-links";
 import type { Session } from "./sessions";
 
 export type Handoff = { url: string; label: string; exact: boolean } | { reason: string };
@@ -16,7 +16,7 @@ export function claudeBridgeLink(
     const record = JSON.parse(readFileSync(join(root, "sessions", `${session.pid}.json`), "utf8"));
     if (record.pid !== session.pid || record.sessionId !== session.id || typeof record.bridgeSessionId !== "string")
       return undefined;
-    return cloudLink("claude", record.bridgeSessionId);
+    return claudeCloudLink(record.bridgeSessionId);
   } catch {
     return undefined;
   }

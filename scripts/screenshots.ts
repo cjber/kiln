@@ -144,14 +144,6 @@ const demo: Session[] = [
     place: kiln("01a0f1ac"),
   },
   {
-    agent: "codex",
-    cwd: homedir(),
-    lastActiveAt: minutes(2),
-    startedAt: minutes(12),
-    activity: "waiting",
-    place: { kind: "cloud", id: "task_demo", title: "atlas: update search index" },
-  },
-  {
     agent: "claude",
     cwd: homedir(),
     startedAt: minutes(24),
@@ -254,7 +246,7 @@ async function shoot(
   name: string,
   keys: string[],
   expected: readonly string[],
-  initial = "kiln 9 tasks",
+  initial = "kiln 8 tasks",
 ): Promise<void> {
   const view =
     name === "skills"

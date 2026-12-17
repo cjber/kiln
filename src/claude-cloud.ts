@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { accountDisabled, claudeHome, defaultAccount, type Routing } from "./accounts";
 import { allPages, cloudCache } from "./cloud";
-import { cloudLink } from "./cloud-links";
+import { claudeCloudLink } from "./cloud-links";
 import { type Activity, type Session, sessionIdentity } from "./sessions";
 
 /** Claude's `worker_status` values, as its own cloud picker reads them; anything else shows as unknown. */
@@ -54,7 +54,7 @@ export function parseClaudeCloudPage(source: string): { sessions: Session[]; cur
       row.title.startsWith("ditto:")
     )
       continue;
-    const url = cloudLink("claude", row.id);
+    const url = claudeCloudLink(row.id);
     if (!url) throw new Error("Claude cloud returned an invalid session");
     sessions.push({
       agent: "claude",

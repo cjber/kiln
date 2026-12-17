@@ -27,7 +27,7 @@ export type Settings = {
   dashboardWindow: string[];
   /** Enable provider-native remote control when launching desktop sessions. */
   remoteControl: boolean;
-  /** Include read-only Codex Cloud tasks. */
+  /** Include read-only cloud sessions; `claudeCloud` opts into the Claude source. */
   cloud: boolean;
   /** Native desktop notifications when a top-level session turns from working to needs input, ready or completed. */
   notifications: boolean;
@@ -98,7 +98,7 @@ dashboard_window = []
 # Enable the provider's own remote control for native desktop sessions.
 remote_control = true
 
-# Include read-only Codex Cloud tasks, refreshed at most once a minute.
+# Include read-only cloud sessions (see claude_cloud), refreshed at most once a minute.
 cloud = true
 
 # Notify when a turn finishes (requires notify-send and a desktop notification service).

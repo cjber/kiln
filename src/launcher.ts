@@ -157,25 +157,12 @@ export async function openSession(session: Session, settings: Settings): Promise
     case "remote":
       return notice("no remote device for this session");
     case "cloud": {
-      if (session.agent === "claude") {
-        if (!place.url) return notice("this Claude cloud session has no verified link");
-        if (!Bun.which("xdg-open")) return notice("opening a Claude cloud session needs xdg-open on PATH");
-        const child = Bun.spawn(["xdg-open", place.url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-        return (await child.exited) === 0
-          ? { kind: "done" }
-          : notice("could not open this Claude cloud session in the browser");
-      }
-      const name = `codex-cloud-${createHash("sha256").update(place.id).digest("hex").slice(0, 16)}`;
-      const command = [
-        "sh",
-        "-c",
-        'codex cloud status -- "$1"; codex cloud diff -- "$1"; printf "\\nPress Enter to return to kiln "; read -r reply',
-        "sh",
-        place.id,
-      ];
-      if (!exists(name) && !start(name, homedir(), command, `codex cloud · ${place.title}`))
-        return notice("could not open this Codex Cloud task");
-      return { kind: "attach", name };
+      if (!place.url) return notice("this Claude cloud session has no verified link");
+      if (!Bun.which("xdg-open")) return notice("opening a Claude cloud session needs xdg-open on PATH");
+      const child = Bun.spawn(["xdg-open", place.url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      return (await child.exited) === 0
+        ? { kind: "done" }
+        : notice("could not open this Claude cloud session in the browser");
     }
   }
 }
