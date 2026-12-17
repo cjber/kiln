@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-17
+
 - **`auto` is the default agent.** The new-session picker, `kiln start`, `kiln msg spawn` and the phone start offer `auto` first. It starts the first of Claude (every account, most headroom first), Codex, Antigravity, Muse, OpenCode and Pi that is visible, installed and has allowance, and the notice says why the others were skipped. The fallback after Claude's limit now tries Antigravity before Muse. Antigravity and Pi stay single-login: Antigravity keeps one Google login in the OS keyring and Pi reports no allowance to route on.
 
 - **The new-session directory picker starts where you are.** The first suggestion is the directory kiln runs in, then the highlighted session's directory when that session is on this machine. Spawned children already start in their parent's directory.
