@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-17
+
 - **Scheduled tools can verify a quota replacement.** `kiln msg whoami --json` lists the sessions Kiln replaced with the calling Codex process, so a scheduler can transfer a lease to its successor.
 
 ## [0.43.1] - 2026-12-17
