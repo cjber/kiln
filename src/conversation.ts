@@ -371,6 +371,37 @@ export function opencodeItems(id: string, type: string, data: Record<string, unk
 }
 
 /**
+ * The parts OpenCode 2.5 and later store in `session_part`, by message, in order. Earlier versions kept them inline as
+ * the message's `content`, and those rows have none here.
+ */
+export function messageParts(
+  db: Database,
+  session: string,
+  rows: readonly { id: string; type: string }[],
+): Map<string, unknown[]> {
+  const parts = new Map<string, unknown[]>();
+  const ids = rows.filter((row) => row.type === "assistant").map((row) => row.id);
+  if (!ids.length || !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'").get())
+    return parts;
+  const found = db
+    .query<{ message_id: string; data: string }, string[]>(
+      `SELECT message_id, data FROM session_part WHERE session_id = ? AND message_id IN (${ids.map(() => "?").join(", ")}) ORDER BY message_id, ordinal`,
+    )
+    .all(session, ...ids);
+  for (const { message_id, data } of found) {
+    let part: unknown;
+    try {
+      part = JSON.parse(data);
+    } catch {
+      // A malformed part holds nothing to show.
+      continue;
+    }
+    parts.set(message_id, [...(parts.get(message_id) ?? []), part]);
+  }
+  return parts;
+}
+
+/**
  * Read an OpenCode session from its database, from the message after `cursor` (its sequence number). A message still
  * being written ends the read, so it is read whole on a later call.
  */
@@ -393,6 +424,7 @@ export function readOpencodeConversation(path: string, session: string, cursor?:
           .reverse();
     const items: Item[] = [];
     let last = resume ? Number(cursor) : (rows[0]?.seq ?? 1) - 1;
+    const parts = messageParts(db, session, rows);
     for (const row of rows) {
       let data: Record<string, unknown> = {};
       try {
@@ -400,6 +432,8 @@ export function readOpencodeConversation(path: string, session: string, cursor?:
       } catch {
         // A malformed message holds nothing to show.
       }
+      const stored = parts.get(row.id);
+      if (stored) data.content = stored;
       const next = opencodeItems(row.id, row.type, data);
       if (!next) break;
       items.push(...next);

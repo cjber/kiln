@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **OpenCode replies show again on the phone, in `kiln msg view` and in the edits view.** OpenCode 2.5 stores each reply's text and tool calls in their own table, so kiln showed only your own messages. Kiln now reads both the new layout and the old one.
+
 ## [0.41.0] - 2026-12-16
 
 - **Claude Code sessions can wait on kiln and GitHub events instead of polling.** `kiln mcp` is an MCP server offering three events: `kiln.message` for a new kiln message to the session, `github.pr` for a pull request turning red, conflicting, green, blocked, merged or closed, and `github.run` for a workflow run finishing. Register it with `claude mcp add -s user kiln -- kiln mcp`.
