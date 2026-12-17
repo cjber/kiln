@@ -279,6 +279,34 @@ test("OpenCode: completed tool parts carry patches relative to the session direc
   ]);
 });
 
+test("OpenCode 2.5: tool parts in session_part carry the edits", () => {
+  const path = join(scratch, "opencode-parts.db");
+  const db = new Database(path);
+  db.run("CREATE TABLE session_message (seq INTEGER, id TEXT, session_id TEXT, type TEXT, data TEXT)");
+  db.run(
+    "CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+  );
+  const insert = db.query("INSERT INTO session_message VALUES (?, ?, 's', ?, ?)");
+  insert.run(1, "m1", "user", JSON.stringify({ text: "edit please", time: { created: 1 } }));
+  insert.run(2, "m2", "assistant", JSON.stringify({ time: { created: 2, completed: 3 }, content: [] }));
+  db.query("INSERT INTO session_part VALUES ('m2', 's', 0, 'tool', 'p1', 0, 0, ?)").run(
+    JSON.stringify({
+      type: "tool",
+      id: "p1",
+      name: "edit",
+      state: {
+        status: "completed",
+        metadata: { files: [{ file: "src/a.ts", patch: "@@ -1 +1,2 @@\n a\n+b\n", status: "modified" }] },
+      },
+    }),
+  );
+  db.close();
+  const read = opencodeLedger(path, "s", "/repo");
+  expect(read.ledger.edits.map((edit) => [edit.file, edit.change, edit.turn])).toEqual([
+    ["/repo/src/a.ts", "update", 0],
+  ]);
+});
+
 test("turnSummaries counts each turn's files and lines, newest turn first", () => {
   const summaries = turnSummaries({
     turns: [{ prompt: "one" }, { prompt: "two" }],
