@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **The new-session directory picker starts where you are.** The first suggestion is the highlighted session's directory, or the directory kiln was launched from when the list is empty or the row is remote or cloud. Spawned children already start in their parent's directory.
+
 - **A Claude session moved to another account carries on without waiting at a prompt.** Resuming a conversation under a different login made Claude Code stop at a "This session belongs to another account" dialog, so a session kiln restarted after a usage limit sat there until someone answered. Kiln now resumes it on the new account in the same conversation, and print-mode resumes pass `--allow-account-switch`.
 
 ## [0.41.0] - 2026-12-16

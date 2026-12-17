@@ -38,7 +38,7 @@ import { reapUnclaimed } from "./spawn";
 import { attach } from "./tmux";
 import { color, displayWidth, isTyped, openInEditor, shifted, tilde, typed, untilde } from "./tui";
 import { changedFiles, checkout } from "./workdir";
-import { rankedDirectories } from "./zoxide";
+import { rankedDirectories, suggestedDirectories } from "./zoxide";
 
 type Mode = "normal" | "filter" | "agent" | "confirm";
 
@@ -90,6 +90,11 @@ const toneColor: Record<Tone, Color> = {
   done: color.green,
   muted: color.comment,
 };
+
+/** The highlighted session's directory when it is on this machine, else where kiln was launched. */
+function localDirectory(session: Session | undefined): string {
+  return session && !session.remote && session.place.kind !== "cloud" ? session.cwd : process.cwd();
+}
 
 function label(session: Session): string {
   return session.place.kind === "cloud" ? session.place.title : tilde(sessionDirectory(session));
@@ -398,9 +403,13 @@ export function createApp({
     }
   }
 
-  async function create(agent: Agent) {
+  /** A new session starts where the user already is: on top of the highlighted session, its directory, else where kiln launched. */
+  async function create(agent: Agent, onTopOf?: Session) {
     if (!Bun.which("fzf")) return setNotice("choosing a directory needs fzf on PATH");
-    const cwd = await withTerminal(() => pickDirectory(settings.zoxide ? rankedDirectories() : []));
+    const here = localDirectory(onTopOf);
+    const cwd = await withTerminal(() =>
+      pickDirectory(suggestedDirectories(here, settings.zoxide ? rankedDirectories() : [])),
+    );
     if (cwd) await follow(await createSession(agent, cwd, settings));
   }
 
@@ -480,7 +489,7 @@ export function createApp({
         else if (name === "enter") {
           mode = "normal";
           const agent = choices[agentIndex];
-          if (agent) runAction(create(agent));
+          if (agent) runAction(create(agent, current));
         }
         return true;
       case "confirm": {
@@ -551,7 +560,7 @@ export function createApp({
         break;
       case "s":
         if (shifted(key)) {
-          const cwd = current && !current.remote && current.place.kind !== "cloud" ? current.cwd : process.cwd();
+          const cwd = localDirectory(current);
           const root = Bun.spawnSync(["git", "-C", cwd, "rev-parse", "--show-toplevel"], { stderr: "ignore" });
           skills = createSkillsView({
             project: root.exitCode === 0 ? root.stdout.toString().trim() : cwd,
