@@ -221,6 +221,49 @@ test("an OpenCode session reads from its database and waits for a message still 
   }
 });
 
+test("an OpenCode 2.5 session reads each message's content from its session_part rows", () => {
+  const directory = mkdtempSync(join(tmpdir(), "kiln-opencode-parts-"));
+  const path = join(directory, "opencode.db");
+  const db = new Database(path);
+  db.run("CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT)");
+  db.run(
+    "CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+  );
+  const part = (message: string, ordinal: number, data: { type: string } & Record<string, unknown>) =>
+    db.run("INSERT INTO session_part VALUES (?, 'ses_a', ?, ?, NULL, 0, 0, ?)", [
+      message,
+      ordinal,
+      data.type,
+      JSON.stringify(data),
+    ]);
+  try {
+    db.run("INSERT INTO session_message VALUES ('m1', 'ses_a', 'user', 1, ?)", [
+      JSON.stringify({ time: { created: 1 }, text: "look" }),
+    ]);
+    // 2.5 writes an empty inline content and keeps the parts in their own table.
+    db.run("INSERT INTO session_message VALUES ('m2', 'ses_a', 'assistant', 2, ?)", [
+      JSON.stringify({ time: { created: 2, completed: 3 }, content: [], finish: "stop" }),
+    ]);
+    part("m2", 2, { type: "text", text: "Done." });
+    part("m2", 0, { type: "reasoning", text: "hmm" });
+    part("m2", 1, {
+      type: "tool",
+      id: "t1",
+      name: "shell",
+      state: { status: "completed", input: { command: "ls" }, content: [{ type: "text", text: "a.ts" }] },
+    });
+    expect(readOpencodeConversation(path, "ses_a").items.map((item) => [item.kind, item.text])).toEqual([
+      ["you", "look"],
+      ["tool", "ls"],
+      ["result", "a.ts"],
+      ["agent", "Done."],
+    ]);
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("a session that has ended is read by its full name from the transcript its provider kept", () => {
   const root = mkdtempSync(join(tmpdir(), "kiln-ended-"));
   directories.push(root);

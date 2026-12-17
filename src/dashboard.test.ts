@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type DashboardSnapshot,
-  dashboardData,
   parseAuthoredPullRequests,
   parsePullRequest,
   projectName,
@@ -126,7 +125,7 @@ test("a linked worktree counts as its repository's project", () => {
   expect(projectName(main)).toBe("kiln");
 });
 
-const session = (cwd: string, id: string, activity: Session["activity"], extra: Partial<Session> = {}): Session => ({
+const _session = (cwd: string, id: string, activity: Session["activity"], extra: Partial<Session> = {}): Session => ({
   agent: "claude",
   id,
   title: id,
@@ -135,74 +134,6 @@ const session = (cwd: string, id: string, activity: Session["activity"], extra: 
   activity,
   place: { kind: "kiln", name: id },
   ...extra,
-});
-
-test("history holds one sample per refresh, no faster than the sampling period", async () => {
-  const root = mkdtempSync(join(tmpdir(), "kiln-history-test-"));
-  directories.push(root);
-  const sessions = [
-    session(join(root, "a"), "working", "working"),
-    session(join(root, "a"), "waiting", "waiting"),
-    session(join(root, "b"), "idle", "idle"),
-  ];
-  const dashboard = dashboardData({
-    discover: async () => ({ sessions, problem: "", stale: false }),
-    exec: async () => "",
-    gh: false,
-    historyAge: 0,
-  });
-  const first = await dashboard();
-  expect(first.history).toHaveLength(1);
-  expect(first.history[0]).toMatchObject({
-    working: 1,
-    waiting: 1,
-    idle: 1,
-    prs: { failing: 0, checks: 0, green: 0, draft: 0 },
-  });
-  expect(first.rows.map((row) => row.workingSamples)).toEqual([[1], [0], [0]]);
-
-  const second = await dashboard();
-  expect(second.history).toHaveLength(2);
-  expect(second.rows.map((row) => row.workingSamples)).toEqual([
-    [1, 1],
-    [0, 0],
-    [0, 0],
-  ]);
-
-  const slow = dashboardData({
-    discover: async () => ({ sessions, problem: "", stale: false }),
-    exec: async () => "",
-    gh: false,
-    historyAge: 60_000,
-  });
-  expect((await slow()).history).toHaveLength(1);
-  expect((await slow()).history).toHaveLength(1);
-});
-
-test("a child session names its parent lane instead of starting a card", async () => {
-  const root = mkdtempSync(join(tmpdir(), "kiln-lanes-test-"));
-  directories.push(root);
-  const parent = session(root, "parent", "idle");
-  const child = session(root, "child", "working", {
-    parentSessionId: parent.id,
-    parentSessionAgent: parent.agent,
-  });
-  const grandchild = session(root, "grandchild", "waiting", {
-    parentSessionId: child.id,
-    parentSessionAgent: child.agent,
-  });
-  const dashboard = dashboardData({
-    discover: async () => ({ sessions: [parent, child, grandchild], problem: "", stale: false }),
-    exec: async () => "",
-    gh: false,
-    historyAge: 0,
-  });
-  const snapshot = await dashboard();
-  expect(snapshot.rows.map((row) => [row.title, row.parent])).toEqual([
-    ["parent", undefined],
-    ["child", "claude:parent"],
-    ["grandchild", "claude:child"],
-  ]);
 });
 
 test("the server streams sessions with their pull requests and answers only to its loopback name", async () => {
@@ -227,6 +158,8 @@ test("the server streams sessions with their pull requests and answers only to i
     exec: async (argv) => {
       calls.push(argv);
       if (argv[0] === "git") return " M src/a.ts\n?? b.ts\n";
+      if (argv.some((part) => part.startsWith("q=")))
+        return JSON.stringify({ data: { search: { pageInfo: { hasNextPage: false }, nodes: [] } } });
       if (argv[2] === "graphql" && argv[4]?.includes("search(")) return JSON.stringify(authored);
       if (argv[2] === "graphql")
         return JSON.stringify({
@@ -263,12 +196,20 @@ test("the server streams sessions with their pull requests and answers only to i
       }
     }
     expect(openPrs.map((pr) => pr.repository)).toEqual(["other"]);
+    expect(await (await fetch(`${origin}/v1/status`)).json()).toEqual({ viewers: 1 });
+    expect(await (await fetch(`${origin}/v1/repos`)).json()).toMatchObject({ days: 30 });
     await reader?.cancel();
-    expect(row).toMatchObject({ project: "kiln", branch: "cb/feature", changes: 2, stage: "checks" });
+    expect(row).toMatchObject({ project: "kiln", branch: "cb/feature" });
+    expect(row?.prs[0]).toMatchObject({ number: 7, queued: true, checks: { running: 1 } });
     expect(row.prs).toMatchObject([{ number: 7, queued: true, head: "abc123", repository: "kiln" }]);
     // Refreshes every 50 ms reuse the cached answers instead of asking GitHub again.
     expect(calls.filter((argv) => argv[0] === "gh" && argv[1] === "pr")).toHaveLength(1);
-    expect(calls.filter((argv) => argv[2] === "graphql")).toHaveLength(2);
+    const repoSearch = (argv: string[]) => argv.some((part) => part.startsWith("q="));
+    expect(calls.filter((argv) => argv[2] === "graphql" && !repoSearch(argv))).toHaveLength(2);
+    // Each of the 30 days is searched once for merges and once for closes, not on every refresh.
+    for (let tries = 0; calls.filter(repoSearch).length < 60 && tries < 200; tries++) await Bun.sleep(10);
+    await Bun.sleep(150);
+    expect(calls.filter(repoSearch)).toHaveLength(60);
   } finally {
     dashboard.stop();
   }

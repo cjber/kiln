@@ -170,7 +170,8 @@ try {
     tls: { cert: Bun.file(file("leaf.pem")), key: Bun.file(file("leaf.key")) },
     settings: () => ({ ...defaults, zoxide: false, phoneWrite: write }),
     offer: (listed) => [...new Set(listed.map(sessionDirectory))],
-    start: async (agent, cwd, prompt) => {
+    start: async (choice, cwd, prompt) => {
+      const agent = choice === "auto" ? "claude" : choice;
       const name = `${agent}-qa-${added.length + 1}`;
       added.push({
         agent,

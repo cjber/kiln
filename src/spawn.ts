@@ -40,7 +40,10 @@ import { piExtensionPath } from "./pi-status";
 import { forgetReads, readQuota } from "./quota";
 import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
 import {
+  type AgentChoice,
+  autoChain,
   fallbackAgents,
+  isAgentChoice,
   ProviderStartFailed,
   type Route,
   routeAfterLimit,
@@ -64,7 +67,6 @@ import {
 import {
   type Agent,
   agentName,
-  agents,
   isFullName,
   listSessions,
   processStartedAt,
@@ -98,7 +100,7 @@ import {
 } from "./tmux";
 import { readTranscript } from "./transcript";
 
-export const spawnUsage = `usage: kiln msg spawn <agent> [--dir PATH | --resume ID] [--title T] [--model M] [--effort E] [--account NAME] [--interactive] [--as <@peer>] [--json] -- <prompt>
+export const spawnUsage = `usage: kiln msg spawn <agent|auto> [--dir PATH | --resume ID] [--title T] [--model M] [--effort E] [--account NAME] [--interactive] [--as <@peer>] [--json] -- <prompt>
        a Codex worker that must run git commands spawns with --dir at its linked worktree, or at the main checkout to work in any of its linked worktrees`;
 
 export type SpawnOptions = {
@@ -152,8 +154,11 @@ function claudeConversation(
   return undefined;
 }
 
+/** A spawn as asked for: `auto` leaves the agent to {@link spawnAgent}, which resolves it before anything starts. */
+export type SpawnRequest = Omit<SpawnOptions, "agent"> & { agent: AgentChoice };
+
 /** A spawn command's flags that pick its parent and its output rather than how the child runs. */
-export type SpawnCommand = SpawnOptions & {
+export type SpawnCommand = SpawnRequest & {
   /** The peer that hears the child's reports and exit, in place of the calling session. */
   as?: string;
   /** Print the child's name and directory as JSON. */
@@ -178,7 +183,13 @@ export function spawnOptions(args: readonly string[], cwd = process.cwd(), setti
     },
   });
   const [agent, ...prompt] = positionals;
-  if (!agent || !agents.includes(agent as Agent) || !prompt.length) throw new Error(spawnUsage);
+  if (!agent || !isAgentChoice(agent) || !prompt.length) throw new Error(spawnUsage);
+  // A model, an effort and an account name one agent's own choices, and a resume or an interactive terminal is Claude's.
+  const named = ["model", "effort", "account", "resume", "interactive"].find(
+    (flag) => values[flag as keyof typeof values] !== undefined,
+  );
+  if (agent === "auto" && named)
+    throw new Error(`--${named} names one agent's own choice; spawn that agent instead of auto`);
   let resume: SpawnOptions["resume"];
   let requested = values.dir ?? ".";
   if (values.resume !== undefined) {
@@ -207,7 +218,7 @@ export function spawnOptions(args: readonly string[], cwd = process.cwd(), setti
   if (values.effort !== undefined && agent === "opencode")
     throw new Error("--effort is not supported for opencode; pick a variant with --model provider/model#variant");
   return {
-    agent: agent as Agent,
+    agent,
     dir,
     title: values.title,
     model: values.model,
@@ -223,7 +234,7 @@ export function spawnOptions(args: readonly string[], cwd = process.cwd(), setti
 
 /** The device runs native spawn against its directory, agents and accounts. */
 export async function spawnRemoteAgent(
-  options: SpawnOptions,
+  options: SpawnRequest,
   { remote, cwd }: { remote: Remote; cwd: string },
   peer?: string,
 ): Promise<string> {
@@ -248,10 +259,12 @@ export async function spawnRemoteAgent(
   );
   const value: unknown = JSON.parse(output);
   const name = value && typeof value === "object" && "name" in value ? value.name : undefined;
-  const allowed =
-    options.agent === "claude" && !options.resume && options.account === undefined
-      ? [options.agent, ...fallbackAgents]
-      : [options.agent];
+  const allowed: readonly Agent[] =
+    options.agent === "auto"
+      ? autoChain
+      : options.agent === "claude" && !options.resume && options.account === undefined
+        ? [options.agent, ...fallbackAgents]
+        : [options.agent];
   if (
     typeof name !== "string" ||
     !allowed.some((agent) => name.startsWith(`${agent}:`) && name.length > agent.length + 1)
@@ -307,6 +320,7 @@ export function headlessCommand(
         ...claudeCodeMode(resume),
         ...claudeCommand(command, resume?.codeMode === true),
         "-p",
+        ...(resume ? ["--allow-account-switch"] : []),
         ...claudeSession(id, resume),
         ...(title ? ["--name", title] : []),
         ...chosen,
@@ -360,6 +374,7 @@ export function interactiveClaudeCommand(
   return [
     "env",
     ...(configDir ? [`CLAUDE_CONFIG_DIR=${configDir}`] : ["-u", "CLAUDE_CONFIG_DIR"]),
+    ...(resume ? Object.entries(resumeOnAnyAccount).map(([key, value]) => `${key}=${value}`) : []),
     ...claudeCodeMode(resume),
     ...claudeCommand(command, resume?.codeMode === true),
     ...claudeSession(id, resume),
@@ -405,6 +420,15 @@ export function claudeGrants(command: readonly string[], dir: string, writable: 
     ...command.slice(rest),
   ];
 }
+
+/**
+ * Every account's `projects` and `sessions` are one shared store, so a conversation resumes on any of them. Claude
+ * records the account that began a conversation and, resuming on another, stops at a "This session belongs to another
+ * account" dialog (copy, change login or exit), which holds an unattended failover at its prompt. This variable makes
+ * the interactive resume continue the same conversation; a print-mode resume takes `--allow-account-switch` instead.
+ * Claude documents only that flag; the variable is read from the installed binary (2.1.348).
+ */
+export const resumeOnAnyAccount = { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "1" } as const;
 
 /** Claude starts a conversation under the id kiln chose, or carries one on under its own id. */
 function claudeSession(id: string, resume: SpawnOptions["resume"]): string[] {
@@ -1002,23 +1026,26 @@ function watchInBackground(name: string, child: string, parent: string, run = ""
 export class ProviderLaunchUnconfirmed extends Error {}
 
 /** Start a headless agent in kiln's tmux server and record the calling agent, if any, as its parent. Returns its kiln id. */
-export async function spawnAgent(options: SpawnOptions, parent?: string): Promise<string> {
+export async function spawnAgent(request: SpawnRequest, parent?: string): Promise<string> {
   const settings = loadSettings();
-  if (options.resume || options.tried?.length) return (await startSpawn(options, settings, parent)).child;
-  const { agent, route } = await routeForStart(options.agent, settings, {
-    cwd: options.dir,
-    requested: options.account,
-    model: options.model,
+  if (request.agent !== "auto" && (request.resume || request.tried?.length))
+    return (await startSpawn({ ...request, agent: request.agent }, settings, parent)).child;
+  const fallbacks = request.agent === "auto" ? autoChain : undefined;
+  const { agent, route } = await routeForStart(request.agent, settings, {
+    cwd: request.dir,
+    requested: request.account,
+    model: request.model,
+    ...(fallbacks ? { fallbacks } : {}),
   });
-  if (agent === options.agent) return (await startSpawn(options, settings, parent, route)).child;
+  if (agent === request.agent) return (await startSpawn({ ...request, agent }, settings, parent, route)).child;
   return withProviderFallback(
     { agent, route },
     settings,
-    { cwd: options.dir },
+    { cwd: request.dir, ...(fallbacks ? { fallbacks } : {}) },
     async (next) =>
       (
         await startSpawn(
-          { ...options, agent: next.agent, model: undefined, effort: undefined },
+          { ...request, agent: next.agent, model: undefined, effort: undefined },
           settings,
           parent,
           next.route,

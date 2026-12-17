@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   acknowledge,
+  addressedAfter,
   claim,
   handoffReceipt,
   peekUnread,
@@ -140,4 +141,22 @@ test("a message is found by its id after it is delivered", () => {
   post("opencode:ses_1", "claude:p1", "Which branch?", path, 1, "ask:1");
   claim("ask:1", path);
   expect(posted("ask:1", path)).toMatchObject({ from: "opencode:ses_1", to: "claude:p1" });
+});
+
+test("addressedAfter lists a recipient's messages after a position, and reads again when expiry emptied the mailbox", () => {
+  const path = mailbox();
+  expect(addressedAfter("claude:b", 0, path)).toEqual({ messages: [], end: 0 });
+  post("claude:a", "claude:b", "one", path, 1_000);
+  post("claude:a", "codex:c", "elsewhere", path, 1_001);
+  post("claude:a", "claude:b", "two", path, 1_002);
+  const all = addressedAfter("claude:b", 0, path);
+  expect(all.messages.map((message) => [message.body, message.position])).toEqual([
+    ["one", 1],
+    ["two", 3],
+  ]);
+  expect(all.end).toBe(3);
+  expect(addressedAfter("claude:b", 1, path).messages.map((message) => message.body)).toEqual(["two"]);
+  pending(path, Date.now() + 365 * 86_400_000);
+  post("claude:a", "claude:b", "after expiry", path, Date.now() + 365 * 86_400_000);
+  expect(addressedAfter("claude:b", 3, path).messages.map((message) => message.body)).toEqual(["after expiry"]);
 });

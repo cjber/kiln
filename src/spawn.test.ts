@@ -89,6 +89,10 @@ test("spawn takes the agent, an optional directory and title, and the prompt aft
       model: undefined,
       prompt: "run the API tests and fix them",
     });
+    expect(spawnOptions(["auto", "--", "work"], "/tmp").agent).toBe("auto");
+    expect(() => spawnOptions(["auto", "--model", "sonnet", "--", "work"], "/tmp")).toThrow(
+      "--model names one agent's own choice",
+    );
     expect(spawnOptions(["claude", "--", "--not-a-flag"], "/tmp")).toEqual({
       agent: "claude",
       dir: "/tmp",
@@ -1368,6 +1372,7 @@ test("a resumed Claude child carries on its conversation in the directory it beg
       "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0",
       "claude",
       "-p",
+      "--allow-account-switch",
       "--resume",
       id,
       "carry on",
@@ -1378,6 +1383,7 @@ test("a resumed Claude child carries on its conversation in the directory it beg
     ).toEqual([
       "env",
       "CLAUDE_CONFIG_DIR=/account",
+      "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1",
       "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1",
       "claude",
       "--resume",
@@ -1394,6 +1400,7 @@ test("a resumed Claude child carries on its conversation in the directory it beg
         "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1",
         "claude",
         "-p",
+        "--allow-account-switch",
         "--resume",
         id,
         "go",

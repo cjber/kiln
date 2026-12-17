@@ -5,6 +5,11 @@ export function rankedDirectories(): string[] {
   return listed.exitCode === 0 ? listed.stdout.toString().split("\n").filter(Boolean) : [];
 }
 
+/** The directories the picker offers: where the user already is first, in order, then zoxide's ranking, each once. */
+export function suggestedDirectories(here: readonly string[], ranked: readonly string[]): string[] {
+  return [...new Set([...here, ...ranked])];
+}
+
 export function recordDirectory(path: string): void {
   if (Bun.which("zoxide")) Bun.spawnSync(["zoxide", "add", "--", path], { stderr: "ignore" });
 }

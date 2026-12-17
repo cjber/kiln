@@ -5,7 +5,7 @@ import { cachedStatus } from "./status-cache";
 
 const usage = `usage: kiln            open the session list
        kiln sessions --json       print this device's sessions as JSON
-       kiln start <agent> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json
+       kiln start <agent|auto> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json
        kiln status     print session counts (used by the in-session status bar)
        kiln resume <name...|--all> [--prompt TEXT]
                                   resume sessions a restart stopped, one at a time; no names lists them
@@ -32,6 +32,8 @@ const usage = `usage: kiln            open the session list
                                   add each mclaude Claude account to [[accounts]], with no new login
        kiln skills list|share|sync    manage shared skills
        kiln msg list|send|inbox|whoami|spawn    let running agents message and start each other
+       kiln mcp                   serve kiln messages and GitHub pull request and workflow run events to Claude Code
+                                  over MCP (stdio); register with: claude mcp add -s user kiln -- kiln mcp
        kiln msg spawn <agent> [--dir PATH] [--title T] [--model M] [--account NAME] [--interactive] -- <prompt>
                                    start a headless agent in kiln's tmux, as a child of the calling session if any;
                                    --interactive (claude) starts its terminal UI so you can attach and watch
@@ -242,6 +244,16 @@ export async function runCli(args: string[]): Promise<number | undefined> {
       console.error(`kiln: ${error instanceof Error ? error.message : "server command failed"}`);
       return 2;
     }
+  }
+  if (command === "mcp") {
+    if (args.length !== 1) {
+      console.error("usage: kiln mcp");
+      return 2;
+    }
+    const { runMcp } = await import("./mcp");
+    await runMcp();
+    // stdout belongs to the protocol; the server ends when Claude closes stdin.
+    return await new Promise<number>((done) => process.stdin.once("close", () => done(0)));
   }
   if (command === "--version" || command === "-V") {
     console.log(`kiln ${packageJson.version}`);
