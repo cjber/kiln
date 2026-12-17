@@ -18,7 +18,7 @@ const depends = ["bun", "tmux", "fzf"];
 const optdepends = [
   "libnotify: desktop notifications for input requests and completed turns",
   "zoxide: rank the directories offered for new sessions",
-  "openai-codex: native Codex sessions and cloud discovery",
+  "openai-codex: native Codex sessions",
 ];
 
 const quoted = (items: readonly string[]) => items.map((item) => `'${item}'`).join(" ");

@@ -246,7 +246,7 @@ async function shoot(
   name: string,
   keys: string[],
   expected: readonly string[],
-  initial = "kiln 9 tasks",
+  initial = "kiln 8 tasks",
 ): Promise<void> {
   const view =
     name === "skills"
