@@ -5,207 +5,129 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>kiln</title>
 <style>
-:root{--bg:#121113;--fg:#c1c1c1;--hi:#e6e6e6;--card:#1a1a1c;--rust:#e78a53;--teal:#5f8787;--peach:#fbcb97;--muted:#222;--mf:#777;--bd:#333;--line:#262628;--red:#c75a5a}
+:root{--bg:#121113;--fg:#c1c1c1;--hi:#e6e6e6;--card:#1a1a1c;--rust:#e78a53;--teal:#5f8787;--ready:#9cc;--peach:#fbcb97;--mf:#777;--dim:#555;--bd:#2a2a2d;--red:#e06c6c}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 "Geist Mono","JetBrains Mono","JetBrainsMono Nerd Font Mono",ui-monospace,monospace}
-main{max-width:1440px;margin:0 auto;padding:32px 36px}
-a{color:inherit;text-decoration:none}a:hover{color:var(--peach)}
-h1{font-size:20px;margin:0;font-weight:600;color:var(--hi)}h1 b{color:var(--rust);font-weight:600}
-.top{display:flex;justify-content:space-between;align-items:center;gap:16px}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.35 "Geist Mono","JetBrains Mono","JetBrainsMono Nerd Font Mono",ui-monospace,monospace}
+main{height:100%;max-width:1800px;margin:0 auto;padding:18px 22px;display:flex;flex-direction:column;gap:10px}
+a{color:inherit;text-decoration:none}a:hover{color:var(--peach)}a:focus-visible{outline:1px solid var(--peach)}
+header{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
+h1{font-size:17px;margin:0;font-weight:500;color:var(--hi)}h1 b{color:var(--rust);font-weight:500}
+.kpi{color:var(--mf)}.kpi b{color:var(--hi);font-weight:500;font-size:14px}.sp{flex:1}
 .sub{color:var(--mf)}.problem{color:var(--red)}
-.seg{display:inline-flex;margin:0;padding:0;border:1px solid var(--bd);border-radius:8px;overflow:hidden}
-.seg button{all:unset;cursor:pointer;padding:3px 12px;color:var(--mf)}.seg button[aria-pressed=true]{background:var(--muted);color:var(--fg)}
-.seg button:focus-visible{outline:1px solid var(--peach)}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px 20px;margin-top:16px;box-shadow:0 1px 2px #0006;min-width:0}
-.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mf);margin-bottom:12px;display:flex;justify-content:space-between;gap:12px}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-top:20px}.kpis .card{margin:0}
-.k{font-size:28px;color:var(--hi);font-weight:600;white-space:nowrap}.k small{font-size:14px;color:var(--mf);font-weight:400}
-.add{color:var(--teal)}.del{color:var(--rust)}
-.live{display:flex;flex-wrap:wrap;gap:8px}
-.chip{border:1px solid var(--bd);border-radius:8px;padding:4px 10px;display:flex;gap:8px;align-items:center;max-width:440px;white-space:nowrap;overflow:hidden}
-.chip .t{overflow:hidden;text-overflow:ellipsis}
-.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
-.working{background:var(--peach);box-shadow:0 0 0 3px #fbcb9733;animation:pulse 2s ease-in-out infinite}.waiting{background:var(--teal)}
-@keyframes pulse{50%{box-shadow:0 0 0 5px #fbcb9711}}
-@media (prefers-reduced-motion:reduce){.working{animation:none}}
-svg{display:block;max-width:100%;height:auto}svg text{fill:var(--mf);font:10px "Geist Mono","JetBrains Mono",monospace}
-.leg{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--mf);margin-top:8px}.leg .end{margin-left:auto}
-table{width:100%;border-collapse:collapse}
-th{font-weight:400;color:var(--mf);text-align:right;font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:0 8px 8px;border-bottom:1px solid var(--bd)}
-th:first-child,td:first-child{text-align:left}
-td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-td.repo{max-width:380px;overflow:hidden;text-overflow:ellipsis}.own{color:var(--mf)}
-.pill{display:inline-block;border-radius:6px;padding:0 7px;font-size:12px;margin-left:4px;border:1px solid var(--peach);color:var(--peach)}
-.pill.failing{border-color:var(--red);color:var(--red)}.pill.green{border-color:var(--teal);color:var(--teal)}.pill.draft{border:1px dashed #555;color:var(--mf)}
-.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:0 16px}
-.item{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
-.item>a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item>span{flex:none}
-.empty{color:var(--mf);padding:8px 0}
+.pill{min-width:14px;height:14px;border-radius:5px;font-size:10px;display:inline-flex;align-items:center;justify-content:center;padding:0 4px;border:1px solid}
+.conflict{color:var(--red);border-color:var(--red);background:#3a1f1f}.failing{color:var(--red);border-color:var(--red)}
+.changes{color:var(--rust);border-color:var(--rust)}.pending{color:var(--peach);border-color:var(--peach)}.ready{color:var(--ready);border-color:var(--teal)}.draft{color:var(--mf);border-color:#4a4a50}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--mf);font-size:11px;align-items:center}.legend .pill{margin-right:4px}
+.live{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--rust);margin-right:5px;vertical-align:1px;box-shadow:0 0 6px var(--rust)}
+.lanes{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;flex:1;min-height:0}
+.lane{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;min-height:0}
+.lane h2{margin:0 0 6px;font-size:11px;font-weight:500;color:var(--mf);display:flex;justify-content:space-between;letter-spacing:.08em;text-transform:uppercase}
+.lane h2 b{font-size:15px;letter-spacing:0}
+.rows{overflow-y:auto;min-height:0;scrollbar-width:thin}
+.lr{display:grid;grid-template-columns:minmax(0,1fr) 58px auto;column-gap:6px;align-items:center;grid-auto-rows:19px 15px;margin-bottom:1px}
+.nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.own{color:var(--dim)}
+.cells{display:grid;grid-template-columns:repeat(14,1fr);gap:1px;height:11px}.cells i{border-radius:1px}
+.meta{display:flex;gap:3px;align-items:center;justify-content:flex-end;color:var(--mf);font-size:10px}
+.why{color:var(--mf);font-size:10px;grid-column:1/-1;margin:-2px 0 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec{color:var(--mf);font-size:10px;letter-spacing:.12em;text-transform:uppercase;display:flex;justify-content:space-between}
+.chips{display:flex;flex-wrap:wrap;gap:5px}.chip{border:1px solid var(--bd);border-radius:6px;padding:2px 7px;color:var(--mf);font-size:11px}.chip i{color:var(--dim);font-style:normal}
+.empty{color:var(--mf);padding:4px 0}
 </style>
 </head>
 <body>
 <main>
-  <div class="top">
+  <header>
     <h1><b>kiln</b> · repos</h1>
-    <span><fieldset class="seg" id="range" aria-label="Time range"><button type="button" data-range="1">24h</button><button type="button" data-range="7">7d</button><button type="button" data-range="30">30d</button></fieldset>
-    <span class="sub" id="clock" style="margin-left:14px"></span></span>
-  </div>
+    <span id="kpis" style="display:contents"></span>
+    <span class="sp"></span>
+    <span class="sub" id="clock"></span>
+  </header>
   <div class="sub" id="status">connecting…</div>
-  <div class="kpis" id="kpis"></div>
-  <section class="card"><div class="lbl"><span>Live now</span><span id="live-count"></span></div><div class="live" id="live"></div></section>
-  <section class="card"><div class="lbl"><span id="merged-title">Merged</span></div><div id="merged"></div></section>
-  <section class="card"><div class="lbl"><span id="lines-title">Lines changed</span></div><div id="lines"></div></section>
-  <section class="card"><div class="lbl"><span>Repositories · open pull requests first, then most recent</span><span id="repo-count"></span></div>
-    <table><thead><tr><th>repository</th><th>open</th><th>merged</th><th id="spark-head"></th><th>closed</th><th>added</th><th>removed</th><th>last</th></tr></thead><tbody id="repos"></tbody></table></section>
-  <div class="grid2">
-    <section class="card"><div class="lbl"><span>Oldest open pull requests</span></div><div id="oldest"></div></section>
-    <section class="card"><div class="lbl"><span>Biggest merges</span></div><div id="biggest"></div></section>
-  </div>
+  <div class="legend"><span><span class="pill conflict">n</span>conflict</span><span><span class="pill failing">n</span>failing checks</span><span><span class="pill ready">n</span>ready</span><span><span class="pill changes">n</span>changes requested</span><span><span class="pill pending">n</span>checks running</span><span><span class="pill draft">n</span>draft</span><span><span class="live"></span>agent working there</span><span>strip: merges per day, last 14 days</span></div>
+  <div class="lanes" id="lanes"></div>
+  <div class="sec"><span>Quiet over 7 days</span><span id="quiet-count"></span></div>
+  <div class="chips" id="quiet"></div>
 </main>
 <script>
 "use strict";
-const HOUR = 3600000, DAY = 24 * HOUR;
-const COLORS = ["#5f8787", "#e78a53", "#fbcb97", "#c1c1c1", "#8f6a55"], OTHER = "#4a4a4c";
+const DAY = 864e5, WEEK = 7 * DAY;
+const RANK = { conflict: 0, failing: 1, changes: 2, ready: 3, pending: 4, draft: 5 };
 let snapshot = { rows: [], openPrs: [], problem: "", updatedAt: 0 };
 let repos = { prs: [], missing: 30, days: 30 };
-let range = Number(localStorage.getItem("kiln-range")) || 30;
 let live = false;
 
 const $ = (id) => document.getElementById(id);
 const esc = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const fmt = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 const ago = (t) => { const m = (Date.now() - t) / 60000; return m < 1 ? "now" : m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
-const ownerOf = (url) => (url.match(/github\.com\/([^/]+\/[^/]+)\//) || [])[1] || "";
-const stage = (pr) => pr.draft ? "draft" : pr.checks.failed ? "failing" : pr.checks.running ? "checks" : "green";
+const repoOf = (url) => (url.match(/github\.com\/([^/]+\/[^/]+)\//) || [])[1] || "";
+/** What an open pull request needs, most urgent first. A conflict, a failing check or requested changes need you; ready means GitHub reports it mergeable with every check passed; until then it is pending. */
+const stage = (pr) => pr.mergeable === "CONFLICTING" ? "conflict" : pr.checks.failed ? "failing" : pr.review?.state === "CHANGES_REQUESTED" ? "changes" : pr.draft ? "draft" : pr.checks.running || pr.mergeable !== "MERGEABLE" ? "pending" : "ready";
 
-/** Buckets for the chosen range: hours for a day, days otherwise; oldest first. */
-function buckets() {
-  const now = Date.now();
-  if (range === 1) {
-    const end = Math.ceil(now / HOUR) * HOUR;
-    return Array.from({ length: 24 }, (_, i) => ({ start: end - (24 - i) * HOUR, label: `${new Date(end - (24 - i) * HOUR).toISOString().slice(11, 13)}h` }));
-  }
-  const end = Math.ceil(now / DAY) * DAY;
-  return Array.from({ length: range }, (_, i) => ({ start: end - (range - i) * DAY, label: new Date(end - (range - i) * DAY).toISOString().slice(5, 10) }));
-}
-const bucketOf = (list, t) => { const size = range === 1 ? HOUR : DAY; const i = Math.floor((t - list[0].start) / size); return i >= 0 && i < list.length ? i : -1; };
-
-function kpis(merged, closed) {
-  const open = snapshot.openPrs, drafts = open.filter((p) => p.draft).length;
-  const add = merged.reduce((s, p) => s + p.additions, 0), del = merged.reduce((s, p) => s + p.deletions, 0);
-  const waits = merged.map((p) => p.closedAt - p.openedAt).sort((a, b) => a - b);
-  const median = waits.length ? waits[waits.length >> 1] / 60000 : 0;
-  const medianText = median < 120 ? `${Math.round(median)} <small>min</small>` : `${(median / 60).toFixed(1)} <small>h</small>`;
-  $("kpis").innerHTML = [
-    [fmt(merged.length), "merged"],
-    [fmt(closed.length), "closed without merging"],
-    [`${open.length} <small>${drafts} draft</small>`, "open now"],
-    [`<span class="add">+${fmt(add)}</span> <span class="del">-${fmt(del)}</span>`, "lines merged"],
-    [waits.length ? medianText : "-", "median open to merge"],
-  ].map(([value, label]) => `<div class="card"><div class="k">${value}</div><div class="sub">${label}</div></div>`).join("");
-}
-
-function liveStrip() {
-  const rows = snapshot.rows.filter((r) => !r.lifecycle && (r.activity === "working" || r.activity === "waiting"))
-    .sort((a, b) => (a.activity === "working" ? 0 : 1) - (b.activity === "working" ? 0 : 1) || (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
-  const working = rows.filter((r) => r.activity === "working").length;
-  $("live-count").textContent = `${working} working · ${rows.length - working} waiting on you`;
-  const shown = rows.slice(0, 15).map((r) => {
-    const open = r.prs.filter((p) => p.state === "OPEN").length;
-    return '<span class="chip" title="' + esc(`${r.title} · ${r.project}${r.branch ? ` · ${r.branch}` : ""}`) + '"><i class="dot ' + r.activity + '"></i>' + esc(r.agent) +
-      ' <span class="sub">' + esc(r.project) + '</span><span class="t">' + esc(r.title) + "</span>" + (open ? `<span class="pill">${open} PR${open > 1 ? "s" : ""}</span>` : "") + "</span>";
-  });
-  if (rows.length > 15) shown.push(`<span class="chip sub">+${rows.length - 15} more</span>`);
-  $("live").innerHTML = shown.join("") || '<span class="empty">No agent is working right now.</span>';
-}
-
-function stacked(list, merged) {
-  const totals = new Map();
-  const group = (p) => p.repository.split("/")[0];
-  for (const p of merged) totals.set(group(p), (totals.get(group(p)) || 0) + 1);
-  const top = [...totals].sort((a, b) => b[1] - a[1]).slice(0, COLORS.length).map(([r]) => r);
-  const color = (r) => COLORS[top.indexOf(r)] || OTHER;
-  const counts = list.map(() => new Map());
-  for (const p of merged) { const i = bucketOf(list, p.closedAt); if (i >= 0) { const k = top.includes(group(p)) ? group(p) : "other"; counts[i].set(k, (counts[i].get(k) || 0) + 1); } }
-  const sums = counts.map((m) => [...m.values()].reduce((s, n) => s + n, 0));
-  const max = Math.max(1, ...sums), W = 1300, H = 170, bw = W / list.length, order = [...top, "other"];
-  let svg = `<svg viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Merged pull requests per ${range === 1 ? "hour" : "day"}">`;
-  counts.forEach((m, i) => {
-    let y = H;
-    for (const k of order) {
-      const n = m.get(k) || 0, h = (n / max) * H;
-      if (!n) continue;
-      svg += `<rect x="${i * bw + 2}" y="${y - h}" width="${Math.max(1, bw - 4)}" height="${Math.max(1, h - 2)}" rx="2" fill="${k === "other" ? OTHER : color(k)}"><title>${esc(`${list[i].label} · ${k}: ${n}`)}</title></rect>`;
-      y -= h;
-    }
-    if (i % Math.ceil(list.length / 8) === list.length % Math.ceil(list.length / 8) || i === list.length - 1) svg += `<text x="${i * bw + bw / 2}" y="${H + 15}" text-anchor="middle">${list[i].label}</text>`;
-  });
-  $("merged").innerHTML = svg + '</svg><div class="leg">' + top.map((r) => `<span><i class="dot" style="background:${color(r)}"></i> ${esc(r)}</span>`).join("") +
-    (totals.size > top.length ? `<span><i class="dot" style="background:${OTHER}"></i> ${totals.size - top.length} others</span>` : "") + '<span class="end">peak ' + Math.max(0, ...sums) + "</span></div>";
-}
-
-function lines(list, merged) {
-  const add = list.map(() => 0), del = list.map(() => 0);
-  for (const p of merged) { const i = bucketOf(list, p.closedAt); if (i >= 0) { add[i] += p.additions; del[i] += p.deletions; } }
-  const max = Math.max(1, ...add, ...del), W = 1300, H = 150, mid = H / 2, bw = W / list.length;
-  let svg = `<svg viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Lines added and removed"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#333"/>`;
-  list.forEach((b, i) => {
-    const ha = (add[i] / max) * (mid - 2), hd = (del[i] / max) * (mid - 2);
-    svg += `<rect x="${i * bw + 2}" y="${mid - ha - 1}" width="${Math.max(1, bw - 4)}" height="${ha}" rx="2" fill="#5f8787"><title>${b.label} +${add[i]}</title></rect>`;
-    svg += `<rect x="${i * bw + 2}" y="${mid + 1}" width="${Math.max(1, bw - 4)}" height="${hd}" rx="2" fill="#e78a53"><title>${b.label} -${del[i]}</title></rect>`;
-    if (i % Math.ceil(list.length / 8) === list.length % Math.ceil(list.length / 8) || i === list.length - 1) svg += `<text x="${i * bw + bw / 2}" y="${H + 15}" text-anchor="middle">${b.label}</text>`;
-  });
-  $("lines").innerHTML = `${svg}</svg><div class="leg"><span class="add">▲ added</span><span class="del">▼ removed</span><span class="end">peak ${fmt(Math.max(0, ...add, ...del))}</span></div>`;
-}
-
-function table(list, merged, closed) {
+/** Every repository with a pull request open now or closed in the window, with what each lane draws. */
+function repositories() {
   const by = new Map();
-  const get = (r) => by.get(r) || by.set(r, { r, open: [], merged: 0, closed: 0, add: 0, del: 0, last: 0, spark: list.map(() => 0) }).get(r);
-  for (const p of merged) { const o = get(p.repository); o.merged++; o.add += p.additions; o.del += p.deletions; o.last = Math.max(o.last, p.closedAt); const i = bucketOf(list, p.closedAt); if (i >= 0) o.spark[i]++; }
-  for (const p of closed) { const o = get(p.repository); o.closed++; o.last = Math.max(o.last, p.closedAt); }
-  for (const p of snapshot.openPrs) { const o = get(ownerOf(p.url) || p.repository); o.open.push(p); if (p.createdAt) o.last = Math.max(o.last, p.createdAt); }
-  for (const row of snapshot.rows) if (row.activity === "working") for (const p of row.prs) { const r = ownerOf(p.url); if (by.has(r)) by.get(r).last = Math.max(by.get(r).last, row.lastActiveAt || 0); }
-  const all = [...by.values()].sort((a, b) => (b.open.length > 0) - (a.open.length > 0) || b.last - a.last);
-  $("repo-count").textContent = `${all.length} repositories`;
-  $("spark-head").textContent = range === 1 ? "24 hours" : `${range} days`;
-  const spark = (d) => { const mx = Math.max(1, ...d), w = 150 / d.length; return `<svg width="150" height="18" viewBox="0 0 150 18" style="display:inline-block">${d.map((n, i) => n ? `<rect x="${i * w}" y="${18 - Math.max(2, (n / mx) * 18)}" width="${Math.max(1, w - 2)}" height="${Math.max(2, (n / mx) * 18)}" rx="1" fill="#5f8787"/>` : "").join("")}</svg>`; };
-  const pills = (open) => { const n = { failing: 0, checks: 0, green: 0, draft: 0 }; for (const p of open) n[stage(p)]++; return ["failing", "checks", "green", "draft"].filter((k) => n[k]).map((k) => `<span class="pill ${k}" title="${n[k]} ${k}">${n[k]}</span>`).join(""); };
-  $("repos").innerHTML = all.map((o) => { const [own, name] = o.r.includes("/") ? o.r.split("/") : ["", o.r];
-    return '<tr><td class="repo"><a href="https://github.com/' + esc(o.r) + '/pulls" target="_blank" rel="noopener"><span class="own">' + esc(own ? `${own}/` : "") + "</span>" + esc(name) + "</a></td><td>" + pills(o.open) + "</td><td>" + (o.merged || "") + "</td><td>" + spark(o.spark) +
-      '</td><td class="sub">' + (o.closed || "") + '</td><td class="add">' + (o.add ? `+${fmt(o.add)}` : "") + '</td><td class="del">' + (o.del ? `-${fmt(o.del)}` : "") + '</td><td class="sub">' + (o.last ? ago(o.last) : "") + "</td></tr>"; }).join("") ||
-    '<tr><td colspan="8" class="empty">No pull requests in this range yet.</td></tr>';
+  const get = (r) => by.get(r) || by.set(r, { r, open: [], days: Array(14).fill(0), merged: 0, last: 0, live: false }).get(r);
+  for (const p of repos.prs) {
+    const o = get(p.repository);
+    o.last = Math.max(o.last, p.closedAt);
+    if (!p.merged) continue;
+    o.merged++;
+    const i = Math.floor((Date.now() - p.closedAt) / DAY);
+    if (i >= 0 && i < 14) o.days[13 - i]++;
+  }
+  for (const p of snapshot.openPrs) { const o = get(repoOf(p.url) || p.repository); o.open.push(p); if (p.createdAt) o.last = Math.max(o.last, p.createdAt); }
+  for (const row of snapshot.rows) {
+    if (row.lifecycle || row.activity !== "working") continue;
+    for (const p of row.prs) { const r = repoOf(p.url); if (by.has(r)) { const o = by.get(r); o.live = true; o.last = Math.max(o.last, row.lastActiveAt || 0); } }
+  }
+  for (const o of by.values()) o.open.sort((a, b) => RANK[stage(a)] - RANK[stage(b)] || (a.createdAt || 0) - (b.createdAt || 0));
+  return [...by.values()];
 }
 
-function lists(merged) {
-  const link = (url, repo, n, title) => `<a href="${esc(url)}" target="_blank" rel="noopener"><span class="sub">${esc(repo.split("/").pop())}#${n}</span> ${esc(title)}</a>`;
-  const oldest = snapshot.openPrs.filter((p) => p.createdAt).sort((a, b) => a.createdAt - b.createdAt).slice(0, 10);
-  $("oldest").innerHTML = oldest.map((p) => `<div class="item">${link(p.url, p.repository, p.number, p.title || "")}<span class="sub">${p.draft ? "draft · " : ""}${ago(p.createdAt)}</span></div>`).join("") || '<div class="empty">Nothing open.</div>';
-  const big = [...merged].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions)).slice(0, 10);
-  $("biggest").innerHTML = big.map((p) => `<div class="item">${link(`https://github.com/${p.repository}/pull/${p.number}`, p.repository, p.number, p.title)}<span><span class="add">+${fmt(p.additions)}</span> <span class="del">-${fmt(p.deletions)}</span></span></div>`).join("") || '<div class="empty">No merges in this range.</div>';
+function name(o) {
+  const [own, repo] = o.r.split("/");
+  const short = own === "cjber" ? "" : own === "agent-labs-dev" ? "als/" : `${own}/`;
+  return `<a class="nm" href="https://github.com/${esc(o.r)}/pulls" target="_blank" rel="noopener" title="${esc(o.r)}">${o.live ? '<span class="live" title="an agent is working here"></span>' : ""}<span class="own">${esc(short)}</span>${esc(repo)}</a>`;
+}
+
+function row(o, max, why) {
+  const n = {};
+  for (const p of o.open) n[stage(p)] = (n[stage(p)] || 0) + 1;
+  const pills = Object.keys(RANK).filter((k) => n[k]).map((k) => `<span class="pill ${k}" title="${n[k]} ${k}">${n[k]}</span>`).join("");
+  const cells = o.days.map((d, i) => `<i style="background:${d ? `rgba(122,170,170,${(0.4 + 0.6 * Math.sqrt(d / max)).toFixed(2)})` : "#202023"}" title="${13 - i}d ago: ${d} merged"></i>`).join("");
+  const top = o.open[0];
+  const line = why && top ? `<a class="why" href="${esc(top.url)}" target="_blank" rel="noopener" title="${esc(`${stage(top)}${top.failedChecks?.length ? `: ${top.failedChecks.join(", ")}` : ""}`)}">#${top.number} ${esc(top.title || "")}</a>` : "";
+  return `<div class="lr">${name(o)}<div class="cells">${cells}</div><div class="meta">${pills}<span>${o.last ? ago(o.last) : ""}</span></div>${line}</div>`;
 }
 
 function render() {
-  const list = buckets(), since = list[0].start;
-  const inRange = repos.prs.filter((p) => p.closedAt >= since);
-  const merged = inRange.filter((p) => p.merged), closed = inRange.filter((p) => !p.merged);
-  for (const b of $("range").querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.range) === range));
-  $("merged-title").textContent = `Merged per ${range === 1 ? "hour" : "day"}, by owner`;
-  $("lines-title").textContent = `Lines merged per ${range === 1 ? "hour" : "day"}`;
-  const repoCount = new Set(inRange.map((p) => p.repository)).size;
+  const all = repositories(), now = Date.now();
+  const has = (o, ...s) => o.open.some((p) => s.includes(stage(p)));
+  const needs = all.filter((o) => has(o, "conflict", "failing", "changes")).sort((a, b) => RANK[stage(a.open[0])] - RANK[stage(b.open[0])] || b.open.length - a.open.length || b.last - a.last);
+  const ready = all.filter((o) => !needs.includes(o) && has(o, "ready")).sort((a, b) => b.last - a.last);
+  const flying = all.filter((o) => o.open.length && !needs.includes(o) && !ready.includes(o)).sort((a, b) => b.last - a.last);
+  const shipped = all.filter((o) => !o.open.length && now - o.last < WEEK).sort((a, b) => b.last - a.last);
+  const quiet = all.filter((o) => !o.open.length && now - o.last >= WEEK).sort((a, b) => b.last - a.last);
+  const max = Math.max(1, ...all.flatMap((o) => o.days));
+  const lane = (title, color, list, why, empty) => `<section class="lane"><h2><span>${title}</span><b style="color:${color}">${list.length}</b></h2><div class="rows">${list.map((o) => row(o, max, why)).join("") || `<div class="empty">${empty}</div>`}</div></section>`;
+  $("lanes").innerHTML = lane("Needs you", "var(--red)", needs, true, "Nothing conflicting, failing or sent back.")
+    + lane("Ready to merge", "var(--ready)", ready, true, "Nothing waiting to merge.")
+    + lane("In flight", "var(--peach)", flying, false, "No checks running or drafts open.")
+    + lane("Shipped · 7 days", "var(--hi)", shipped, false, "Nothing merged this week.");
+  $("quiet-count").textContent = `${quiet.length} repositories`;
+  $("quiet").innerHTML = quiet.map((o) => `<a class="chip" href="https://github.com/${esc(o.r)}/pulls" target="_blank" rel="noopener">${esc(o.r.split("/")[1])} <i>${ago(o.last)}</i></a>`).join("");
+  const merged = repos.prs.filter((p) => p.merged).length;
+  $("kpis").innerHTML = [[all.length, "repos"], [all.length - quiet.length, "active this week"], [snapshot.openPrs.length, "open PRs"], [merged.toLocaleString(), `merged · ${repos.days}d`]]
+    .map(([v, l]) => `<span class="kpi"><b>${v}</b> ${l}</span>`).join("");
   const working = snapshot.rows.filter((r) => !r.lifecycle && r.activity === "working").length;
-  const parts = [`${working} agents working`, `${repoCount} repositories active`, `${snapshot.openPrs.length} pull requests open`];
+  const parts = [`${working} agents working`];
   if (repos.missing) parts.push(`loading ${repos.missing} of ${repos.days} days from GitHub`);
   if (!live) parts.push("reconnecting");
   $("status").innerHTML = esc(parts.join(" · ")) + (snapshot.problem ? ` · <span class="problem">${esc(snapshot.problem)}</span>` : "");
-  kpis(merged, closed); liveStrip(); stacked(list, merged); lines(list, merged); table(list, merged, closed); lists(merged);
 }
 
-$("range").addEventListener("click", (event) => {
-  const value = Number(event.target.dataset?.range);
-  if (!value) return;
-  range = value; localStorage.setItem("kiln-range", String(value)); render();
-});
-const tick = () => { $("clock").textContent = `${new Date(Date.now()).toISOString().slice(11, 16)} UTC`; };
+const tick = () => { $("clock").textContent = `${new Date().toISOString().slice(11, 16)} UTC`; };
 setInterval(tick, 10000); tick();
 
 async function loadRepos() {
