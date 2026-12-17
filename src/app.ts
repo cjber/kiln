@@ -401,10 +401,10 @@ export function createApp({
     }
   }
 
-  /** A new session starts where the user already is: on top of the highlighted session, its directory, else where kiln launched. */
+  /** A new session starts where the user already is: the directory kiln runs in first, then the highlighted session's. */
   async function create(agent: AgentChoice, onTopOf?: Session) {
     if (!Bun.which("fzf")) return setNotice("choosing a directory needs fzf on PATH");
-    const here = localDirectory(onTopOf);
+    const here = [process.cwd(), localDirectory(onTopOf)];
     const cwd = await withTerminal(() =>
       pickDirectory(suggestedDirectories(here, settings.zoxide ? rankedDirectories() : [])),
     );

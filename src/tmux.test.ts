@@ -184,8 +184,10 @@ test("a pane command longer than a tmux message starts with its environment, and
   };
   const reported = async (name: string) => {
     const path = join(root, name);
-    for (const deadline = Date.now() + 5_000; !existsSync(path) && Date.now() < deadline; ) await Bun.sleep(20);
-    expect(readFileSync(path, "utf8")).toBe(`it's set ${long.length}`);
+    // The shell's redirect creates the file before printf fills it, so wait for its contents, not its existence.
+    const contents = () => (existsSync(path) ? readFileSync(path, "utf8") : "");
+    for (const deadline = Date.now() + 5_000; !contents() && Date.now() < deadline; ) await Bun.sleep(20);
+    expect(contents()).toBe(`it's set ${long.length}`);
   };
   try {
     launch(
