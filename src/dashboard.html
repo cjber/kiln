@@ -13,7 +13,7 @@ a{color:inherit;text-decoration:none}a:hover{color:var(--peach)}
 h1{font-size:20px;margin:0;font-weight:600;color:var(--hi)}h1 b{color:var(--rust);font-weight:600}
 .top{display:flex;justify-content:space-between;align-items:center;gap:16px}
 .sub{color:var(--mf)}.problem{color:var(--red)}
-.seg{display:inline-flex;border:1px solid var(--bd);border-radius:8px;overflow:hidden}
+.seg{display:inline-flex;margin:0;padding:0;border:1px solid var(--bd);border-radius:8px;overflow:hidden}
 .seg button{all:unset;cursor:pointer;padding:3px 12px;color:var(--mf)}.seg button[aria-pressed=true]{background:var(--muted);color:var(--fg)}
 .seg button:focus-visible{outline:1px solid var(--peach)}
 .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px 20px;margin-top:16px;box-shadow:0 1px 2px #0006;min-width:0}
@@ -47,7 +47,7 @@ td.repo{max-width:380px;overflow:hidden;text-overflow:ellipsis}.own{color:var(--
 <main>
   <div class="top">
     <h1><b>kiln</b> · repos</h1>
-    <span><span class="seg" id="range" role="group" aria-label="Time range"><button data-range="1">24h</button><button data-range="7">7d</button><button data-range="30">30d</button></span>
+    <span><fieldset class="seg" id="range" aria-label="Time range"><button type="button" data-range="1">24h</button><button type="button" data-range="7">7d</button><button type="button" data-range="30">30d</button></fieldset>
     <span class="sub" id="clock" style="margin-left:14px"></span></span>
   </div>
   <div class="sub" id="status">connecting…</div>
@@ -73,8 +73,8 @@ let live = false;
 
 const $ = (id) => document.getElementById(id);
 const esc = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const fmt = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
-const ago = (t) => { const m = (Date.now() - t) / 60000; return m < 1 ? "now" : m < 60 ? Math.round(m) + "m" : m < 1440 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d"; };
+const fmt = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+const ago = (t) => { const m = (Date.now() - t) / 60000; return m < 1 ? "now" : m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
 const ownerOf = (url) => (url.match(/github\.com\/([^/]+\/[^/]+)\//) || [])[1] || "";
 const stage = (pr) => pr.draft ? "draft" : pr.checks.failed ? "failing" : pr.checks.running ? "checks" : "green";
 
@@ -83,7 +83,7 @@ function buckets() {
   const now = Date.now();
   if (range === 1) {
     const end = Math.ceil(now / HOUR) * HOUR;
-    return Array.from({ length: 24 }, (_, i) => ({ start: end - (24 - i) * HOUR, label: new Date(end - (24 - i) * HOUR).toISOString().slice(11, 13) + "h" }));
+    return Array.from({ length: 24 }, (_, i) => ({ start: end - (24 - i) * HOUR, label: `${new Date(end - (24 - i) * HOUR).toISOString().slice(11, 13)}h` }));
   }
   const end = Math.ceil(now / DAY) * DAY;
   return Array.from({ length: range }, (_, i) => ({ start: end - (range - i) * DAY, label: new Date(end - (range - i) * DAY).toISOString().slice(5, 10) }));
@@ -95,27 +95,27 @@ function kpis(merged, closed) {
   const add = merged.reduce((s, p) => s + p.additions, 0), del = merged.reduce((s, p) => s + p.deletions, 0);
   const waits = merged.map((p) => p.closedAt - p.openedAt).sort((a, b) => a - b);
   const median = waits.length ? waits[waits.length >> 1] / 60000 : 0;
-  const medianText = median < 120 ? Math.round(median) + " <small>min</small>" : (median / 60).toFixed(1) + " <small>h</small>";
+  const medianText = median < 120 ? `${Math.round(median)} <small>min</small>` : `${(median / 60).toFixed(1)} <small>h</small>`;
   $("kpis").innerHTML = [
     [fmt(merged.length), "merged"],
     [fmt(closed.length), "closed without merging"],
-    [open.length + " <small>" + drafts + " draft</small>", "open now"],
-    ['<span class="add">+' + fmt(add) + '</span> <span class="del">-' + fmt(del) + "</span>", "lines merged"],
+    [`${open.length} <small>${drafts} draft</small>`, "open now"],
+    [`<span class="add">+${fmt(add)}</span> <span class="del">-${fmt(del)}</span>`, "lines merged"],
     [waits.length ? medianText : "-", "median open to merge"],
-  ].map(([value, label]) => '<div class="card"><div class="k">' + value + '</div><div class="sub">' + label + "</div></div>").join("");
+  ].map(([value, label]) => `<div class="card"><div class="k">${value}</div><div class="sub">${label}</div></div>`).join("");
 }
 
 function liveStrip() {
   const rows = snapshot.rows.filter((r) => !r.lifecycle && (r.activity === "working" || r.activity === "waiting"))
     .sort((a, b) => (a.activity === "working" ? 0 : 1) - (b.activity === "working" ? 0 : 1) || (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
   const working = rows.filter((r) => r.activity === "working").length;
-  $("live-count").textContent = working + " working · " + (rows.length - working) + " waiting on you";
+  $("live-count").textContent = `${working} working · ${rows.length - working} waiting on you`;
   const shown = rows.slice(0, 15).map((r) => {
     const open = r.prs.filter((p) => p.state === "OPEN").length;
-    return '<span class="chip" title="' + esc(r.title + " · " + r.project + (r.branch ? " · " + r.branch : "")) + '"><i class="dot ' + r.activity + '"></i>' + esc(r.agent) +
-      ' <span class="sub">' + esc(r.project) + '</span><span class="t">' + esc(r.title) + "</span>" + (open ? '<span class="pill">' + open + " PR" + (open > 1 ? "s" : "") + "</span>" : "") + "</span>";
+    return '<span class="chip" title="' + esc(`${r.title} · ${r.project}${r.branch ? ` · ${r.branch}` : ""}`) + '"><i class="dot ' + r.activity + '"></i>' + esc(r.agent) +
+      ' <span class="sub">' + esc(r.project) + '</span><span class="t">' + esc(r.title) + "</span>" + (open ? `<span class="pill">${open} PR${open > 1 ? "s" : ""}</span>` : "") + "</span>";
   });
-  if (rows.length > 15) shown.push('<span class="chip sub">+' + (rows.length - 15) + " more</span>");
+  if (rows.length > 15) shown.push(`<span class="chip sub">+${rows.length - 15} more</span>`);
   $("live").innerHTML = shown.join("") || '<span class="empty">No agent is working right now.</span>';
 }
 
@@ -129,33 +129,33 @@ function stacked(list, merged) {
   for (const p of merged) { const i = bucketOf(list, p.closedAt); if (i >= 0) { const k = top.includes(group(p)) ? group(p) : "other"; counts[i].set(k, (counts[i].get(k) || 0) + 1); } }
   const sums = counts.map((m) => [...m.values()].reduce((s, n) => s + n, 0));
   const max = Math.max(1, ...sums), W = 1300, H = 170, bw = W / list.length, order = [...top, "other"];
-  let svg = '<svg viewBox="0 0 ' + W + " " + (H + 20) + '" role="img" aria-label="Merged pull requests per ' + (range === 1 ? "hour" : "day") + '">';
+  let svg = `<svg viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Merged pull requests per ${range === 1 ? "hour" : "day"}">`;
   counts.forEach((m, i) => {
     let y = H;
     for (const k of order) {
       const n = m.get(k) || 0, h = (n / max) * H;
       if (!n) continue;
-      svg += '<rect x="' + (i * bw + 2) + '" y="' + (y - h) + '" width="' + Math.max(1, bw - 4) + '" height="' + Math.max(1, h - 2) + '" rx="2" fill="' + (k === "other" ? OTHER : color(k)) + '"><title>' + esc(list[i].label + " · " + k + ": " + n) + "</title></rect>";
+      svg += `<rect x="${i * bw + 2}" y="${y - h}" width="${Math.max(1, bw - 4)}" height="${Math.max(1, h - 2)}" rx="2" fill="${k === "other" ? OTHER : color(k)}"><title>${esc(`${list[i].label} · ${k}: ${n}`)}</title></rect>`;
       y -= h;
     }
-    if (i % Math.ceil(list.length / 8) === list.length % Math.ceil(list.length / 8) || i === list.length - 1) svg += '<text x="' + (i * bw + bw / 2) + '" y="' + (H + 15) + '" text-anchor="middle">' + list[i].label + "</text>";
+    if (i % Math.ceil(list.length / 8) === list.length % Math.ceil(list.length / 8) || i === list.length - 1) svg += `<text x="${i * bw + bw / 2}" y="${H + 15}" text-anchor="middle">${list[i].label}</text>`;
   });
-  $("merged").innerHTML = svg + '</svg><div class="leg">' + top.map((r) => '<span><i class="dot" style="background:' + color(r) + '"></i> ' + esc(r) + "</span>").join("") +
-    (totals.size > top.length ? '<span><i class="dot" style="background:' + OTHER + '"></i> ' + (totals.size - top.length) + " others</span>" : "") + '<span class="end">peak ' + Math.max(0, ...sums) + "</span></div>";
+  $("merged").innerHTML = svg + '</svg><div class="leg">' + top.map((r) => `<span><i class="dot" style="background:${color(r)}"></i> ${esc(r)}</span>`).join("") +
+    (totals.size > top.length ? `<span><i class="dot" style="background:${OTHER}"></i> ${totals.size - top.length} others</span>` : "") + '<span class="end">peak ' + Math.max(0, ...sums) + "</span></div>";
 }
 
 function lines(list, merged) {
   const add = list.map(() => 0), del = list.map(() => 0);
   for (const p of merged) { const i = bucketOf(list, p.closedAt); if (i >= 0) { add[i] += p.additions; del[i] += p.deletions; } }
   const max = Math.max(1, ...add, ...del), W = 1300, H = 150, mid = H / 2, bw = W / list.length;
-  let svg = '<svg viewBox="0 0 ' + W + " " + (H + 20) + '" role="img" aria-label="Lines added and removed"><line x1="0" x2="' + W + '" y1="' + mid + '" y2="' + mid + '" stroke="#333"/>';
+  let svg = `<svg viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Lines added and removed"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#333"/>`;
   list.forEach((b, i) => {
     const ha = (add[i] / max) * (mid - 2), hd = (del[i] / max) * (mid - 2);
-    svg += '<rect x="' + (i * bw + 2) + '" y="' + (mid - ha - 1) + '" width="' + Math.max(1, bw - 4) + '" height="' + ha + '" rx="2" fill="#5f8787"><title>' + b.label + " +" + add[i] + "</title></rect>";
-    svg += '<rect x="' + (i * bw + 2) + '" y="' + (mid + 1) + '" width="' + Math.max(1, bw - 4) + '" height="' + hd + '" rx="2" fill="#e78a53"><title>' + b.label + " -" + del[i] + "</title></rect>";
-    if (i % Math.ceil(list.length / 8) === list.length % Math.ceil(list.length / 8) || i === list.length - 1) svg += '<text x="' + (i * bw + bw / 2) + '" y="' + (H + 15) + '" text-anchor="middle">' + b.label + "</text>";
+    svg += `<rect x="${i * bw + 2}" y="${mid - ha - 1}" width="${Math.max(1, bw - 4)}" height="${ha}" rx="2" fill="#5f8787"><title>${b.label} +${add[i]}</title></rect>`;
+    svg += `<rect x="${i * bw + 2}" y="${mid + 1}" width="${Math.max(1, bw - 4)}" height="${hd}" rx="2" fill="#e78a53"><title>${b.label} -${del[i]}</title></rect>`;
+    if (i % Math.ceil(list.length / 8) === list.length % Math.ceil(list.length / 8) || i === list.length - 1) svg += `<text x="${i * bw + bw / 2}" y="${H + 15}" text-anchor="middle">${b.label}</text>`;
   });
-  $("lines").innerHTML = svg + '</svg><div class="leg"><span class="add">▲ added</span><span class="del">▼ removed</span><span class="end">peak ' + fmt(Math.max(0, ...add, ...del)) + "</span></div>";
+  $("lines").innerHTML = `${svg}</svg><div class="leg"><span class="add">▲ added</span><span class="del">▼ removed</span><span class="end">peak ${fmt(Math.max(0, ...add, ...del))}</span></div>`;
 }
 
 function table(list, merged, closed) {
@@ -166,22 +166,22 @@ function table(list, merged, closed) {
   for (const p of snapshot.openPrs) { const o = get(ownerOf(p.url) || p.repository); o.open.push(p); if (p.createdAt) o.last = Math.max(o.last, p.createdAt); }
   for (const row of snapshot.rows) if (row.activity === "working") for (const p of row.prs) { const r = ownerOf(p.url); if (by.has(r)) by.get(r).last = Math.max(by.get(r).last, row.lastActiveAt || 0); }
   const all = [...by.values()].sort((a, b) => (b.open.length > 0) - (a.open.length > 0) || b.last - a.last);
-  $("repo-count").textContent = all.length + " repositories";
-  $("spark-head").textContent = range === 1 ? "24 hours" : range + " days";
-  const spark = (d) => { const mx = Math.max(1, ...d), w = 150 / d.length; return '<svg width="150" height="18" viewBox="0 0 150 18" style="display:inline-block">' + d.map((n, i) => n ? '<rect x="' + i * w + '" y="' + (18 - Math.max(2, (n / mx) * 18)) + '" width="' + Math.max(1, w - 2) + '" height="' + Math.max(2, (n / mx) * 18) + '" rx="1" fill="#5f8787"/>' : "").join("") + "</svg>"; };
-  const pills = (open) => { const n = { failing: 0, checks: 0, green: 0, draft: 0 }; for (const p of open) n[stage(p)]++; return ["failing", "checks", "green", "draft"].filter((k) => n[k]).map((k) => '<span class="pill ' + k + '" title="' + n[k] + " " + k + '">' + n[k] + "</span>").join(""); };
+  $("repo-count").textContent = `${all.length} repositories`;
+  $("spark-head").textContent = range === 1 ? "24 hours" : `${range} days`;
+  const spark = (d) => { const mx = Math.max(1, ...d), w = 150 / d.length; return `<svg width="150" height="18" viewBox="0 0 150 18" style="display:inline-block">${d.map((n, i) => n ? `<rect x="${i * w}" y="${18 - Math.max(2, (n / mx) * 18)}" width="${Math.max(1, w - 2)}" height="${Math.max(2, (n / mx) * 18)}" rx="1" fill="#5f8787"/>` : "").join("")}</svg>`; };
+  const pills = (open) => { const n = { failing: 0, checks: 0, green: 0, draft: 0 }; for (const p of open) n[stage(p)]++; return ["failing", "checks", "green", "draft"].filter((k) => n[k]).map((k) => `<span class="pill ${k}" title="${n[k]} ${k}">${n[k]}</span>`).join(""); };
   $("repos").innerHTML = all.map((o) => { const [own, name] = o.r.includes("/") ? o.r.split("/") : ["", o.r];
-    return '<tr><td class="repo"><a href="https://github.com/' + esc(o.r) + '/pulls" target="_blank" rel="noopener"><span class="own">' + esc(own ? own + "/" : "") + "</span>" + esc(name) + "</a></td><td>" + pills(o.open) + "</td><td>" + (o.merged || "") + "</td><td>" + spark(o.spark) +
-      '</td><td class="sub">' + (o.closed || "") + '</td><td class="add">' + (o.add ? "+" + fmt(o.add) : "") + '</td><td class="del">' + (o.del ? "-" + fmt(o.del) : "") + '</td><td class="sub">' + (o.last ? ago(o.last) : "") + "</td></tr>"; }).join("") ||
+    return '<tr><td class="repo"><a href="https://github.com/' + esc(o.r) + '/pulls" target="_blank" rel="noopener"><span class="own">' + esc(own ? `${own}/` : "") + "</span>" + esc(name) + "</a></td><td>" + pills(o.open) + "</td><td>" + (o.merged || "") + "</td><td>" + spark(o.spark) +
+      '</td><td class="sub">' + (o.closed || "") + '</td><td class="add">' + (o.add ? `+${fmt(o.add)}` : "") + '</td><td class="del">' + (o.del ? `-${fmt(o.del)}` : "") + '</td><td class="sub">' + (o.last ? ago(o.last) : "") + "</td></tr>"; }).join("") ||
     '<tr><td colspan="8" class="empty">No pull requests in this range yet.</td></tr>';
 }
 
 function lists(merged) {
-  const link = (url, repo, n, title) => '<a href="' + esc(url) + '" target="_blank" rel="noopener"><span class="sub">' + esc(repo.split("/").pop()) + "#" + n + "</span> " + esc(title) + "</a>";
+  const link = (url, repo, n, title) => `<a href="${esc(url)}" target="_blank" rel="noopener"><span class="sub">${esc(repo.split("/").pop())}#${n}</span> ${esc(title)}</a>`;
   const oldest = snapshot.openPrs.filter((p) => p.createdAt).sort((a, b) => a.createdAt - b.createdAt).slice(0, 10);
-  $("oldest").innerHTML = oldest.map((p) => '<div class="item">' + link(p.url, p.repository, p.number, p.title || "") + '<span class="sub">' + (p.draft ? "draft · " : "") + ago(p.createdAt) + "</span></div>").join("") || '<div class="empty">Nothing open.</div>';
+  $("oldest").innerHTML = oldest.map((p) => `<div class="item">${link(p.url, p.repository, p.number, p.title || "")}<span class="sub">${p.draft ? "draft · " : ""}${ago(p.createdAt)}</span></div>`).join("") || '<div class="empty">Nothing open.</div>';
   const big = [...merged].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions)).slice(0, 10);
-  $("biggest").innerHTML = big.map((p) => '<div class="item">' + link("https://github.com/" + p.repository + "/pull/" + p.number, p.repository, p.number, p.title) + '<span><span class="add">+' + fmt(p.additions) + '</span> <span class="del">-' + fmt(p.deletions) + "</span></span></div>").join("") || '<div class="empty">No merges in this range.</div>';
+  $("biggest").innerHTML = big.map((p) => `<div class="item">${link(`https://github.com/${p.repository}/pull/${p.number}`, p.repository, p.number, p.title)}<span><span class="add">+${fmt(p.additions)}</span> <span class="del">-${fmt(p.deletions)}</span></span></div>`).join("") || '<div class="empty">No merges in this range.</div>';
 }
 
 function render() {
@@ -189,23 +189,23 @@ function render() {
   const inRange = repos.prs.filter((p) => p.closedAt >= since);
   const merged = inRange.filter((p) => p.merged), closed = inRange.filter((p) => !p.merged);
   for (const b of $("range").querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.range) === range));
-  $("merged-title").textContent = "Merged per " + (range === 1 ? "hour" : "day") + ", by owner";
-  $("lines-title").textContent = "Lines merged per " + (range === 1 ? "hour" : "day");
+  $("merged-title").textContent = `Merged per ${range === 1 ? "hour" : "day"}, by owner`;
+  $("lines-title").textContent = `Lines merged per ${range === 1 ? "hour" : "day"}`;
   const repoCount = new Set(inRange.map((p) => p.repository)).size;
   const working = snapshot.rows.filter((r) => !r.lifecycle && r.activity === "working").length;
-  const parts = [working + " agents working", repoCount + " repositories active", snapshot.openPrs.length + " pull requests open"];
-  if (repos.missing) parts.push("loading " + repos.missing + " of " + repos.days + " days from GitHub");
+  const parts = [`${working} agents working`, `${repoCount} repositories active`, `${snapshot.openPrs.length} pull requests open`];
+  if (repos.missing) parts.push(`loading ${repos.missing} of ${repos.days} days from GitHub`);
   if (!live) parts.push("reconnecting");
-  $("status").innerHTML = esc(parts.join(" · ")) + (snapshot.problem ? ' · <span class="problem">' + esc(snapshot.problem) + "</span>" : "");
+  $("status").innerHTML = esc(parts.join(" · ")) + (snapshot.problem ? ` · <span class="problem">${esc(snapshot.problem)}</span>` : "");
   kpis(merged, closed); liveStrip(); stacked(list, merged); lines(list, merged); table(list, merged, closed); lists(merged);
 }
 
 $("range").addEventListener("click", (event) => {
-  const value = Number(event.target.dataset && event.target.dataset.range);
+  const value = Number(event.target.dataset?.range);
   if (!value) return;
   range = value; localStorage.setItem("kiln-range", String(value)); render();
 });
-const tick = () => { $("clock").textContent = new Date(Date.now()).toISOString().slice(11, 16) + " UTC"; };
+const tick = () => { $("clock").textContent = `${new Date(Date.now()).toISOString().slice(11, 16)} UTC`; };
 setInterval(tick, 10000); tick();
 
 async function loadRepos() {
