@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-17
+
 - **OpenCode replies show again on the phone, in `kiln msg view` and in the edits view.** OpenCode 2.5 stores each reply's text and tool calls in their own table, so kiln showed only your own messages. Kiln now reads both the new layout and the old one.
 
 ## [0.41.0] - 2026-12-16
