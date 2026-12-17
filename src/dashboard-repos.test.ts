@@ -91,3 +91,43 @@ test("a failed lookup pauses these searches, then tries again", async () => {
   await activity.refresh();
   expect(calls).toBe(2);
 });
+
+test("a day read before it ended is read again, and the newest outcome wins", async () => {
+  let now = Date.parse("2026-12-10T23:58:00Z");
+  const pages: Record<string, unknown[]> = {};
+  const node = (number: number, closed: string, merged: boolean) => ({
+    number,
+    title: "t",
+    createdAt: "2026-12-01T00:00:00Z",
+    mergedAt: merged ? closed : null,
+    closedAt: closed,
+    additions: 1,
+    deletions: 0,
+    repository: { nameWithOwner: "cjber/kiln" },
+  });
+  pages["merged:2026-12-11"] = [node(5, "2026-12-11T10:00:00Z", true)];
+  pages["closed:2026-12-10"] = [node(5, "2026-12-10T09:00:00Z", false)];
+  let calls = 0;
+  const activity = repoActivity({
+    exec: async (argv) => {
+      calls++;
+      const q = argv.find((part) => part.startsWith("q="))?.slice(2) ?? "";
+      const key = Object.keys(pages).find(
+        (suffix) => q.endsWith(suffix.split(":")[1] ?? "") && q.includes(suffix.split(":")[0] ?? ""),
+      );
+      return JSON.stringify({
+        data: { search: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: key ? pages[key] : [] } },
+      });
+    },
+    days: 2,
+    pace: 0,
+    now: () => now,
+  });
+  await activity.refresh();
+  expect(calls).toBe(4);
+  now = Date.parse("2026-12-11T10:30:00Z");
+  await activity.refresh();
+  // Today again (2) plus the 10th, read at 23:58 before it ended (2).
+  expect(calls).toBe(8);
+  expect(activity.value().prs).toEqual([expect.objectContaining({ number: 5, merged: true })]);
+});

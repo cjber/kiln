@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type DashboardSnapshot,
-  dashboardData,
   parseAuthoredPullRequests,
   parsePullRequest,
   projectName,
@@ -126,7 +125,7 @@ test("a linked worktree counts as its repository's project", () => {
   expect(projectName(main)).toBe("kiln");
 });
 
-const session = (cwd: string, id: string, activity: Session["activity"], extra: Partial<Session> = {}): Session => ({
+const _session = (cwd: string, id: string, activity: Session["activity"], extra: Partial<Session> = {}): Session => ({
   agent: "claude",
   id,
   title: id,
@@ -135,31 +134,6 @@ const session = (cwd: string, id: string, activity: Session["activity"], extra: 
   activity,
   place: { kind: "kiln", name: id },
   ...extra,
-});
-
-test("a child session names its parent lane instead of starting a card", async () => {
-  const root = mkdtempSync(join(tmpdir(), "kiln-lanes-test-"));
-  directories.push(root);
-  const parent = session(root, "parent", "idle");
-  const child = session(root, "child", "working", {
-    parentSessionId: parent.id,
-    parentSessionAgent: parent.agent,
-  });
-  const grandchild = session(root, "grandchild", "waiting", {
-    parentSessionId: child.id,
-    parentSessionAgent: child.agent,
-  });
-  const dashboard = dashboardData({
-    discover: async () => ({ sessions: [parent, child, grandchild], problem: "", stale: false }),
-    exec: async () => "",
-    gh: false,
-  });
-  const snapshot = await dashboard();
-  expect(snapshot.rows.map((row) => [row.title, row.parent])).toEqual([
-    ["parent", undefined],
-    ["child", "claude:parent"],
-    ["grandchild", "claude:child"],
-  ]);
 });
 
 test("the server streams sessions with their pull requests and answers only to its loopback name", async () => {
@@ -225,7 +199,8 @@ test("the server streams sessions with their pull requests and answers only to i
     expect(await (await fetch(`${origin}/v1/status`)).json()).toEqual({ viewers: 1 });
     expect(await (await fetch(`${origin}/v1/repos`)).json()).toMatchObject({ days: 30 });
     await reader?.cancel();
-    expect(row).toMatchObject({ project: "kiln", branch: "cb/feature", changes: 2, stage: "checks" });
+    expect(row).toMatchObject({ project: "kiln", branch: "cb/feature" });
+    expect(row?.prs[0]).toMatchObject({ number: 7, queued: true, checks: { running: 1 } });
     expect(row.prs).toMatchObject([{ number: 7, queued: true, head: "abc123", repository: "kiln" }]);
     // Refreshes every 50 ms reuse the cached answers instead of asking GitHub again.
     expect(calls.filter((argv) => argv[0] === "gh" && argv[1] === "pr")).toHaveLength(1);

@@ -81,6 +81,7 @@ const searches = (day: string) => [
 export function repoActivity({
   exec,
   share,
+  onError = async () => {},
   days = 30,
   todayAge = 5 * 60_000,
   pastAge = 6 * 60 * 60_000,
@@ -90,12 +91,14 @@ export function repoActivity({
 }: {
   exec: Run;
   share?: GhShare;
+  /** Called with a failed lookup, so a primary rate limit holds off every process's GitHub lookups. */
+  onError?: (error: unknown) => Promise<void>;
   days?: number;
   todayAge?: number;
   pastAge?: number;
   /** At least this long between search pages: GitHub refuses bursts of searches with a secondary rate limit. */
   pace?: number;
-  /** How long a failed lookup stops further ones. Only these searches pause; other `gh` lookups carry on. */
+  /** How long any failed lookup, a secondary rate limit included, stops further searches here. */
   pause?: number;
   now?: () => number;
 }) {
@@ -126,19 +129,22 @@ export function repoActivity({
   return {
     /** Looks up the days that are due, one at a time; a call while one runs does nothing. */
     async refresh() {
-      if (running || now() < pausedUntil) return;
+      if (running || now() < Math.max(pausedUntil, share?.holdOffUntil() ?? 0)) return;
       running = true;
       try {
         const today = window()[0];
         const wanted = new Set<string>();
         for (const day of window()) {
-          const age = day === today ? todayAge : pastAge;
+          // A day read before it ended (with ten minutes for GitHub's search index) may lack its last merges,
+          // so it keeps today's age until it is read again afterwards.
+          const ended = Date.parse(day) + 86_400_000 + 10 * 60_000;
+          const fresh = (at: number) => now() - at < (day !== today && at >= ended ? pastAge : todayAge);
           for (const { search, key } of keysOf(day)) {
             wanted.add(key);
             const mine = known.get(key);
-            if (mine && now() - mine.at < age) continue;
+            if (mine && fresh(mine.at)) continue;
             const shared = share?.read<RepoPr[]>(key);
-            if (shared?.value && now() - shared.at < age) {
+            if (shared?.value && fresh(shared.at)) {
               known.set(key, { prs: shared.value, at: shared.at });
               continue;
             }
@@ -148,8 +154,9 @@ export function repoActivity({
               const prs = await lookUp(search);
               known.set(key, { prs, at: now() });
               share?.write(key, prs, now());
-            } catch {
+            } catch (error) {
               pausedUntil = now() + pause;
+              await onError(error);
               return;
             } finally {
               release();
@@ -167,7 +174,9 @@ export function repoActivity({
       for (const day of window()) {
         const found = keysOf(day).map(({ key }) => known.get(key));
         if (found.some((entry) => !entry)) missing++;
-        for (const pr of found.flatMap((entry) => entry?.prs ?? [])) prs.set(`${pr.repository}#${pr.number}`, pr);
+        // Days run newest first, so a pull request closed and later reopened and merged keeps its latest outcome.
+        for (const pr of found.flatMap((entry) => entry?.prs ?? []))
+          if (!prs.has(`${pr.repository}#${pr.number}`)) prs.set(`${pr.repository}#${pr.number}`, pr);
       }
       return { prs: [...prs.values()].sort((a, b) => b.closedAt - a.closedAt), missing, days };
     },

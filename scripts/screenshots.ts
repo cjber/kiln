@@ -472,151 +472,47 @@ async function shootDashboard(): Promise<void> {
     createdAt: now - number * 9 * 60_000,
   });
   const row = (
-    id: string,
     title: string,
     agent: string,
     activity: Session["activity"],
     project: string,
-    worktree: string,
-    options: {
-      parent?: string;
-      stage?: DashboardRow["stage"];
-      prs?: PullRequest[];
-      changes?: number;
-      lastActiveAt?: number;
-      startedAt?: number;
-      lifecycle?: DashboardRow["lifecycle"];
-      branch?: string;
-    } = {},
+    options: { prs?: PullRequest[]; lastActiveAt?: number } = {},
   ): DashboardRow => ({
-    id,
-    parent: options.parent,
     title,
     agent,
     activity,
-    lifecycle: options.lifecycle,
     project,
-    worktree,
-    branch: options.branch,
     lastActiveAt: options.lastActiveAt ?? minutesAgo(1),
-    startedAt: options.startedAt ?? minutesAgo(38),
-    changes: options.changes,
     prs: options.prs ?? [],
-    stage: options.stage ?? "working",
   });
-
-  const releases = row(
-    "claude:addon-releases",
-    "Addon releases, quest XP, asset rules",
-    "Claude",
-    "working",
-    "tweaks-forever",
-    "tweaks-forever",
-    { changes: 3, lastActiveAt: minutesAgo(0), startedAt: minutesAgo(46), branch: "cb/addon-releases" },
-  );
-  const aura = row(
-    "claude:hunter-aura",
-    "Hunter aspect WeakAura",
-    "Claude",
-    "waiting",
-    "tweaks-forever",
-    "tweaks-forever",
-    {
-      stage: "checks",
-      prs: [pull("tweaks-forever", 412, "checks")],
-      changes: 6,
-      lastActiveAt: minutesAgo(4),
-      startedAt: minutesAgo(22),
-      branch: "cb/hunter-aspect",
-    },
-  );
   const rows: DashboardRow[] = [
-    releases,
-    row("opencode:quest-xp", "Quest XP on the XP bar", "OpenCode", "working", "tweaks-forever", "tweaks-quest-xp", {
-      parent: releases.id,
-      changes: 19,
+    row("Addon releases, quest XP, asset rules", "Claude", "working", "tweaks-forever", {
+      lastActiveAt: minutesAgo(0),
     }),
-    row("opencode:asset-age", "Pre-Legion asset age check", "OpenCode", "working", "forever-core", "core-asset-age", {
-      parent: releases.id,
-      changes: 4,
+    row("Quest XP on the XP bar", "OpenCode", "working", "tweaks-forever"),
+    row("Pre-Legion asset age check", "OpenCode", "working", "forever-core"),
+    row("Minimap button replaces micro button", "OpenCode", "working", "forever-core", {
+      prs: [pull("forever-core", 388, "checks")],
     }),
-    row(
-      "opencode:minimap-button",
-      "Minimap button replaces micro button",
-      "OpenCode",
-      "working",
-      "forever-core",
-      "core-minimap-button",
-      { parent: releases.id, stage: "checks", prs: [pull("forever-core", 388, "checks")], changes: 7 },
-    ),
-    row("claude:release-notes", "SPF 1.22.36 · AGF 1.1.0 · FGF 0.3.37", "Claude", "idle", "forever-core", "main", {
-      parent: releases.id,
-      stage: "done",
-      prs: [pull("forever-core", 381, "done")],
-      changes: 0,
-      lastActiveAt: minutesAgo(9),
+    row("Hunter aspect WeakAura", "Claude", "waiting", "tweaks-forever", {
+      prs: [pull("tweaks-forever", 412, "checks")],
+      lastActiveAt: minutesAgo(4),
     }),
-    aura,
-    row(
-      "opencode:nameplates",
-      "Nameplate arrows, micro glyph",
-      "OpenCode",
-      "working",
-      "adventure-guide-forever",
-      "agf-410-411",
-      { parent: aura.id, changes: 17 },
-    ),
-    row(
-      "opencode:journal",
-      "Journal filter, tier frame recolour",
-      "OpenCode",
-      "waiting",
-      "field-guide-forever",
-      "fgf-tier-frame",
-      { parent: aura.id, changes: 41 },
-    ),
-  ];
-
-  const nebula = [
-    ["Fix the tray icon", "working", 0, undefined],
-    ["Land the share sheet", "waiting", 1, pull("nebula", 224, "green")],
-    ["Reduce the cold start", "working", 2, pull("nebula", 221, "green")],
-    ["Tidy the settings copy", "idle", 3, pull("nebula", 219, "checks")],
-    ["Reconnect after sleep", "idle", 4, undefined],
-  ] as const;
-  for (const [title, activity, index, pr] of nebula)
-    rows.push(
-      row(`claude:nebula-${index}`, title, "Claude", activity, "nebula", `nebula-${index}`, {
-        stage: pr ? "green" : "working",
-        prs: pr ? [pr] : [],
-        changes: 2 + (index ?? 0) * 3,
-        lastActiveAt: minutesAgo(8 + index * 4),
-      }),
-    );
-  rows.push(
-    row("codex:desktop", "Window chrome follows the system", "Codex", "waiting", "nebula-desktop", "desktop-chrome", {
-      changes: 11,
+    row("Nameplate arrows, micro glyph", "OpenCode", "working", "adventure-guide-forever"),
+    row("Journal filter, tier frame recolour", "OpenCode", "waiting", "field-guide-forever"),
+    row("Fix the tray icon", "Claude", "working", "nebula", { lastActiveAt: minutesAgo(8) }),
+    row("Land the share sheet", "Claude", "waiting", "nebula", {
+      prs: [pull("nebula", 224, "green")],
       lastActiveAt: minutesAgo(12),
     }),
-    row("opencode:mobile", "Offline queue for messages", "OpenCode", "working", "nebula-mobile", "mobile-queue", {
-      changes: 8,
+    row("Reduce the cold start", "Claude", "working", "nebula", {
+      prs: [pull("nebula", 221, "green")],
+      lastActiveAt: minutesAgo(16),
     }),
-    row("pi:skills", "Refresh the shared skill list", "Pi", "idle", "skills", "skills-store", {
-      changes: 1,
-      lastActiveAt: minutesAgo(74),
-      startedAt: minutesAgo(96),
-    }),
-    row("muse:audit", "Audit the session list", "Muse", undefined, "kiln", "cb/muse-agent", {
-      changes: 4,
-      lastActiveAt: minutesAgo(3),
-      startedAt: minutesAgo(31),
-    }),
-    row("agy:review", "Review the spawn flow", "Agy", "idle", "kiln", "cb/agy-harness", {
-      changes: 2,
-      lastActiveAt: minutesAgo(5),
-      startedAt: minutesAgo(22),
-    }),
-  );
+    row("Window chrome follows the system", "Codex", "waiting", "nebula-desktop", { lastActiveAt: minutesAgo(12) }),
+    row("Offline queue for messages", "OpenCode", "working", "nebula-mobile"),
+    row("Refresh the shared skill list", "Pi", "idle", "skills", { lastActiveAt: minutesAgo(74) }),
+  ];
 
   // Thirty days of merged and closed pull requests across the fixture's repositories, the same every run.
   const owners = ["cjber", "cjber", "agent-labs-dev"];

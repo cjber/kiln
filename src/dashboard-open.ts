@@ -7,7 +7,7 @@ type Spawn = (argv: string[]) => void;
 const detached: Spawn = (argv) =>
   Bun.spawn(argv, { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true }).unref();
 
-/** How many pages the dashboard on `port` has open, or undefined when nothing answers there. */
+/** How many pages the dashboard at `url` has open, or undefined when nothing answers there. */
 async function viewers(url: string): Promise<number | undefined> {
   try {
     const response = await fetch(`${url}v1/status`, { signal: AbortSignal.timeout(1_000) });

@@ -16,11 +16,9 @@ import {
   type Lifecycle,
   type Session,
   sessionDirectory,
-  sessionIdentity,
-  sessionParents,
 } from "./sessions";
 import { statusCacheDir } from "./status-cache";
-import { changedFiles, checkout } from "./workdir";
+import { checkout } from "./workdir";
 
 /** How far a session's work has got, least finished first; the page sorts and colours by it. */
 export type Stage = "working" | "failing" | "checks" | "green" | "done";
@@ -55,26 +53,16 @@ export type PullRequest = {
 };
 
 export type DashboardRow = {
-  /** Stable session identity, used to nest a child session under its parent. */
-  id: string;
-  /** The identity of the session whose lane holds this one, or undefined for a top-level card. */
-  parent?: string;
   title: string;
   agent: string;
   activity?: Activity;
   lifecycle?: Lifecycle;
   project: string;
-  /** The basename of the directory the session works in, shown beside its repository. */
-  worktree: string;
   branch?: string;
-  /** Last provider or transcript update, for the card's age and for fading idle sessions. */
+  /** Last provider or transcript update, to put the most recent sessions first. */
   lastActiveAt?: number;
-  startedAt: number;
-  /** Uncommitted files in the session's checkout, once counted. */
-  changes?: number;
   /** Every pull request the session's branch has or the session opened, most urgent first. */
   prs: PullRequest[];
-  stage: Stage;
 };
 
 export type DashboardSnapshot = {
@@ -583,8 +571,8 @@ export function parseAuthoredPullRequests(output: string): PullRequest[] {
 }
 
 /**
- * Sessions with their git and GitHub state. Session rows are read on every refresh; uncommitted counts
- * and pull requests come from caches filled in the background, so a slow `gh` never holds up the page.
+ * Sessions with their GitHub state. Session rows are read on every refresh; pull requests come from
+ * caches filled in the background, so a slow `gh` never holds up the page.
  */
 export function dashboardData({
   discover = (() => {
@@ -592,14 +580,10 @@ export function dashboardData({
     return () => discover({ kitty: false });
   })(),
   exec = run,
-  statusAge = 10_000,
   ...options
 }: {
   discover?: () => Promise<Discovered>;
-  statusAge?: number;
 } & PullRequestOptions = {}) {
-  const changes = new Map<string, Cached<number>>();
-  const used = new Set<string>();
   const share = options.share ?? (exec === run ? defaultShare() : undefined);
   const prs = pullRequests({ exec, ...options, share });
 
@@ -633,48 +617,26 @@ export function dashboardData({
         authored.pending = false;
       });
   };
-  const countChanges = (root: string) => {
-    used.add(root);
-    if (fresh(changes, root, statusAge)) return;
-    changes.set(root, { ...(changes.get(root) ?? { checkedAt: 0 }), pending: true });
-    exec([...changedFiles], root).then(
-      (output) => store(changes, root, output.split("\n").filter(Boolean).length, true),
-      () => store(changes, root, undefined, false),
-    );
-  };
-
-  const row = (session: Session, parent: Session | undefined): DashboardRow => {
+  const row = (session: Session): DashboardRow => {
     const directory = sessionDirectory(session);
-    const root = checkout(directory);
-    if (root) countChanges(root);
-    const found = prs.of(session);
     return {
-      id: sessionIdentity(session),
-      parent: parent ? sessionIdentity(parent) : undefined,
       title: sessionTitle(session),
       agent: agentName(session.agent),
       activity: session.activity,
       lifecycle: session.lifecycle,
       project: projectName(directory),
-      worktree: directory === homedir() ? "~" : basename(directory),
-      branch: root ? gitBranch(directory) : undefined,
+      branch: checkout(directory) ? gitBranch(directory) : undefined,
       lastActiveAt: session.lastActiveAt,
-      startedAt: session.startedAt,
-      changes: root ? changes.get(root)?.value : undefined,
-      prs: found,
-      stage: stageOf(found[0]),
+      prs: prs.of(session),
     };
   };
 
   return async (): Promise<DashboardSnapshot> => {
     const { sessions, problem } = await discover();
     const live = sessions.filter((session) => session.place.kind !== "cloud");
-    const parents = sessionParents(live);
-    const rows = live.map((session) => row(session, parents.get(session)));
+    const rows = live.map(row);
     const now = Date.now();
     searchAuthored();
-    // Forget checkouts and branches no session works in any more.
-    sweep(changes, used);
     prs.sweep();
     return {
       updatedAt: now,
@@ -722,7 +684,12 @@ export function startDashboard({
   const exec = options.exec ?? run;
   const share = options.share ?? (exec === run ? defaultShare() : undefined);
   const snapshot = dashboardData({ ...options, share });
-  const repos = repoActivity({ exec, share, pace: exec === run ? undefined : 0 });
+  const repos = repoActivity({
+    exec,
+    share,
+    onError: (error) => holdOffAfter(share, exec, error),
+    pace: exec === run ? undefined : 0,
+  });
   const clients = new Set<ReadableStreamDefaultController<string>>();
   let current = "";
   let refreshing = false;
