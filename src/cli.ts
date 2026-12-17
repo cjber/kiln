@@ -5,7 +5,7 @@ import { cachedStatus } from "./status-cache";
 
 const usage = `usage: kiln            open the session list
        kiln sessions --json       print this device's sessions as JSON
-       kiln start <agent> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json
+       kiln start <agent|auto> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json
        kiln status     print session counts (used by the in-session status bar)
        kiln resume <name...|--all> [--prompt TEXT]
                                   resume sessions a restart stopped, one at a time; no names lists them

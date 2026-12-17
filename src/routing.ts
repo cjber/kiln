@@ -9,7 +9,7 @@ import {
 } from "./accounts";
 import { agyGroup } from "./agy-usage";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
-import type { Agent } from "./sessions";
+import { type Agent, agents } from "./sessions";
 
 class AccountsAtLimit extends Error {}
 
@@ -170,10 +170,30 @@ export async function routeNew(
 
 type ProviderSettings = Routing & { agents?: Partial<Record<Agent, readonly string[]>> };
 export type Selection = { agent: Agent; route: Route };
-type StartOptions = { cwd: string; requested?: string; model?: string; now?: number; fallbacks?: readonly Agent[] };
+type StartOptions = {
+  cwd: string;
+  requested?: string;
+  model?: string;
+  now?: number;
+  /** The providers a start that cannot begin moves on to, in order; `auto` starts from the first of them too. */
+  fallbacks?: readonly Agent[];
+};
 
-// OpenCode can run any provider configured for the project. Its Go quota does not identify which one will run.
-export const fallbackAgents = ["codex", "muse", "agy"] as const;
+/** What a person may ask a new session to run: one agent, or `auto`, which takes the first of {@link autoChain} with allowance. */
+export type AgentChoice = Agent | "auto";
+
+export const isAgentChoice = (value: string): value is AgentChoice =>
+  value === "auto" || agents.includes(value as Agent);
+
+// OpenCode can run any provider configured for the project. Its Go quota does not identify which one will run, so a
+// Claude task that runs out moves only to providers whose own allowance is known.
+export const fallbackAgents = ["codex", "agy", "muse"] as const;
+
+/**
+ * The order `auto` tries: Claude on every account (most headroom first), then Codex, then Antigravity, Muse, OpenCode,
+ * and Pi last, which reports no allowance and so is the run that is always open.
+ */
+export const autoChain: readonly Agent[] = ["claude", ...fallbackAgents, "opencode", "pi"];
 
 async function fallbackRoute(
   settings: ProviderSettings,
@@ -182,8 +202,7 @@ async function fallbackRoute(
   cause: unknown,
 ): Promise<Selection> {
   const reasons = [cause instanceof Error ? cause.message : String(cause)];
-  for (const agent of fallbackAgents) {
-    if (options.fallbacks && !options.fallbacks.includes(agent)) continue;
+  for (const agent of options.fallbacks ?? fallbackAgents) {
     const command = settings.agents?.[agent] ?? [agent];
     if (!command[0]) continue;
     try {
@@ -222,13 +241,40 @@ export async function withProviderFallback<T>(
   }
 }
 
+/**
+ * The first provider of the chain a run can start on. Claude is asked as an ordinary start, so a pinned directory or an
+ * unreadable quota behave as they do there; the others need confirmed allowance, as a fallback does. A provider that
+ * is hidden, missing from PATH, signed out or spent is skipped, and every reason is reported when none is left.
+ */
+async function autoRoute(
+  settings: ProviderSettings,
+  options: StartOptions,
+  route: typeof routeNew,
+): Promise<Selection> {
+  if (options.requested !== undefined) throw new Error("auto picks the account itself; name an agent to use --account");
+  const reasons: string[] = [];
+  for (const agent of options.fallbacks ?? autoChain) {
+    const command = settings.agents?.[agent] ?? [agent];
+    try {
+      if (!command[0]) throw new Error("hidden in [agents]");
+      if (!Bun.which(command[0], { cwd: options.cwd })) throw new Error(`command unavailable: ${command[0]}`);
+      const { cwd, model, now } = options;
+      return { agent, route: await route(agent, settings, { cwd, model, now, fallback: agent !== "claude" }) };
+    } catch (error) {
+      reasons.push(`${agent}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw new Error(`no agent can start: ${reasons.join("; ")}`);
+}
+
 /** A new Claude task can change providers before its first turn when its account pool is exhausted. */
 export async function routeForStart(
-  agent: Agent,
+  agent: AgentChoice,
   settings: ProviderSettings,
   options: StartOptions,
   route = routeNew,
 ): Promise<Selection> {
+  if (agent === "auto") return autoRoute(settings, options, route);
   try {
     return { agent, route: await route(agent, settings, options) };
   } catch (error) {

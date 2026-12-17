@@ -9,6 +9,7 @@ import { post } from "./mailbox";
 import { flushInBackground, reachable, route, terminal } from "./messages";
 import { nativeNotifications } from "./notifications";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
+import type { AgentChoice } from "./routing";
 import { type DetailPart, newestFirst, sessionDetail } from "./session-detail";
 import {
   resolveSelection,
@@ -22,23 +23,14 @@ import {
   visibleSessions,
 } from "./session-list";
 import { sessionSorts } from "./session-sort";
-import {
-  type Agent,
-  agentName,
-  agents,
-  discovery,
-  keepLast,
-  type Session,
-  sessionDirectory,
-  sessionIdentity,
-} from "./sessions";
+import { agentName, agents, discovery, keepLast, type Session, sessionDirectory, sessionIdentity } from "./sessions";
 import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
 import { reapUnclaimed } from "./spawn";
 import { attach } from "./tmux";
 import { color, displayWidth, isTyped, openInEditor, shifted, tilde, typed, untilde } from "./tui";
 import { changedFiles, checkout } from "./workdir";
-import { rankedDirectories } from "./zoxide";
+import { rankedDirectories, suggestedDirectories } from "./zoxide";
 
 type Mode = "normal" | "filter" | "agent" | "confirm";
 
@@ -90,6 +82,17 @@ const toneColor: Record<Tone, Color> = {
   done: color.green,
   muted: color.comment,
 };
+
+/** The highlighted session's directory when it is on this machine, else where kiln was launched. */
+function localDirectory(session: Session | undefined): string {
+  return session && !session.remote && session.place.kind !== "cloud" ? session.cwd : process.cwd();
+}
+
+/** What `n` offers, `auto` first and so the default: the agents the settings leave visible follow it. */
+function startChoices(settings: Settings): AgentChoice[] {
+  const visible = agents.filter((agent) => settings.agents[agent].length);
+  return visible.length ? ["auto", ...visible] : [];
+}
 
 function label(session: Session): string {
   return session.place.kind === "cloud" ? session.place.title : tilde(sessionDirectory(session));
@@ -398,9 +401,13 @@ export function createApp({
     }
   }
 
-  async function create(agent: Agent) {
+  /** A new session starts where the user already is: the directory kiln runs in first, then the highlighted session's. */
+  async function create(agent: AgentChoice, onTopOf?: Session) {
     if (!Bun.which("fzf")) return setNotice("choosing a directory needs fzf on PATH");
-    const cwd = await withTerminal(() => pickDirectory(settings.zoxide ? rankedDirectories() : []));
+    const here = [process.cwd(), localDirectory(onTopOf)];
+    const cwd = await withTerminal(() =>
+      pickDirectory(suggestedDirectories(here, settings.zoxide ? rankedDirectories() : [])),
+    );
     if (cwd) await follow(await createSession(agent, cwd, settings));
   }
 
@@ -448,7 +455,7 @@ export function createApp({
       return true;
     }
     notice = "";
-    const choices = agents.filter((agent) => settings.agents[agent].length);
+    const choices = startChoices(settings);
     const list = visible();
     const at = resolveSelection(list, selection).index;
     const current = list[at];
@@ -480,7 +487,7 @@ export function createApp({
         else if (name === "enter") {
           mode = "normal";
           const agent = choices[agentIndex];
-          if (agent) runAction(create(agent));
+          if (agent) runAction(create(agent, current));
         }
         return true;
       case "confirm": {
@@ -551,7 +558,7 @@ export function createApp({
         break;
       case "s":
         if (shifted(key)) {
-          const cwd = current && !current.remote && current.place.kind !== "cloud" ? current.cwd : process.cwd();
+          const cwd = localDirectory(current);
           const root = Bun.spawnSync(["git", "-C", cwd, "rev-parse", "--show-toplevel"], { stderr: "ignore" });
           skills = createSkillsView({
             project: root.exitCode === 0 ? root.stdout.toString().trim() : cwd,
@@ -762,12 +769,12 @@ export function createApp({
     x = area.x;
     if (mode === "agent") {
       write("new ", color.fgDim);
-      const offered = agents.filter((agent) => settings.agents[agent].length);
-      for (const [index, agent] of offered.entries()) {
+      for (const [index, agent] of startChoices(settings).entries()) {
         const selected = index === agentIndex;
+        const name = agent === "auto" ? "Auto" : agentName(agent);
         write(
-          selected ? `[${agentName(agent)}] ` : ` ${agentName(agent)}  `,
-          selected ? agentColor[agent] : color.comment,
+          selected ? `[${name}] ` : ` ${name}  `,
+          selected ? (agent === "auto" ? color.tealBright : agentColor[agent]) : color.comment,
           color.bg,
           selected,
         );
