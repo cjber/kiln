@@ -175,8 +175,9 @@ fun parseStarted(source: String): String {
 /** What the send box shows after a prompt: delivered, or why it waits, in kiln msg's own words. */
 fun parseSent(source: String): String {
     val json = JSONObject(source)
-    return if (json.getBoolean("delivered")) "Delivered"
-    else "Waiting: ${json.getString("reason").replaceFirstChar { it.uppercase() }}"
+    return if (json.getBoolean("delivered")) {
+        if (json.has("note")) "Delivered. ${json.getString("note")}" else "Delivered"
+    } else "Waiting: ${json.getString("reason").replaceFirstChar { it.uppercase() }}"
 }
 
 /**

@@ -31,7 +31,10 @@ jobs:
       - name: Install Android SDK platform
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;37.0.0"'
       - name: Check and build Android release
-        run: android/gradlew -p android checkKotlinFormat testDebugUnitTest lintRelease assembleRelease --console plain
+        # Plugin resolution can fail on a transient download; a second attempt reads what the first fetched.
+        run: |
+          build() { android/gradlew -p android checkKotlinFormat testDebugUnitTest lintRelease assembleRelease --console plain; }
+          build || build
       - name: Sign Android release
         env:
           ANDROID_RELEASE_KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}

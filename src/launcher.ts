@@ -68,9 +68,7 @@ export async function archiveClosed(
 
 /** What the view does next: hand the terminal to a tmux session, or only say something. */
 export type Outcome =
-  | { kind: "attach"; name: string; notice?: string }
-  | { kind: "notice"; text: string }
-  | { kind: "done" };
+  { kind: "attach"; name: string; notice?: string } | { kind: "notice"; text: string } | { kind: "done" };
 
 const notice = (text: string): Outcome => ({ kind: "notice", text });
 

@@ -44,6 +44,21 @@ test("a new edit to a file another running session is working on warns both, onc
   );
 });
 
+test("a session and the arm it started share files without a warning", () => {
+  const claude = session("claude", "a");
+  const arm = { ...session("opencode", "b"), parentSessionPid: 10 };
+  claude.pid = 10;
+  const ledgers = new Map<Session, Ledger>([
+    [claude, { turns: [{ prompt: "p" }], edits: [edit("1", "/repo/x.ts", 0)] }],
+    [arm, { turns: [{ prompt: "q" }], edits: [] }],
+  ]);
+  const read = (s: Session) => ledgers.get(s) as Ledger;
+  const watch = collisionWatch();
+  watch([claude, arm], read);
+  (ledgers.get(arm) as Ledger).edits.push(edit("2", "/repo/x.ts", 0));
+  expect(watch([claude, arm], read)).toEqual([]);
+});
+
 test("an edit for a later prompt warns only the session that made it; the other was told already", () => {
   const claude = session("claude", "a");
   const codex = session("codex", "b");

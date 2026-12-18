@@ -9,6 +9,11 @@ verbatim.
 
 ## [Unreleased]
 
+- **No overlap notice between a session and the agent it started.** A coordinator that hands files to an OpenCode arm, or any agent it spawned, is no longer warned that the arm is editing them.
+- **The phone says when a Claude session cannot take its reply as approval.** A message to a Claude session kiln did not start reaches it as another agent's, so Claude declines to treat "yes" as approval. The app now says so after sending, and suggests resuming the session through kiln.
+- **`kiln msg spawn` warns a headless Codex parent.** A `codex exec` run reads only its brief, so a child it spawns cannot send it a reply; the spawn now says so and suggests a shared file.
+- **Android releases retry a failed build once.** A tag push no longer fails on a transient Gradle plugin download.
+
 ## [0.44.1] - 2026-12-17
 
 - **Codex Cloud tasks are no longer listed.** Codex CLI 0.178 removed `codex cloud`, which kiln used to list those tasks, and offers no other way to list them, so kiln showed a "Discovery needs attention" warning blaming the login. Open Codex Cloud tasks with `codex --cloud` or `/agents` in Codex. Claude cloud sessions are unchanged.

@@ -75,6 +75,10 @@ class WriteTest {
     fun theSendBoxUsesKilnMsgWording() {
         assertEquals("Delivered", parseSent("""{"delivered":true}"""))
         assertEquals(
+            "Delivered. Read as another agent's.",
+            parseSent("""{"delivered":true,"note":"Read as another agent's."}"""),
+        )
+        assertEquals(
             "Waiting: Claude is working",
             parseSent("""{"delivered":false,"reason":"Claude is working"}"""),
         )

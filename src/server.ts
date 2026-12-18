@@ -419,7 +419,14 @@ export function startServer({
     }
     const outcome = (await deliver(listed)).find((item) => item.message.id === message.id);
     // Another pass claimed it first, which is a delivery too, as `kiln msg send` reports it.
-    return outcome && !outcome.delivered ? { delivered: false, reason: outcome.reason } : { delivered: true };
+    if (outcome && !outcome.delivered) return { delivered: false, reason: outcome.reason };
+    // Claude frames a message on its inbox socket as another session's, so it will not take it as the owner's approval.
+    return "push" in way && way.push === "claude"
+      ? {
+          delivered: true,
+          note: "This session reads it as another agent's message and cannot take it as an approval. Resume it through kiln to approve from the phone.",
+        }
+      : { delivered: true };
   };
   const resumeSession = async (id: string) => {
     const current = writeSettings();
