@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { conversationReader, endedConversationReader, type Page } from "./conversation";
@@ -13,6 +14,7 @@ import {
   writeOutbox,
 } from "./mailbox";
 import {
+  agentAncestor,
   callerIdentity,
   callerReplacedSessions,
   findRecipient,
@@ -23,6 +25,7 @@ import {
   route,
   terminal,
 } from "./messages";
+import { isCodexExec } from "./native-sessions";
 import { archiveOpencodeSession } from "./opencode";
 import { isRemoteName, remoteDirectory } from "./remotes";
 import { recordClosed } from "./saved-sessions";
@@ -130,6 +133,17 @@ async function transcriptReader(name: string): Promise<(cursor?: string) => Page
   return reader;
 }
 
+/** Whether the calling agent is a headless `codex exec` run, which reads only its brief and so never receives a reply. */
+function callerIsCodexExec(): boolean {
+  const ancestor = agentAncestor();
+  if (ancestor?.agent !== "codex") return false;
+  try {
+    return isCodexExec(readFileSync(`/proc/${ancestor.pid}/cmdline`, "utf8").split("\0"));
+  } catch {
+    return false;
+  }
+}
+
 export async function runMsgCli(args: string[]): Promise<void> {
   const [first] = args;
   if (first === "spawn") {
@@ -139,6 +153,11 @@ export async function runMsgCli(args: string[]): Promise<void> {
     const { as, json, ...options } = spawnOptions(args.slice(1), process.cwd(), settings);
     const target = options.resume ? undefined : remoteDirectory(settings, options.dir);
     const parent = as === undefined ? (target ? undefined : callerIdentity()) : peerName(as);
+    if (as === undefined && !target && callerIsCodexExec())
+      console.error(
+        "kiln: you are a headless codex exec run, which reads only its brief, so this child's reply cannot reach you. " +
+          "Have it write its answer to a file you read once it exits.",
+      );
     const name = target ? await spawnRemoteAgent(options, target, parent) : await spawnAgent(options, parent);
     console.log(json ? JSON.stringify({ name, directory: options.dir, parent: parent ?? null }, null, 2) : name);
     return;
