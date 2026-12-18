@@ -2,7 +2,7 @@ import type { Ledger } from "./edits";
 import { post } from "./mailbox";
 import { autopilotSender, reachable } from "./messages";
 import { sessionTitle } from "./session-list";
-import { type Session, sessionIdentity } from "./sessions";
+import { type Session, sessionIdentity, sessionParents } from "./sessions";
 import { tilde } from "./tui";
 
 /**
@@ -17,8 +17,19 @@ function current(ledger: Ledger): Set<string> {
   return new Set(ledger.edits.filter((edit) => edit.turn === turn).map((edit) => edit.file));
 }
 
+/** Whether `ancestor` started `session`, directly or through other sessions. */
+function descends(session: Session, ancestor: Session, parents: Map<Session, Session | undefined>): boolean {
+  const path = new Set<Session>();
+  for (let next = parents.get(session); next && !path.has(next); next = parents.get(next)) {
+    if (next === ancestor) return true;
+    path.add(next);
+  }
+  return false;
+}
+
 /**
- * Two running sessions editing one file. A collision is a new edit by one session to a file another running session
+ * Two running sessions editing one file. A session and one it started (an arm handed files to edit) are one plan, not
+ * two editors, and warn nobody. Any other collision is a new edit by one session to a file another running session
  * edited while answering its own latest prompt; both hear about it, each once per file and other session for its own
  * prompt, however often the other one edits the file again. Edits a session had made before kiln first read it are
  * history, and warn nobody.
@@ -28,6 +39,7 @@ export function collisionWatch() {
   return (sessions: readonly Session[], read: (session: Session) => Ledger): Collision[] => {
     const live = sessions.filter(reachable);
     const ledgers = new Map(live.map((session) => [session, read(session)]));
+    const parents = sessionParents(live);
     const found: Collision[] = [];
     for (const [session, ledger] of ledgers) {
       const name = sessionIdentity(session);
@@ -37,6 +49,7 @@ export function collisionWatch() {
       for (const edit of ledger.edits.slice(from))
         for (const [other, theirs] of ledgers) {
           if (other === session || !current(theirs).has(edit.file)) continue;
+          if (descends(session, other, parents) || descends(other, session, parents)) continue;
           for (const [to, from, turn] of [
             [session, other, edit.turn],
             [other, session, theirs.turns.length - 1],

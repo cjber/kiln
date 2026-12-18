@@ -9,6 +9,9 @@ verbatim.
 
 ## [Unreleased]
 
+- **No overlap notice between a session and the agent it started.** A coordinator that hands files to an OpenCode arm, or any agent it spawned, is no longer warned that the arm is editing them.
+- **Android releases restore Gradle's cache.** The release build uses the same dependency cache as CI, so a tag push no longer fails on a transient plugin download.
+
 ## [0.44.1] - 2026-12-17
 
 - **Codex Cloud tasks are no longer listed.** Codex CLI 0.178 removed `codex cloud`, which kiln used to list those tasks, and offers no other way to list them, so kiln showed a "Discovery needs attention" warning blaming the login. Open Codex Cloud tasks with `codex --cloud` or `/agents` in Codex. Claude cloud sessions are unchanged.
