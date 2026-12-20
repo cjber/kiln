@@ -39,7 +39,7 @@ export function opencodeLimit(
     db = new Database(path, { readonly: true });
     const rows = db
       .query<{ data: string; time_created: number }, [string]>(
-        "SELECT data, time_created FROM session_message WHERE session_id = ? AND type = 'assistant' AND data LIKE '%\"error\"%' ORDER BY time_created DESC, seq DESC LIMIT 20",
+        "SELECT data, time_created FROM session_message WHERE session_id = ? AND type = 'assistant' ORDER BY time_created DESC, seq DESC LIMIT 20",
       )
       .all(id);
     for (const row of rows) {
@@ -48,14 +48,15 @@ export function opencodeLimit(
       try {
         data = JSON.parse(row.data);
       } catch {
-        continue;
+        return undefined;
       }
+      // The newest assistant message is the turn's outcome; an older quota error is history.
       const error = data.error;
-      if (!error || typeof error !== "object") continue;
+      if (!error || typeof error !== "object") return undefined;
       const type = typeof error.type === "string" ? error.type : "";
-      if (!opencodeQuotaTypes.has(type)) continue;
+      if (!opencodeQuotaTypes.has(type)) return undefined;
       if (type === "provider.quota" && typeof error.status === "number" && error.status !== 429 && error.status !== 402)
-        continue;
+        return undefined;
       const message = typeof error.message === "string" ? error.message : "";
       const quotaWindow =
         type === "provider.go-limit"
@@ -129,6 +130,7 @@ export function codexSessionLimit(
       timestamp?: unknown;
       payload?: {
         rate_limits?: {
+          limit_id?: unknown;
           primary?: { used_percent?: unknown; resets_at?: unknown; window_minutes?: unknown } | null;
           secondary?: { used_percent?: unknown; resets_at?: unknown; window_minutes?: unknown } | null;
           rate_limit_reached_type?: unknown;
@@ -143,12 +145,14 @@ export function codexSessionLimit(
     }
     const limits = (event.payload?.rate_limits ?? event.payload?.info?.rate_limits) as
       | {
+          limit_id?: unknown;
           primary?: { used_percent?: unknown; resets_at?: unknown } | null;
           secondary?: { used_percent?: unknown; resets_at?: unknown } | null;
         }
       | null
       | undefined;
     if (!limits) continue;
+    if (limits.limit_id !== undefined && limits.limit_id !== "codex") continue;
     const at = typeof event.timestamp === "string" ? Date.parse(event.timestamp) : NaN;
     if (!Number.isFinite(at) || at < startedAt) continue;
     for (const window of [limits.primary, limits.secondary]) {
@@ -161,6 +165,8 @@ export function codexSessionLimit(
         limit: { kind: "account", label: "Codex usage limit" },
       };
     }
+    // This newer rollout reading supersedes every older one, even when it reports allowance left.
+    return undefined;
   }
   return undefined;
 }
@@ -201,28 +207,35 @@ export function piSessionLimit(
   const lines = text.split("\n");
   for (let index = lines.length - 1; index >= 0; index--) {
     const line = lines[index];
-    if (!line?.includes('"stopReason":"error"') && !line?.includes('"stopReason": "error"')) continue;
+    if (!line?.includes('"role":"assistant"') && !line?.includes('"role": "assistant"')) continue;
     let entry: {
       timestamp?: unknown;
-      message?: { stopReason?: unknown; provider?: unknown; errorMessage?: unknown; timestamp?: unknown };
+      message?: {
+        role?: unknown;
+        stopReason?: unknown;
+        provider?: unknown;
+        errorMessage?: unknown;
+        timestamp?: unknown;
+      };
     };
     try {
       entry = JSON.parse(line);
     } catch {
       continue;
     }
-    if (entry.message?.stopReason !== "error") continue;
-    const message = entry.message;
+    if (entry.message?.role !== "assistant") continue;
     const at =
-      typeof message.timestamp === "number"
-        ? message.timestamp
+      typeof entry.message.timestamp === "number"
+        ? entry.message.timestamp
         : typeof entry.timestamp === "string"
           ? Date.parse(entry.timestamp)
           : NaN;
     if (!Number.isFinite(at) || at < startedAt) continue;
-    const error = typeof message.errorMessage === "string" ? message.errorMessage : "";
+    // The newest assistant message is the turn's outcome; older quota errors are history.
+    if (entry.message.stopReason !== "error") return undefined;
+    const error = typeof entry.message.errorMessage === "string" ? entry.message.errorMessage : "";
     if (!/usage limit|usage_limit|insufficient_quota|quota exceeded|quota exhausted|credit balance/i.test(error))
-      continue;
+      return undefined;
     const minutes = /Try again in ~?(\d+) min/i.exec(error)?.[1];
     return {
       resetsAt: minutes ? at + Number(minutes) * 60_000 : undefined,

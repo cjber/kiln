@@ -183,9 +183,10 @@ export async function failOverLimited(
   try {
     for (const session of sessions) {
       const { id, place } = session;
-      if (!id || !/^[A-Za-z0-9._-]+$/.test(id)) continue;
+      if (!id || !/^[A-Za-z0-9-]+$/.test(id)) continue;
       if (place.kind !== "kiln" || headlessSpawn(place.name)) continue;
       if (session.agent === "claude" && session.account === undefined) continue;
+      if (!session.limited && session.activity === "working") continue;
       const account = session.account ?? defaultAccount;
       const limited = session.limited ?? detectedLimit(session, now, settings);
       if (!limited) continue;
