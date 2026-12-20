@@ -37,7 +37,7 @@ fun ViewOptions(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                (listOf(null) + Agent.entries).forEach { value ->
+                (listOf(null) + Agent.entries.filter { it != Agent.AUTO }).forEach { value ->
                     FilterChip(
                         selected = agent == value,
                         onClick = { onAgent(value) },

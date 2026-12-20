@@ -147,7 +147,7 @@ test("a session no account can take is reported once and left in its pane", asyn
   const dir = join(root, "stuck-claims");
   const events = await failOverLimited([session], settings, now, dir, full, move, () => now);
   expect(events.map(failoverNotice)).toEqual([
-    "stuck reached its usage limit: every claude account is at its limit. codex fallback unavailable: every codex account is at its limit",
+    "stuck reached its usage limit: every claude account is at its limit. codex fallback unavailable: every codex account is at its limit. pi fallback unavailable: every pi account is at its limit",
   ]);
   expect(await failOverLimited([session], settings, now, dir, full, move, () => now)).toEqual([]);
   // An account that opens later takes it on the next look.
@@ -356,6 +356,56 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
     )[0]?.kind,
   ).toBe("stuck");
   expect(attempts).toEqual(["claude"]);
+});
+
+test("a Codex session stopped on its limit moves to another account in a new pane", async () => {
+  const now = Date.now();
+  const session: Session = {
+    agent: "codex",
+    id: crypto.randomUUID(),
+    title: "codex task",
+    cwd: root,
+    startedAt: now - 2_000,
+    account: "default",
+    activity: "idle",
+    limited: {
+      at: now - 1_000,
+      resetsAt: now + 3_600_000,
+      limit: { kind: "account", label: "usage limit" },
+    },
+    place: { kind: "kiln", name: "codex-fallback" },
+  };
+  const attempts: string[] = [];
+  const route = async (agent: string, _settings: unknown, options: { skip?: readonly string[] } = {}) => {
+    attempts.push(`${agent}:${(options.skip ?? []).join(",")}`);
+    if (agent === "codex") return { name: "backup", env: { CODEX_HOME: "/tmp/codex-backup" } };
+    throw new Error("unexpected provider fallback");
+  };
+  const moved: unknown[][] = [];
+  const moveProvider = async (...args: unknown[]) => {
+    moved.push(args);
+    return { child: "codex:successor" };
+  };
+  const events = await failOverLimited(
+    [session],
+    defaults,
+    now,
+    join(root, "codex-claims"),
+    route,
+    undefined,
+    () => undefined,
+    undefined,
+    undefined,
+    moveProvider,
+  );
+  expect(events).toEqual([
+    { kind: "handoff-started", agent: "codex", session, to: "backup", child: "codex:successor" },
+  ]);
+  expect(attempts).toEqual(["codex:default"]);
+  expect(moved[0]?.[0]).toBe("codex");
+  expect(moved[0]?.[6]).toBe("codex");
+  expect(moved[0]?.[7]).toBe("codex task");
+  expect(spentUntil("codex", "default", now)).toBe(now + 3_600_000);
 });
 
 test.each([true, false])(

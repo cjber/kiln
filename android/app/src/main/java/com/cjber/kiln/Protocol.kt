@@ -6,6 +6,7 @@ import org.json.JSONObject
 data class Host(val origin: String, val name: String, val token: String)
 
 enum class Agent(val id: String) {
+    AUTO("auto"),
     CLAUDE("claude"),
     CODEX("codex"),
     OPENCODE("opencode"),
@@ -295,6 +296,7 @@ fun safeLink(agent: Agent, value: String, origin: String? = null): String? {
                                 Regex("hostId=slingshot%3Aenv_[A-Za-z0-9_-]+%3A8765")
                             ) == true))
             }
+        Agent.AUTO,
         Agent.OPENCODE,
         Agent.PI,
         Agent.MUSE,
@@ -329,7 +331,10 @@ fun parseSnapshot(source: String, origin: String? = null): Snapshot {
     val rows =
         (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
-            val agent = item.getString("agent").let { id -> Agent.entries.first { it.id == id } }
+            val agent =
+                item.getString("agent").let { id ->
+                    Agent.entries.first { it.id == id && it != Agent.AUTO }
+                }
             val handoff = item.getJSONObject("handoff")
             val url =
                 if (handoff.has("url")) safeLink(agent, handoff.getString("url"), origin) else null

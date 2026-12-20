@@ -19,6 +19,7 @@ import { agyConversationId } from "./agy";
 import { claudeConfigDir, findClaudeTranscript } from "./claude-inbox";
 import { claudeConfig, type LaunchOutcome, settleLaunch, trustClaudeWorkspace } from "./claude-trust";
 import { askClaude, claudeTokenHash, recordClaudeLoginFailure } from "./claude-usage";
+import { transcriptFile } from "./conversation";
 import { agentCommand, claudeCommand, promptArguments } from "./launcher";
 import { spendsAccount } from "./limit-scope";
 import { detectLimit } from "./limits";
@@ -216,7 +217,6 @@ export function spawnOptions(args: readonly string[], cwd = process.cwd(), setti
   const dir = resolve(cwd, expanded);
   const onDevice = !resume && settings && remoteDirectory(settings, dir);
   if (!onDevice && (!existsSync(dir) || !statSync(dir).isDirectory())) throw new Error(`${dir} is not a directory`);
-  if (values.interactive && agent !== "claude") throw new Error("--interactive is supported for claude only");
   // OpenCode has no effort flag; its variants ride on the model name (`--model provider/model#variant`).
   if (values.effort !== undefined && agent === "opencode")
     throw new Error("--effort is not supported for opencode; pick a variant with --model provider/model#variant");
@@ -1193,7 +1193,7 @@ async function startSpawn(
     route.env.CLAUDE_CONFIG_DIR ||
     (route.unset === "CLAUDE_CONFIG_DIR" ? undefined : process.env.CLAUDE_CONFIG_DIR) ||
     undefined;
-  if (options.interactive) {
+  if (options.interactive && options.agent === "claude") {
     const { json } = claudeConfig({ ...process.env, CLAUDE_CONFIG_DIR: configDir });
     assertOnboarded(json, configDir);
     await trustClaudeWorkspace(options.dir, json);
@@ -1221,11 +1221,15 @@ async function startSpawn(
   // The pane's first process is the `env` that names Claude's config dir, and until it execs Claude its environment is
   // the pane's. A trust settle reading it then would take the tmux server's config for the launch's, and trust the folder
   // there (#390), so the pane itself carries the config dir; empty reads as unset, the home default `env -u` gives.
-  const env = options.interactive ? { ...outboxEnv, CLAUDE_CONFIG_DIR: configDir ?? "" } : outboxEnv;
+  const env =
+    options.interactive && options.agent === "claude"
+      ? { ...outboxEnv, CLAUDE_CONFIG_DIR: configDir ?? "" }
+      : outboxEnv;
   const launch = options.agent === "claude" ? claudeGrants(command, options.dir, writable) : command;
   // Claude titles its own session from the prompt, and that title outranks the recorded one: name it only when asked.
-  const argv = options.interactive
-    ? interactiveClaudeCommand(
+  const interactiveArgv = (): string[] => {
+    if (options.agent === "claude")
+      return interactiveClaudeCommand(
         launch,
         id,
         options.prompt,
@@ -1234,7 +1238,34 @@ async function startSpawn(
         configDir,
         options.resume,
         options.effort,
-      )
+      );
+    if (options.agent === "opencode")
+      return routed(
+        [
+          ...command,
+          "--session",
+          options.resume?.id ?? id,
+          ...(options.model ? ["--model", options.model] : []),
+          ...promptArguments("opencode", options.prompt),
+        ],
+        route,
+      );
+    // Pi's interactive mode creates a chosen id with `--session-id`, and resumes one with `--session`.
+    return routed(
+      [
+        ...command,
+        "-e",
+        piExtensionPath(),
+        ...(options.resume ? ["--session", options.resume.id] : ["--session-id", id]),
+        ...(options.model ? ["--model", options.model] : []),
+        ...effortFlags("pi", options.effort),
+        ...promptArguments("pi", options.prompt),
+      ],
+      route,
+    );
+  };
+  const argv = options.interactive
+    ? interactiveArgv()
     : routed(
         headlessCommand(
           launch,
@@ -1278,9 +1309,10 @@ async function startSpawn(
       })
     )
       throw new Error(`could not start ${agentName(options.agent)}: ${tmuxFailure()}`);
-    pid = options.interactive
-      ? await settleClaudeTrust(name, id, options, argv, title, hook, undefined, env)
-      : await panePid(name);
+    pid =
+      options.interactive && options.agent === "claude"
+        ? await settleClaudeTrust(name, id, options, argv, title, hook, undefined, env)
+        : await panePid(name);
   } catch (error) {
     if (previous) restoreRow(previous);
     else forget(run);
@@ -1489,16 +1521,32 @@ export async function moveClaude(
   return true;
 }
 
-/** Give the successor the Claude transcript as context for a fresh conversation. */
-function claudeHandoff(agent: Agent, id: string, cwd: string, prompt?: string) {
-  const transcript = findClaudeTranscript(id, cwd);
-  if (!prompt && !transcript) return undefined;
+/** Give the successor a readable transcript of the source conversation as context for a fresh run. */
+function handoffBrief(
+  agent: Agent,
+  sourceAgent: Agent,
+  id: string,
+  cwd: string,
+  prompt?: string,
+  sourceTitle?: string,
+) {
+  const transcript =
+    sourceAgent === "claude"
+      ? findClaudeTranscript(id, cwd)
+      : transcriptFile({ agent: sourceAgent, id, cwd, startedAt: 0, place: { kind: "saved" } })?.path;
+  if (sourceAgent === "claude" && !prompt && !transcript) return undefined;
   const receipt = agent === "codex" ? `@handoff:codex-${crypto.randomUUID()}` : undefined;
+  const source = sourceAgent === "claude" ? "Claude" : agentName(sourceAgent);
+  const followUp =
+    prompt ??
+    `${source} session ${id} in ${cwd} reached its usage limit. Continue its unfinished work from the existing state.`;
   const brief = [
-    prompt,
-    "The Claude session reached its usage limit. Continue all unfinished work from the existing state.",
+    followUp,
+    sourceAgent === "claude"
+      ? "The Claude session reached its usage limit. Continue all unfinished work from the existing state."
+      : `${sourceTitle ? `"${sourceTitle}"` : `The ${source} session`} reached its usage limit. Continue all unfinished work from the existing state.`,
     transcript &&
-      `Read the full Claude transcript in sections, including later user instructions and child reports: ${transcript}`,
+      `Read the full ${source} transcript in sections, including later user instructions and child reports: ${transcript}`,
     "Reconstruct the outstanding scope, including child work, current blockers, and next checks. Restore the persistent goal if the harness supports it.",
     receipt
       ? `Acknowledge the outstanding scope in your first progress update. Pass the full outstanding scope and your first concrete next action on stdin to \`kiln msg send ${receipt} -\`, then continue the work.`
@@ -1517,19 +1565,21 @@ export async function moveToProvider(
   cwd: string,
   route: Route,
   settings: Settings,
+  sourceAgent: Agent = "claude",
+  sourceTitle?: string,
 ): Promise<{ child: string; receipt?: string } | undefined> {
   if (!exists(name) || ended(name)) return undefined;
   const record = spawnRecord(name);
-  const handoff = claudeHandoff(agent, id, cwd, record?.brief);
+  const handoff = handoffBrief(agent, sourceAgent, id, cwd, record?.brief, sourceTitle);
   if (!handoff) return undefined;
   const launch = await startSpawn(
     {
       agent,
       dir: cwd,
-      title: record?.title ?? claudeConversation(id)?.title,
+      title: record?.title ?? sourceTitle ?? (sourceAgent === "claude" ? claudeConversation(id)?.title : undefined),
       prompt: handoff.prompt,
       handoffReceipt: handoff.receipt,
-      replacedSessions: agent === "codex" ? `claude:${id}` : undefined,
+      replacedSessions: agent === "codex" ? `${sourceAgent}:${id}` : undefined,
       interactive: true,
     },
     settings,
@@ -1539,9 +1589,9 @@ export async function moveToProvider(
   if (record?.parent) {
     try {
       post(
-        spawnReportSender(`claude:${id}`),
+        spawnReportSender(`${sourceAgent}:${id}`),
         record.parent,
-        `Child claude:${id} reached its usage limit. ${agentName(agent)} handoff started as ${launch.child}. Continuation unconfirmed.${agent === "codex" ? ` ${handoffReceiptNotice(launch.receipt)}` : ""}`,
+        `Child ${sourceAgent}:${id} reached its usage limit. ${agentName(agent)} handoff started as ${launch.child}. Continuation unconfirmed.${agent === "codex" ? ` ${handoffReceiptNotice(launch.receipt)}` : ""}`,
       );
       await flush([]);
     } catch {
@@ -1617,19 +1667,23 @@ async function restartOnNextAccount(
   try {
     if (record.accountPinned)
       throw new Error(`this run is pinned to ${record.agent} account ${record.account ?? defaultAccount}`);
-    const options = { skip: tried, now, cwd: record.cwd };
-    const next =
-      now === undefined
-        ? { agent: record.agent, route: await routeNew(record.agent, settings, options) }
-        : await routeAfterLimit(record.agent, settings, { ...options, now });
+    const options = { skip: tried, now: now ?? Date.now(), cwd: record.cwd };
+    const next = await routeAfterLimit(record.agent, settings, options);
     const restart = async ({ agent, route }: Selection) => {
       const switched = agent !== record.agent;
-      const conversation = agent === "claude" ? claudeConversation(record.id) : undefined;
+      const conversation =
+        agent === "claude"
+          ? claudeConversation(record.id)
+          : agent === "pi" && record.agent === "pi"
+            ? { codeMode: false, title: record.title }
+            : undefined;
       const resume = conversation
         ? { id: record.id, codeMode: conversation.codeMode, title: conversation.title }
         : undefined;
       const prompt = promptFor(resume !== undefined);
-      const handoff = switched ? claudeHandoff(agent, record.id, record.cwd, prompt) : undefined;
+      const handoff = switched
+        ? handoffBrief(agent, record.agent, record.id, record.cwd, prompt, record.title)
+        : undefined;
       const receipt = handoff?.receipt ?? record.handoffReceipt;
       const launch = await startSpawn(
         {
@@ -1727,7 +1781,7 @@ async function failOver(
   forgetReads();
   const now = Date.now();
   const quota = await readQuota(now, settings.accounts, settings.agents.agy).catch(() => []);
-  const hit = detectLimit(record, now, quota, output);
+  const hit = detectLimit(record, now, quota, output, settings.accounts);
   if (!hit) return;
   if (
     record.agent === "claude" &&

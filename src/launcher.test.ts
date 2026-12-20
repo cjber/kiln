@@ -68,8 +68,11 @@ test("fresh Claude starts launch the provider with quota and a phone keeps its p
       { agent: "codex", windows: windows(100), source: "codex-daemon" },
       { agent: "muse", windows: windows(10), source: "muse-usage" },
     ]);
-    expect(await startFromPhone("claude", cwd, "continue this task", settings)).toHaveProperty("kind", "notice");
-    expect(pane).toHaveBeenCalledTimes(2);
+    expect(await startFromPhone("claude", cwd, "continue this task", settings)).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^muse-/),
+    });
+    expect(pane).toHaveBeenCalledTimes(3);
   } finally {
     remote.mockRestore();
     pane.mockRestore();

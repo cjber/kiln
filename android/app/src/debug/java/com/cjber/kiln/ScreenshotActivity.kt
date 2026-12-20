@@ -41,7 +41,7 @@ class ScreenshotActivity : ComponentActivity() {
                     NewSessionSheet(
                         StartOptions(
                             listOf("/home/demo/code/atlas", "/home/demo/code/kiln"),
-                            listOf(Agent.CLAUDE, Agent.CODEX, Agent.OPENCODE),
+                            listOf(Agent.AUTO, Agent.CLAUDE, Agent.CODEX, Agent.OPENCODE),
                             listOf(
                                 AccountOption(Agent.CLAUDE, "home", "ok"),
                                 AccountOption(Agent.CLAUDE, "work", "spent"),
@@ -155,6 +155,7 @@ private fun demo(
         when (agent) {
             Agent.CODEX -> chatgpt
             Agent.CLAUDE -> claude
+            Agent.AUTO,
             Agent.OPENCODE,
             Agent.PI,
             Agent.MUSE,
@@ -163,6 +164,7 @@ private fun demo(
         when (agent) {
             Agent.CODEX -> "Open ChatGPT, then choose this thread"
             Agent.CLAUDE -> "Open in Claude"
+            Agent.AUTO -> "Auto picks a provider when starting a session"
             Agent.OPENCODE -> "Open this OpenCode session in kiln on your computer"
             Agent.PI -> "Open this Pi session in kiln on your computer"
             Agent.MUSE -> "Open this Muse session in kiln on your computer"

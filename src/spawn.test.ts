@@ -1462,7 +1462,8 @@ test("an interactive Claude child runs its full terminal UI with the chosen id, 
   ]);
   const dir = mkdtempSync(join(tmpdir(), "kiln-spawn-"));
   expect(spawnOptions(["claude", "--interactive", "--dir", dir, "--", "work"]).interactive).toBe(true);
-  expect(() => spawnOptions(["codex", "--interactive", "--dir", dir, "--", "work"])).toThrow("claude only");
+  for (const agent of ["codex", "opencode", "pi", "muse", "agy"] as const)
+    expect(spawnOptions([agent, "--interactive", "--dir", dir, "--", "work"]).interactive).toBe(true);
 });
 
 test("a spawned Codex run is named by the thread whose writer lock it holds", async () => {

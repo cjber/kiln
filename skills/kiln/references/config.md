@@ -20,10 +20,11 @@ Supported top-level settings:
   array hides that harness from new-session choices. Keep arguments separate;
   these are executed directly, not through a shell. Each launches its native TUI. Defaults are `claude`, `codex`, `opencode`, `pi`, `muse` and `agy`.
 
-- `[[accounts]]`: more than one login of `claude`, `codex`, `muse` or `opencode`. Each entry has `agent`,
+- `[[accounts]]`: more than one login of `claude`, `codex`, `muse`, `opencode` or `pi`. Each entry has `agent`,
   `name` and `home`, the config home that account runs in (`CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME`
-  for Codex, `XDG_CONFIG_HOME` for Muse, `XDG_DATA_HOME` for OpenCode). The agent's own home stays an
-  account called `default`. `kiln login <agent> <name>` signs in inside the account's home.
+  for Codex, `XDG_CONFIG_HOME` for Muse, `XDG_DATA_HOME` for OpenCode, `PI_CODING_AGENT_DIR` for Pi). The agent's own home stays an
+  account called `default`. `kiln login <agent> <name>` signs in inside the account's home; Pi takes
+  the provider too (`kiln login pi <name> <provider>`).
   A Claude home owns only its login (`.credentials.json`, `.claude.json`); everything else links to
   `~/.claude`, so every account shares transcripts, settings, skills and memory. With Claude accounts
   listed, `[agents] claude` starts `claude` itself, not a wrapper that picks an account of its own.
@@ -42,10 +43,9 @@ A new session or `kiln msg spawn` uses the account with the most headroom and sk
 the account as spent until its reset (shown red in the footer) and starts the work again on another
 account. Claude resumes the same conversation, since its accounts share one transcript store; Codex, Muse and
 OpenCode start fresh with the brief and the last output, and the parent is told which happened.
-When every Claude account is at its limit, an unpinned new task starts on the first available provider with reported allowance: Codex, Antigravity on Gemini, then Muse. A phone start can switch to Codex.
-`auto` is the default agent of the new-session picker, `kiln start`, `kiln msg spawn` and the phone start. It takes the first of Claude (every account, most headroom first), Codex, Antigravity, Muse, OpenCode and Pi that can start, skipping agents hidden in `[agents]`, missing from PATH or at their limit; Pi is last because it reports no allowance. `auto` takes no `--model`, `--effort`, `--account` or `--resume`: those name one agent's choices. Claude, Codex, Muse and OpenCode can have several `[[accounts]]`; Antigravity and Pi cannot, because Antigravity holds one Google login in the OS keyring and Pi reports no allowance to route on. Provider-specific model and effort overrides end when the provider changes.
-An interactive Claude session kiln started that stops on its usage limit is restarted in its own
-pane on another account, in the same conversation, with a notice and a desktop notification. When Claude is exhausted, the successor opens in its own pane with the Claude transcript. If no provider can take the task, the notice says why. When a spent account's
+When every account of the agent is at its limit, an unpinned new task starts on the provider with the most reported allowance: Claude, Codex, Antigravity, Muse or OpenCode, with Pi last since it reports no allowance. A phone start uses the same order.
+`auto` is the default agent of the new-session picker, `kiln start`, `kiln msg spawn` and both phone clients. It ranks every visible installed provider by the spare allowance of its best account, skipping agents at their limit or signed out; Pi, with no numbers, comes last. `auto` takes no `--model`, `--effort`, `--account` or `--resume`: those name one agent's choices. Claude, Codex, Muse, OpenCode and Pi can have several `[[accounts]]`; Antigravity cannot, because it holds one Google login in the OS keyring. Provider-specific model and effort overrides end when the provider changes.
+An interactive session kiln started that stops on its usage limit is restarted on another account or handed to the provider with the most allowance left, with a notice and a desktop notification. Claude restarts in its own pane with the same conversation; the other providers open their successor in its own pane with the source context. If no provider can take the task, the notice says why. When a spent account's
 limit has passed, a notification says it has allowance again.
 
 A Claude account whose token expired while idle is renewed by Claude Code: kiln runs

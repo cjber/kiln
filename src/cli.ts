@@ -24,7 +24,7 @@ const usage = `usage: kiln            open the session list
        kiln edits [name] [--json|--follow]
                                   what each prompt changed; --follow streams new edits as JSON lines
        kiln blame <file> [--json] which session and prompt wrote each line of a file
-       kiln login <agent> <name>  sign in to a claude, codex, muse or opencode account from [[accounts]]
+       kiln login <agent> <name> [provider]  sign in to a claude, codex, muse, opencode or pi account from [[accounts]]
        kiln accounts [--json]     every agent account: usage, whether a run can start on it, its pins
        kiln accounts capture-agy       record Antigravity status line quota from stdin
        kiln accounts reset-limit NAME  forget a recorded Claude refusal after a provider reset

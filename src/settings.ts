@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   type Account,
   type AccountAgent,
+  accountAgents,
   accountDisabled,
   defaultAccount,
   expandHome,
@@ -43,7 +44,7 @@ export type Settings = {
   editMessages: boolean;
   /** `kiln serve` stops the computer suspending while an agent works; the screens still blank and lock. */
   keepAwake: boolean;
-  /** Extra logins of claude, codex, muse and opencode, each its own config home. */
+  /** Extra logins of claude, codex, muse, opencode and pi, each its own config home. */
   accounts: Account[];
   /** Agents whose own default login never starts a run: an `[[accounts]]` entry named "default" with `disabled`. */
   defaultsOff: AccountAgent[];
@@ -128,8 +129,8 @@ pi = ["pi"]
 muse = ["muse"]
 agy = ["agy"]
 
-# More than one login of claude, codex, muse or opencode: each [[accounts]] entry is a config home of its own, and
-# \`kiln login <agent> <name>\` signs in inside it. A new session or \`kiln msg spawn\` uses the account with the
+# More than one login of claude, codex, muse, opencode or pi: each [[accounts]] entry is a config home of its own, and
+# \`kiln login <agent> <name>\` signs in inside it (\`kiln login pi <name> <provider>\`). A new session or \`kiln msg spawn\` uses the account with the
 # most headroom. The agent's own home stays an account called "default". \`disabled = true\` keeps an account out of
 # every choice; for the agent's own home, add an entry named "default" with only \`disabled = true\`.
 # [[accounts]]
@@ -192,7 +193,7 @@ function parseAccount(path: string, entry: unknown): Account | AccountAgent {
     if (!["agent", "name", "home", "disabled"].includes(key)) fail(path, `unknown setting "accounts.${key}"`);
   const { agent, name, home, disabled } = entry as Record<string, unknown>;
   if (typeof agent !== "string" || !agent) fail(path, "an [[accounts]] entry needs an agent");
-  if (!isAccountAgent(agent)) fail(path, `accounts.agent "${agent}" must be claude, codex, muse or opencode`);
+  if (!isAccountAgent(agent)) fail(path, `accounts.agent "${agent}" must be ${accountAgents.join(", ")}`);
   if (disabled !== undefined && typeof disabled !== "boolean") fail(path, "accounts.disabled must be true or false");
   if (name === defaultAccount) {
     // The agent's own home is not kiln's to place, so its entry can only turn it off.
@@ -211,8 +212,7 @@ function parsePin(path: string, entry: unknown): Pin {
   for (const key of Object.keys(entry))
     if (!["dir", "agent", "account"].includes(key)) fail(path, `unknown setting "pins.${key}"`);
   const { dir, agent, account } = entry as Record<string, unknown>;
-  if (typeof agent !== "string" || !isAccountAgent(agent))
-    fail(path, "pins.agent must be claude, codex, muse or opencode");
+  if (typeof agent !== "string" || !isAccountAgent(agent)) fail(path, `pins.agent must be ${accountAgents.join(", ")}`);
   if (typeof dir !== "string" || !isAbsolute(expandHome(dir)))
     fail(path, 'pins.dir must be an absolute directory, or one under "~"');
   if (typeof account !== "string" || !account) fail(path, `pins.account is required for ${dir}`);

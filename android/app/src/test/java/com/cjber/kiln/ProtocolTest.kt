@@ -26,6 +26,7 @@ class ProtocolTest {
             )) assertNull(safeLink(Agent.CODEX, url))
         assertNull(safeLink(Agent.PI, "https://chatgpt.com/codex"))
         assertNull(safeLink(Agent.MUSE, "https://chatgpt.com/codex"))
+        assertNull(safeLink(Agent.AUTO, "https://claude.ai/code/cse_example"))
     }
 
     @Test

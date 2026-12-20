@@ -57,7 +57,7 @@ try:
     device("shell", "settings", "put", "global", "transition_animation_scale", "0")
     device("shell", "settings", "put", "global", "animator_duration_scale", "0")
     device("install", "-r", str(root / "android/app/build/outputs/apk/debug/app-debug.apk"))
-    for screen, marker in [("list", "Cache map tiles"), ("progress", "PR FAILING"), ("pair", "Pairing invitation"), ("handoff", "Open in Claude"), ("start", "Any account")]:
+    for screen, marker in [("list", "Cache map tiles"), ("progress", "PR FAILING"), ("pair", "Pairing invitation"), ("handoff", "Open in Claude"), ("start", "Auto")]:
         device("shell", "am", "force-stop", "com.cjber.kiln")
         device("logcat", "-c")
         device("shell", "am", "start", "-W", "-n", "com.cjber.kiln/.ScreenshotActivity", "--es", "screen", screen)

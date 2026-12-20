@@ -142,6 +142,19 @@ describe("routing", () => {
     const muse: QuotaAccount = { agent: "muse", windows: [], spentUntil: later, source: "none" };
     expect(() => chooseRoute("muse", [muse], [], now)).toThrow("every muse account is at its limit");
   });
+
+  test("Pi accounts route by their own agent dir", () => {
+    const configuredPi: Account[] = [{ agent: "pi", name: "work", home: join(home, "pi-work") }];
+    const rows: QuotaAccount[] = [
+      { agent: "pi", name: "default", windows: [], source: "none" },
+      { agent: "pi", name: "work", windows: [], source: "none" },
+    ];
+    expect(chooseRoute("pi", rows, configuredPi, now, "work")).toEqual({
+      name: "work",
+      env: { PI_CODING_AGENT_DIR: join(home, "pi-work") },
+    });
+    expect(chooseRoute("pi", rows, configuredPi, now, "default")).toEqual({ name: "default", env: {} });
+  });
 });
 
 describe("automatic provider routing", () => {
@@ -162,27 +175,35 @@ describe("automatic provider routing", () => {
     expect(calls).toEqual(["codex"]);
   });
 
-  test("a fresh Claude task tries Codex, then Muse, with the destination's allowance", async () => {
-    const calls: string[] = [];
-    const route: typeof routeNew = async (agent, _, options) => {
-      calls.push(agent);
-      if (agent === "claude") {
-        expect(options?.model).toBe("sonnet");
-        return chooseRoute(agent, spent, [], now);
-      }
-      expect(options?.model).toBeUndefined();
-      expect(options).toMatchObject({ cwd: "/work", now, fallback: true });
-      if (agent === "codex") throw new Error("all Codex accounts are spent");
-      return { env: {}, name: "available" };
-    };
-    expect(await routeForStart("claude", settings, { cwd: "/work", now, model: "sonnet" }, route)).toEqual({
-      agent: "muse",
-      route: { name: "available", env: {} },
-    });
-    expect(calls).toEqual(["claude", "codex", "muse"]);
+  test("a fresh Claude task tries the provider with the most allowance before the rest", async () => {
+    const read = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "codex", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+      { agent: "muse", windows: [{ label: "wk", percent: 20 }], source: "muse-usage" },
+    ]);
+    try {
+      const calls: string[] = [];
+      const route: typeof routeNew = async (agent, _, options) => {
+        calls.push(agent);
+        if (agent === "claude") {
+          expect(options?.model).toBe("sonnet");
+          return chooseRoute(agent, spent, [], now);
+        }
+        expect(options?.model).toBeUndefined();
+        expect(options).toMatchObject({ cwd: "/work", now, fallback: true });
+        if (agent === "codex") throw new Error("all Codex accounts are spent");
+        return { env: {}, name: "available" };
+      };
+      expect(await routeForStart("claude", settings, { cwd: "/work", now, model: "sonnet" }, route)).toEqual({
+        agent: "muse",
+        route: { name: "available", env: {} },
+      });
+      expect(calls).toEqual(["claude", "codex", "muse"]);
+    } finally {
+      read.mockRestore();
+    }
   });
 
-  test("auto takes the first provider of its chain that can start, and says why the others could not", async () => {
+  test("auto chooses the provider with the most allowance and says why the rest could not start", async () => {
     const auto = {
       ...settings,
       agents: {
@@ -194,32 +215,39 @@ describe("automatic provider routing", () => {
         pi: [],
       },
     };
-    const calls: string[] = [];
-    const route: typeof routeNew = async (agent, _, options) => {
-      calls.push(`${agent}:${options?.fallback === true}`);
-      if (agent === "claude") return chooseRoute(agent, spent, [], now);
-      if (agent === "codex") throw new Error("all Codex accounts are spent");
-      return { env: {}, name: "available" };
-    };
-    expect(await routeForStart("auto", auto, { cwd: "/work", now }, route)).toEqual({
-      agent: "muse",
-      route: { name: "available", env: {} },
-    });
-    // Claude is an ordinary start; the others need confirmed allowance. Hidden agents are never asked.
-    expect(calls).toEqual(["claude:false", "codex:true", "muse:true"]);
-    expect((await routeForStart("auto", auto, { cwd: "/work", now }, async () => ({ env: {}, name: "x" }))).agent).toBe(
-      "claude",
-    );
-    await expect(
-      routeForStart("auto", auto, { cwd: "/work", now }, async () => {
-        throw new Error("spent");
-      }),
-    ).rejects.toThrow(
-      "no agent can start: claude: spent; codex: spent; agy: hidden in [agents]; muse: spent; opencode: hidden in [agents]; pi: hidden in [agents]",
-    );
-    await expect(routeForStart("auto", auto, { cwd: "/work", requested: "work" }, route)).rejects.toThrow(
-      "auto picks the account itself",
-    );
+    const read = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "claude", windows: [{ label: "wk", percent: 50 }], source: "claude-usage" },
+      { agent: "codex", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+      { agent: "muse", windows: [{ label: "wk", percent: 20 }], source: "muse-usage" },
+    ]);
+    try {
+      const calls: string[] = [];
+      const route: typeof routeNew = async (agent, _, options) => {
+        calls.push(`${agent}:${options?.fallback === true}`);
+        if (agent === "claude") return chooseRoute(agent, spent, [], now);
+        if (agent === "codex") throw new Error("all Codex accounts are spent");
+        return { env: {}, name: "available" };
+      };
+      expect(await routeForStart("auto", auto, { cwd: "/work", now }, route)).toEqual({
+        agent: "muse",
+        route: { name: "available", env: {} },
+      });
+      // Usage orders the providers: Codex has the most headroom, then Muse, then Claude.
+      expect(calls).toEqual(["codex:true", "muse:true"]);
+      expect(
+        (await routeForStart("auto", auto, { cwd: "/work", now }, async () => ({ env: {}, name: "x" }))).agent,
+      ).toBe("codex");
+      await expect(
+        routeForStart("auto", auto, { cwd: "/work", now }, async () => {
+          throw new Error("spent");
+        }),
+      ).rejects.toThrow("no agent can start");
+      await expect(routeForStart("auto", auto, { cwd: "/work", requested: "work" }, route)).rejects.toThrow(
+        "auto picks the account itself",
+      );
+    } finally {
+      read.mockRestore();
+    }
   });
 
   test("a fresh task preserves explicit account and directory pins, and reports non-quota failures", async () => {
@@ -264,20 +292,33 @@ describe("automatic provider routing", () => {
   });
 
   test("a refused session skips uninstalled and disabled commands and respects permitted destinations", async () => {
-    const chosen: string[] = [];
-    const route: typeof routeNew = async (agent) => {
-      chosen.push(agent);
-      return { env: {} };
-    };
-    const available = {
-      ...settings,
-      agents: { codex: ["/missing/kiln-codex"], muse: [], opencode: [process.execPath], agy: [process.execPath] },
-    };
-    const options = { cwd: "/work", now, skip: ["default"] };
-    expect((await routeAfterLimit("claude", available, options, route)).agent).toBe("agy");
-    expect(chosen).toEqual(["claude", "agy"]);
-    await expect(routeAfterLimit("claude", available, { ...options, fallbacks: ["codex"] }, route)).rejects.toThrow(
-      "command unavailable",
-    );
+    const read = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "opencode", windows: [{ label: "5h", percent: 40 }], source: "opencode-go" },
+      {
+        agent: "agy",
+        windows: [{ label: "gemini-weekly", percent: 20 }],
+        source: "agy-statusline",
+        agyGroup: "gemini",
+      },
+    ]);
+    try {
+      const chosen: string[] = [];
+      const route: typeof routeNew = async (agent) => {
+        chosen.push(agent);
+        return { env: {} };
+      };
+      const available = {
+        ...settings,
+        agents: { codex: ["/missing/kiln-codex"], muse: [], opencode: [process.execPath], agy: [process.execPath] },
+      };
+      const options = { cwd: "/work", now, skip: ["default"] };
+      expect((await routeAfterLimit("claude", available, options, route)).agent).toBe("agy");
+      expect(chosen).toEqual(["claude", "agy"]);
+      await expect(routeAfterLimit("claude", available, { ...options, fallbacks: ["codex"] }, route)).rejects.toThrow(
+        "command unavailable",
+      );
+    } finally {
+      read.mockRestore();
+    }
   });
 });

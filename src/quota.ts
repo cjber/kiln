@@ -1,7 +1,7 @@
-import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { type Account, defaultAccount } from "./accounts";
+import { type Account, defaultAccount, piHome } from "./accounts";
 import { type AgyBucket, agyGroup, agyModel, agyModelGroup, agyQuotaWindows, agyUsage } from "./agy-usage";
 import { claudeNeedsLogin, claudeSignedIn, claudeUsage, forgetClaudeUsage } from "./claude-usage";
 import { codexHome, codexRateLimits } from "./codex";
@@ -85,6 +85,15 @@ export function startLimitedUntil(account: QuotaAccount, now: number): number | 
 }
 
 const staleMs = 30 * 60_000;
+
+function piSignedIn(home = piHome()): boolean {
+  try {
+    const auth = JSON.parse(readFileSync(join(home, "auth.json"), "utf8")) as unknown;
+    return Boolean(auth && typeof auth === "object" && !Array.isArray(auth) && Object.keys(auth).length);
+  } catch {
+    return false;
+  }
+}
 
 function windowLabel(minutes: number | null | undefined): string {
   if (!minutes) return "limit";
@@ -319,7 +328,29 @@ export async function readQuota(
       };
     }),
   );
-  const [codex, muse, opencode, claude] = await Promise.all([codexRead, museRead, opencodeRead, claudeRead]);
+  const piNamed = named("pi");
+  const piHomes = [
+    { name: piNamed.length ? defaultAccount : undefined, home: undefined },
+    ...piNamed.map((account) => ({ name: account.name, home: account.home })),
+  ];
+  const piRead = Promise.all(
+    piHomes.map(
+      async ({ name, home }): Promise<QuotaAccount> => ({
+        agent: "pi",
+        name,
+        windows: [],
+        source: "none",
+        ...(name && !piSignedIn(home ?? piHome()) ? { needsLogin: true } : {}),
+      }),
+    ),
+  );
+  const [codex, muse, opencode, claude, pi] = await Promise.all([
+    codexRead,
+    museRead,
+    opencodeRead,
+    claudeRead,
+    piRead,
+  ]);
   const agy = agyUsage();
   // Without the agy command (a caller that reads no agy row) the model is not looked up, so agy's settings go unread.
   const agyRuns = agy && agyCommand && agyModel(agyCommand);
@@ -342,7 +373,7 @@ export async function readQuota(
       agyBuckets: agy?.buckets,
       ...(agyRunsGroup ? { agyGroup: agyRunsGroup } : {}),
     },
-    { agent: "pi", windows: [], source: "none" },
+    ...pi,
   ] satisfies QuotaAccount[];
   return listed.map((account) => {
     const recorded =
