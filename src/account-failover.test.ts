@@ -416,6 +416,51 @@ test("a fallback blocked by a Codex startup prompt reports the blocker", async (
   }
 });
 
+test("a non-Error failover rejection is still reported as a failed move", async () => {
+  const now = Date.now();
+  const session: Session = {
+    agent: "claude",
+    id: "object-rejection",
+    account: "default",
+    title: "object",
+    cwd: root,
+    startedAt: now,
+    limited: { resetsAt: now + 60_000, at: now },
+    place: { kind: "kiln", name: "claude-object-rejection" },
+  };
+  const settings: Settings = {
+    ...defaults,
+    agents: { ...defaults.agents, codex: [process.execPath], claude: [], opencode: [], pi: [], muse: [], agy: [] },
+  };
+  const read = spyOn(quota, "readQuota").mockResolvedValue([
+    { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+  ]);
+  try {
+    const route = async (agent: string) => {
+      if (agent === "codex") return { env: {} };
+      throw new Error(`${agent} is full`);
+    };
+    const moveCodex = async (): Promise<{ child: string }> => {
+      throw { child: "bogus" };
+    };
+    const events = await failOverLimited(
+      [session],
+      settings,
+      now,
+      join(root, "object-claims"),
+      route,
+      undefined,
+      () => now,
+      undefined,
+      undefined,
+      moveCodex,
+    );
+    expect(events.map((event) => event.kind)).toEqual(["failed"]);
+  } finally {
+    read.mockRestore();
+  }
+});
+
 test("a Codex session stopped on its limit moves to another account in a new pane", async () => {
   const now = Date.now();
   const session: Session = {

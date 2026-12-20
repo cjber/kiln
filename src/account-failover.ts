@@ -272,7 +272,8 @@ export async function failOverLimited(
         continue;
       }
       // A folder kiln never trusts for Claude, such as the home directory, cannot be restarted unattended.
-      const moved = await (next.agent === session.agent && session.agent === "claude"
+      const to = next.route.name ?? defaultAccount;
+      const outcome = await (next.agent === session.agent && session.agent === "claude"
         ? move(place.name, id, session.cwd, next.route, settings)
         : withProviderFallback(
             next,
@@ -306,13 +307,32 @@ export async function failOverLimited(
             },
             route,
           )
-      ).catch((error: unknown) => error);
-      if (moved instanceof ProviderLaunchUnconfirmed) {
-        events.push({ kind: "unconfirmed", session, agent: next.agent });
+      ).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+      const reportFailed = (reason?: string) => {
+        // A restart that failed is tried again on the next call, and reported once.
+        rmSync(join(dir, `${claimId}.${at}.moved`), { force: true });
+        if (claim(dir, claimId, at, "failed"))
+          events.push({ kind: "failed", session, to, agent: next.agent, ...(reason ? { reason } : {}) });
+      };
+      if ("error" in outcome) {
+        if (outcome.error instanceof ProviderLaunchUnconfirmed) {
+          events.push({ kind: "unconfirmed", session, agent: next.agent });
+          continue;
+        }
+        const reason =
+          outcome.error instanceof Error
+            ? outcome.error.message
+            : typeof outcome.error === "string"
+              ? outcome.error
+              : undefined;
+        reportFailed(reason);
         continue;
       }
-      const to = next.route.name ?? defaultAccount;
-      if (typeof moved === "object" && moved !== null && !(moved instanceof Error))
+      const moved = outcome.value;
+      if (typeof moved === "object" && moved !== null)
         events.push({
           kind: "handoff-started",
           agent: next.agent,
@@ -321,14 +341,7 @@ export async function failOverLimited(
           ...(moved as { child: string; receipt?: string }),
         });
       else if (moved === true) events.push({ kind: "moved", session, to });
-      else {
-        // A restart that failed is tried again on the next call, and reported once.
-        rmSync(join(dir, `${claimId}.${at}.moved`), { force: true });
-        if (claim(dir, claimId, at, "failed")) {
-          const reason = moved instanceof Error ? moved.message : undefined;
-          events.push({ kind: "failed", session, to, agent: next.agent, ...(reason ? { reason } : {}) });
-        }
-      }
+      else reportFailed();
     }
   } finally {
     running = false;

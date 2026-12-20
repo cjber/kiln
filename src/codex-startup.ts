@@ -15,15 +15,22 @@ export type CodexStartupBlocker = {
 export function codexStartupBlocker(text: string): CodexStartupBlocker | undefined {
   const screen = text.replace(/\s+/g, " ").trim().toLowerCase();
   if (!screen) return undefined;
-  if (screen.includes("trust this folder? codex can read, edit, and run files here"))
+  const hookActions =
+    screen.includes("trust all and continue") || screen.includes("continue without trusting (hooks won't run)");
+  const newHooks = /\b(?:\d+\s+)?hooks? (?:are|is) new or changed\b/.test(screen);
+  if (
+    screen.includes("trust this folder? codex can read, edit, and run files here") &&
+    screen.includes("trust and continue")
+  )
     return {
       kind: "workspace-trust",
       reason: "Codex is waiting at the workspace trust prompt; answer it in a Codex terminal in this folder",
     };
   if (
-    screen.includes("hooks need review") ||
-    /(?:^|\s)\d*\s?hooks? (?:are|is) new or changed/.test(screen) ||
-    screen.includes("continue without trusting (hooks won't run)")
+    hookActions &&
+    (screen.includes("hooks need review") ||
+      newHooks ||
+      screen.includes("hooks can run outside the sandbox after you trust them"))
   )
     return {
       kind: "hooks",
@@ -35,9 +42,11 @@ export function codexStartupBlocker(text: string): CodexStartupBlocker | undefin
       reason: "another Codex process is using its local data; close that Codex process before retrying",
     };
   if (
-    screen.includes("background server has incompatible feature settings") ||
-    screen.includes("restart cannot resolve this compatibility check") ||
-    (screen.includes("run without daemon this time") && screen.includes("restart with these settings"))
+    (screen.includes("background server has incompatible feature settings") ||
+      screen.includes("restart cannot resolve this compatibility check")) &&
+    (screen.includes("restart with these settings") ||
+      screen.includes("run without daemon this time") ||
+      screen.includes("this server is not managed by codex"))
   )
     return {
       kind: "daemon",

@@ -5,7 +5,7 @@ import { codexStartupBlocker } from "./codex-startup";
 test("only Codex's own startup prompts are blockers", () => {
   expect(
     codexStartupBlocker(
-      "Folder access\n\nTrust this folder? Codex can read, edit, and run files here, subject to your permission settings.",
+      "Folder access\n\nTrust this folder? Codex can read, edit, and run files here, subject to your permission settings.\nTrust and continue",
     ),
   ).toEqual({
     kind: "workspace-trust",
@@ -32,4 +32,8 @@ test("only Codex's own startup prompts are blockers", () => {
     reason: "another Codex process is using its local data; close that Codex process before retrying",
   });
   expect(codexStartupBlocker("Working on the task\nTrust is important\nHooks ran 3 commands")).toBeUndefined();
+  expect(codexStartupBlocker("Review which hooks need review before merging this PR")).toBeUndefined();
+  expect(
+    codexStartupBlocker("Our prompt quotes Trust this folder? Codex can read, edit, and run files here."),
+  ).toBeUndefined();
 });
