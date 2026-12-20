@@ -1,7 +1,7 @@
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
 import { startFromPhone } from "./launcher";
 import type { QuotaAccount } from "./quota";
@@ -12,7 +12,7 @@ import { agentName, type Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
 import { moveClaude, moveToProvider } from "./spawn";
 import { spentUntil } from "./spent";
-import { exists, respawn, start } from "./tmux";
+import { exists, kill, respawn, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
 // A private tmux server, so these tests never touch the real sessions.
@@ -652,4 +652,111 @@ test.each([
   expect(prompt).toStartWith(provider === "muse" ? "--\n" : "--prompt-interactive=");
   expect(prompt).toContain(transcript);
   expect(prompt).not.toContain("@handoff:");
+});
+
+test("an active scheduled Claude coordinator emits a quota error and creates one Codex successor for lease takeover", async () => {
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const thread = crypto.randomUUID();
+  const name = `claude-${id.replaceAll("-", "").slice(0, 20)}`;
+  const project = join(Bun.env.CLAUDE_CONFIG_DIR as string, "projects", "fixture");
+  mkdirSync(project, { recursive: true });
+  const transcript = join(project, `${id}.jsonl`);
+  writeFileSync(transcript, "");
+  const scheduledBrief = "Scheduled /sweep mods full. Run sweep.py await-start mods --owner owner --hours 10.";
+  const lock = join(root, "thread-writer-locks", `${thread}.lock`);
+  mkdirSync(dirname(lock), { recursive: true });
+  const received = join(root, `scheduled-codex-prompt-${id}`);
+  const envfile = join(root, `scheduled-codex-env-${id}`);
+  const starts = join(root, `scheduled-codex-starts-${id}`);
+  const fake = join(root, `scheduled-codex-${id}`);
+  writeFileSync(
+    fake,
+    [
+      "#!/bin/sh",
+      'lock="$1"; out="$2"; envfile="$3"; starts="$4"; shift 4',
+      'printf "run\\n" >> "$starts"',
+      'printf "%s\\n%s\\n" "$KILN_CONTINUATION" "$KILN_OUTBOX" > "$envfile"',
+      'for arg do prompt="$arg"; done',
+      'printf "%s" "$prompt" > "$out"',
+      'exec 3>"$lock"',
+      "exec sleep 30",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const session: Session = {
+    agent: "claude",
+    id,
+    title: "Scheduled sweep",
+    account: "default",
+    cwd: root,
+    startedAt: now,
+    limited: { resetsAt: now + 60_000, at: now },
+    place: { kind: "kiln", name },
+  };
+  const settings: Settings = {
+    ...defaults,
+    agents: {
+      ...defaults.agents,
+      codex: [fake, lock, received, envfile, starts],
+      claude: [],
+      opencode: [],
+      pi: [],
+      muse: [],
+      agy: [],
+    },
+  };
+  const read = spyOn(quota, "readQuota").mockResolvedValue([
+    { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+  ]);
+  const route = async (agent: string) => {
+    if (agent === "codex") return { env: {} };
+    throw new Error(`every ${agent} account is at its limit`);
+  };
+  let successorPane: string | undefined;
+  try {
+    expect(start(name, root, ["sleep", "30"], "Scheduled Claude")).toBe(true);
+    savedSessions.recordSpawn({
+      agent: "claude",
+      id,
+      cwd: root,
+      title: "Scheduled sweep",
+      pane: name,
+      startedAt: now,
+      brief: scheduledBrief,
+      interactive: true,
+    });
+    const claims = join(root, "scheduled-handoff-claims");
+    const events = await failOverLimited([session], settings, now, claims, route, undefined, () => session.limited?.at);
+    expect(events).toMatchObject([
+      { kind: "handoff-started", agent: "codex", to: "default", child: `codex:${thread}` },
+    ]);
+    expect(events[0]?.kind === "handoff-started" ? events[0].receipt : undefined).toStartWith("@handoff:codex-");
+    // A second watcher sees the same refusal and must not launch another successor.
+    expect(
+      await failOverLimited([session], settings, now, claims, route, undefined, () => session.limited?.at),
+    ).toEqual([]);
+    expect(readFileSync(starts, "utf8").trim().split("\n")).toEqual(["run"]);
+    const [capability, outbox] = readFileSync(envfile, "utf8").split("\n");
+    expect(capability).toMatch(/^[0-9a-f-]+$/);
+    expect(outbox).toBeTruthy();
+    successorPane = basename(outbox as string);
+    const record = savedSessions.spawnRecord(successorPane);
+    expect(record).toMatchObject({
+      agent: "codex",
+      id: thread,
+      pane: successorPane,
+      replacedSessions: `claude:${id}`,
+      handoffReceipt: events[0]?.kind === "handoff-started" ? events[0].receipt : undefined,
+    });
+    expect(record?.brief).toContain(scheduledBrief);
+    expect(record?.brief).toContain(transcript);
+    expect(exists(successorPane)).toBe(true);
+    expect(savedSessions.codexReplacedSessions(thread, capability as string)).toEqual([`claude:${id}`]);
+    expect(readFileSync(received, "utf8")).toContain("Acknowledge the outstanding scope");
+  } finally {
+    read.mockRestore();
+    if (successorPane) kill(successorPane);
+    kill(name);
+  }
 });
