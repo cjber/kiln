@@ -4,7 +4,7 @@
  * launch fails instead of being bypassed.
  */
 export type CodexStartupBlocker = {
-  kind: "workspace-trust" | "hooks" | "daemon";
+  kind: "workspace-trust" | "hooks" | "daemon" | "daemon-conflict";
   reason: string;
 };
 
@@ -29,10 +29,14 @@ export function codexStartupBlocker(text: string): CodexStartupBlocker | undefin
       kind: "hooks",
       reason: "Codex is waiting at the hook review prompt; review its hooks in a Codex terminal before retrying",
     };
+  if (screen.includes("another codex process is using its local data"))
+    return {
+      kind: "daemon-conflict",
+      reason: "another Codex process is using its local data; close that Codex process before retrying",
+    };
   if (
     screen.includes("background server has incompatible feature settings") ||
     screen.includes("restart cannot resolve this compatibility check") ||
-    screen.includes("another codex process is using its local data") ||
     (screen.includes("run without daemon this time") && screen.includes("restart with these settings"))
   )
     return {

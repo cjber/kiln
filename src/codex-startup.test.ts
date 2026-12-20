@@ -28,8 +28,8 @@ test("only Codex's own startup prompts are blockers", () => {
     reason: "Codex is waiting at the daemon compatibility prompt; choose how to restart its background server",
   });
   expect(codexStartupBlocker("Codex couldn't start because another Codex process is using its local data.")).toEqual({
-    kind: "daemon",
-    reason: "Codex is waiting at the daemon compatibility prompt; choose how to restart its background server",
+    kind: "daemon-conflict",
+    reason: "another Codex process is using its local data; close that Codex process before retrying",
   });
   expect(codexStartupBlocker("Working on the task\nTrust is important\nHooks ran 3 commands")).toBeUndefined();
 });
