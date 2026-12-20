@@ -103,7 +103,7 @@ function detectedLimit(session: Session, now: number, settings: Settings): Limit
   if (!session.id) return undefined;
   if (session.agent === "muse") {
     const hit = museLimit(session.id);
-    const at = hit?.observedAt ?? session.lastActiveAt ?? session.startedAt;
+    const at = Math.trunc(hit?.observedAt ?? session.lastActiveAt ?? session.startedAt);
     if (!hit || at < session.startedAt) return undefined;
     return {
       at,
@@ -113,7 +113,7 @@ function detectedLimit(session: Session, now: number, settings: Settings): Limit
   }
   if (session.agent === "opencode") {
     const hit = opencodeLimit(session.id, session.startedAt, session.account, settings.accounts);
-    const at = hit?.observedAt ?? session.lastActiveAt ?? session.startedAt;
+    const at = Math.trunc(hit?.observedAt ?? session.lastActiveAt ?? session.startedAt);
     if (!hit || at < session.startedAt) return undefined;
     return {
       at,
@@ -123,18 +123,19 @@ function detectedLimit(session: Session, now: number, settings: Settings): Limit
   }
   if (session.agent === "codex") {
     const hit = codexSessionLimit(session.id, session.startedAt, session.account, settings.accounts);
-    if (!hit?.observedAt || hit.observedAt < session.startedAt) return undefined;
+    if (hit?.observedAt === undefined || Math.trunc(hit.observedAt) < session.startedAt) return undefined;
     return {
-      at: hit.observedAt,
+      at: Math.trunc(hit.observedAt),
       ...(hit.resetsAt !== undefined ? { resetsAt: hit.resetsAt } : {}),
+      ...(hit.quotaWindow !== undefined ? { quotaWindow: hit.quotaWindow } : {}),
       limit: hit.limit ?? { kind: "account", label: "usage limit" },
     };
   }
   if (session.agent === "pi") {
     const hit = piSessionLimit(session.id, session.startedAt, session.account, settings.accounts);
-    if (!hit?.observedAt || hit.observedAt < session.startedAt) return undefined;
+    if (hit?.observedAt === undefined || Math.trunc(hit.observedAt) < session.startedAt) return undefined;
     return {
-      at: hit.observedAt,
+      at: Math.trunc(hit.observedAt),
       ...(hit.resetsAt !== undefined ? { resetsAt: hit.resetsAt } : {}),
       limit: hit.limit ?? { kind: "account", label: "usage limit" },
     };
@@ -144,7 +145,7 @@ function detectedLimit(session: Session, now: number, settings: Settings): Limit
     const hit = agyLimit(paneOutput(session.place.name), now);
     if (!hit) return undefined;
     return {
-      at: Math.max(session.startedAt, session.lastActiveAt ?? session.startedAt),
+      at: Math.trunc(Math.max(session.startedAt, session.lastActiveAt ?? session.startedAt)),
       ...(hit.resetsAt !== undefined ? { resetsAt: hit.resetsAt } : {}),
       limit: { kind: "account", label: "usage limit" },
     };
@@ -183,38 +184,51 @@ export async function failOverLimited(
   try {
     for (const session of sessions) {
       const { id, place } = session;
-      if (!id || !/^[A-Za-z0-9-]+$/.test(id)) continue;
+      if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) continue;
       if (place.kind !== "kiln" || headlessSpawn(place.name)) continue;
       if (session.agent === "claude" && session.account === undefined) continue;
       if (!session.limited && session.activity === "working") continue;
       const account = session.account ?? defaultAccount;
+      const fromProvider = session.limited === undefined;
       const limited = session.limited ?? detectedLimit(session, now, settings);
       if (!limited) continue;
+      const at = Math.trunc(limited.at);
       // A refusal from before this process started was another run's, perhaps on another account: the conversation
       // has since been resumed and has not written a record yet.
-      if (limited.at < session.startedAt) continue;
+      if (at < session.startedAt) continue;
       const claimId = session.agent === "claude" ? id : `${session.agent}-${id}`;
+      if (existsSync(join(dir, `${claimId}.${at}.moved`))) continue;
       // A wrap-up note names no reset time. The first one the usage gives is kept, so a note that nothing took back
       // ends with that window instead of applying again to a later one.
-      let resetsAt = limited.resetsAt ?? seenReset(dir, claimId, limited.at);
+      let resetsAt = seenReset(dir, claimId, at) ?? limited.resetsAt;
       if (resetsAt === undefined)
-        resetsAt = await limitedUntil(session.agent, account, settings, now, limited.at, limited.quotaWindow);
+        resetsAt = await limitedUntil(session.agent, account, settings, now, at, limited.quotaWindow);
       if (resetsAt !== undefined && resetsAt <= now) continue;
       // A Claude wrap-up with neither a reset nor an explicit refusal cannot be moved yet.
       if (resetsAt === undefined && session.agent === "claude") continue;
-      const first = claim(dir, claimId, limited.at, "seen", Number.isFinite(resetsAt) ? String(resetsAt) : "");
+      if (resetsAt === undefined && session.agent !== "claude") {
+        // A usage read that now shows allowance means the provider already recovered; Pi reports no numbers.
+        const quota = await readQuota(now, settings.accounts, settings.agents?.agy).catch(() => undefined);
+        const found = quota?.find(
+          (candidate) => candidate.agent === session.agent && (candidate.name ?? defaultAccount) === account,
+        );
+        if (found && found.windows.length > 0) {
+          const full = found.windows.some(
+            (window) =>
+              window.percent >= 100 &&
+              (window.resetsAt === undefined || window.resetsAt > now) &&
+              (limited.quotaWindow === undefined || window.label === limited.quotaWindow),
+          );
+          if (!full && startLimitedUntil(found, now) === undefined) continue;
+        }
+      }
+      const first = claim(dir, claimId, at, "seen", Number.isFinite(resetsAt) ? String(resetsAt) : "");
       if (first) {
         // A limit that only refuses one model leaves the account's other models working, so it does not spend it.
         // A full window with no reset time is already read as spent, and there is no time to record.
         if (spendsAccount(limited.limit) && resetsAt !== undefined && Number.isFinite(resetsAt)) {
-          const window = limited.limit?.window;
-          recordSpent(
-            session.agent,
-            account,
-            resetsAt,
-            undefined,
-            window ? { observedAt: limited.at, window } : undefined,
-          );
+          const window = limited.quotaWindow ?? limited.limit?.window;
+          recordSpent(session.agent, account, resetsAt, undefined, window ? { observedAt: at, window } : undefined);
         }
         forgetReads();
       }
@@ -230,21 +244,31 @@ export async function failOverLimited(
       }
       let next: Awaited<ReturnType<typeof routeAfterLimit>>;
       try {
-        next = await routeAfterLimit(session.agent, settings, { skip: [account], now, cwd: session.cwd }, route);
+        next = await routeAfterLimit(
+          session.agent,
+          settings,
+          {
+            skip: [account],
+            now,
+            cwd: session.cwd,
+            ...(resetsAt === undefined && session.agent !== "claude" ? { sameProvider: false } : {}),
+          },
+          route,
+        );
       } catch (error) {
         if (first) events.push({ kind: "stuck", session, reason: error instanceof Error ? error.message : "" });
         continue;
       }
-      if (!claim(dir, claimId, limited.at, "moved")) continue;
+      if (!claim(dir, claimId, at, "moved")) continue;
       // The listing can be seconds old, and a prompt typed since has put the conversation to work again. A wrapped-up
       // run still answers, so a restart must also wait for any background shell, agent or workflow it runs.
       const busy =
         limited.resetsAt === undefined &&
         session.agent === "claude" &&
         !(session.pid !== undefined && quiet(session.pid));
-      const changed = session.agent === "claude" ? refusedAt(id) !== limited.at : session.activity === "working";
+      const changed = session.agent === "claude" ? refusedAt(id) !== at : session.activity === "working";
       if (busy || changed) {
-        rmSync(join(dir, `${claimId}.${limited.at}.moved`), { force: true });
+        rmSync(join(dir, `${claimId}.${at}.moved`), { force: true });
         continue;
       }
       // A folder kiln never trusts for Claude, such as the home directory, cannot be restarted unattended.
@@ -256,7 +280,11 @@ export async function failOverLimited(
             { cwd: session.cwd, now },
             async (candidate) => {
               next = candidate;
-              const stale = session.agent === "claude" ? refusedAt(id) !== limited.at : session.activity === "working";
+              const stale =
+                session.agent === "claude"
+                  ? refusedAt(id) !== at
+                  : session.activity === "working" ||
+                    (fromProvider && detectedLimit(session, now, settings)?.at !== at);
               if (stale) return undefined;
               return moveProvider(
                 candidate.agent,
@@ -267,6 +295,7 @@ export async function failOverLimited(
                 settings,
                 session.agent,
                 session.title,
+                account,
               );
             },
             route,
@@ -281,8 +310,8 @@ export async function failOverLimited(
       else if (moved) events.push({ kind: "moved", session, to });
       else {
         // A restart that failed is tried again on the next call, and reported once.
-        rmSync(join(dir, `${claimId}.${limited.at}.moved`), { force: true });
-        if (claim(dir, claimId, limited.at, "failed")) events.push({ kind: "failed", session, to, agent: next.agent });
+        rmSync(join(dir, `${claimId}.${at}.moved`), { force: true });
+        if (claim(dir, claimId, at, "failed")) events.push({ kind: "failed", session, to, agent: next.agent });
       }
     }
   } finally {

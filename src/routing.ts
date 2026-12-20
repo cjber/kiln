@@ -61,6 +61,10 @@ function routeFor(account: QuotaAccount, configured: readonly Account[]): Route 
 
 /** How a signed-out account is signed in again: kiln's own login for a configured one, the agent's for its default. */
 export function signIn(account: Pick<QuotaAccount, "agent" | "name">): string {
+  if (account.agent === "pi")
+    return account.name === undefined || account.name === defaultAccount
+      ? "sign in with pi auth login <provider>"
+      : `run kiln login pi ${account.name} <provider>`;
   return account.name === undefined || account.name === defaultAccount
     ? `sign in with ${account.agent} auth login`
     : `run kiln login ${account.agent} ${account.name}`;
@@ -140,8 +144,6 @@ export async function routeNew(
   } = {},
 ): Promise<Route> {
   const { skip = [], now = Date.now() } = options;
-  if (agent === "pi" && options.requested === undefined && !settings.accounts.some((account) => account.agent === "pi"))
-    return { env: {} };
   const pin = options.requested === undefined ? pinFor(settings, agent, options.cwd) : undefined;
   if (pin && skip.includes(pin.account))
     throw new Error(`${pin.dir} is pinned to ${agent} account ${pin.account}, which is at its limit`);
@@ -202,7 +204,7 @@ export const isAgentChoice = (value: string): value is AgentChoice =>
 export const autoChain: readonly Agent[] = ["claude", "codex", "agy", "muse", "opencode", "pi"];
 
 /** Every provider a failed start or exhausted account may move to when no explicit list is given. */
-export const fallbackAgents: readonly Agent[] = autoChain.filter((agent) => agent !== "claude");
+export const fallbackAgents: readonly Agent[] = autoChain;
 
 function agyHasGroup(account: QuotaAccount): boolean {
   return (
@@ -363,11 +365,19 @@ export async function routeForStart(
 export async function routeAfterLimit(
   agent: Agent,
   settings: ProviderSettings,
-  options: { skip: readonly string[]; now: number; cwd: string; fallbacks?: readonly Agent[] },
+  options: {
+    skip: readonly string[];
+    now: number;
+    cwd: string;
+    fallbacks?: readonly Agent[];
+    /** A refusal with no reset time must not bounce between accounts of the same provider. */
+    sameProvider?: boolean;
+  },
   route = routeNew,
 ): Promise<Selection> {
   const pinned = pinFor(settings, agent, options.cwd);
   try {
+    if (options.sameProvider === false) throw new Error(`no other ${agent} account is available`);
     const next = await route(agent, settings, options);
     if (!options.skip.includes(next.name ?? defaultAccount)) return { agent, route: next };
     throw new Error(`no other ${agent} account is available`);

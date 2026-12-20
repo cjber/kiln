@@ -8,6 +8,7 @@ import { type Account, accountDisabled, pinFor } from "./accounts";
 import type { QuotaAccount } from "./quota";
 import * as quota from "./quota";
 import { chooseRoute, routeAfterLimit, routed, routeForStart, routeNew, withProviderFallback } from "./routing";
+import { defaults } from "./settings";
 
 const now = Date.parse("2026-11-19T23:15:00Z");
 const later = now + 3_600_000;
@@ -268,6 +269,35 @@ describe("automatic provider routing", () => {
         throw new Error("sign-in required");
       }),
     ).rejects.toThrow("sign-in required");
+  });
+
+  test("a refused Codex session can fall back to Claude when Claude has allowance", async () => {
+    const read = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "claude", windows: [{ label: "5h", percent: 10 }], source: "claude-usage" },
+      { agent: "codex", windows: [{ label: "wk", percent: 100 }], source: "codex-daemon" },
+    ]);
+    try {
+      expect(await routeAfterLimit("codex", settings, { cwd: "/work", now, skip: ["default"] })).toEqual({
+        agent: "claude",
+        route: { env: {} },
+      });
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test("a disabled or spent default Pi account is not started", async () => {
+    const read = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "pi", windows: [], source: "none", spentUntil: later },
+    ]);
+    try {
+      await expect(routeNew("pi", { ...defaults, defaultsOff: ["pi"] }, { now })).rejects.toThrow(
+        "every pi account is disabled",
+      );
+      await expect(routeNew("pi", defaults, { now })).rejects.toThrow("every pi account is at its limit");
+    } finally {
+      read.mockRestore();
+    }
   });
 
   test("automatic agy needs available quota for the Gemini model it would launch", async () => {

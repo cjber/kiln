@@ -23,6 +23,13 @@ function piAgentHome(account: string | undefined, accounts: readonly Account[]):
   return configuredHome("pi", account, accounts) ?? piHome();
 }
 
+function windowLabel(minutes: unknown): string | undefined {
+  if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0) return undefined;
+  if (minutes % 10080 === 0) return minutes === 10080 ? "wk" : `${minutes / 10080}wk`;
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+}
+
 const opencodeQuotaTypes = new Set(["provider.go-limit", "provider.free-limit", "provider.quota"]);
 
 /** The newest OpenCode assistant error for `id` that is a quota refusal, when it is this run's. */
@@ -123,12 +130,18 @@ export function codexSessionLimit(
     return undefined;
   }
   const lines = text.split("\n");
-  for (let index = lines.length - 1; index >= 0; index--) {
-    const line = lines[index];
-    if (!line?.includes('"rate_limits"')) continue;
+  let pending: LimitHit | undefined;
+  for (const line of lines) {
+    if (line.includes('"task_complete"') || line.includes('"turn_aborted"')) {
+      pending = undefined;
+      continue;
+    }
+    if (!line.includes('"rate_limits"')) continue;
     let event: {
       timestamp?: unknown;
+      type?: unknown;
       payload?: {
+        type?: unknown;
         rate_limits?: {
           limit_id?: unknown;
           primary?: { used_percent?: unknown; resets_at?: unknown; window_minutes?: unknown } | null;
@@ -143,11 +156,15 @@ export function codexSessionLimit(
     } catch {
       continue;
     }
+    if (event.type === "event_msg" && event.payload?.type === "task_complete") {
+      pending = undefined;
+      continue;
+    }
     const limits = (event.payload?.rate_limits ?? event.payload?.info?.rate_limits) as
       | {
           limit_id?: unknown;
-          primary?: { used_percent?: unknown; resets_at?: unknown } | null;
-          secondary?: { used_percent?: unknown; resets_at?: unknown } | null;
+          primary?: { used_percent?: unknown; resets_at?: unknown; window_minutes?: unknown } | null;
+          secondary?: { used_percent?: unknown; resets_at?: unknown; window_minutes?: unknown } | null;
         }
       | null
       | undefined;
@@ -155,20 +172,21 @@ export function codexSessionLimit(
     if (limits.limit_id !== undefined && limits.limit_id !== "codex") continue;
     const at = typeof event.timestamp === "string" ? Date.parse(event.timestamp) : NaN;
     if (!Number.isFinite(at) || at < startedAt) continue;
+    pending = undefined;
     for (const window of [limits.primary, limits.secondary]) {
       if (!window || typeof window.used_percent !== "number" || window.used_percent < 100) continue;
       const resetsAt =
         typeof window.resets_at === "number" && Number.isFinite(window.resets_at) ? window.resets_at * 1000 : undefined;
-      return {
+      pending = {
         resetsAt,
         observedAt: at,
+        ...(windowLabel(window.window_minutes) ? { quotaWindow: windowLabel(window.window_minutes) } : {}),
         limit: { kind: "account", label: "Codex usage limit" },
       };
+      break;
     }
-    // This newer rollout reading supersedes every older one, even when it reports allowance left.
-    return undefined;
   }
-  return undefined;
+  return pending;
 }
 
 /** A Pi transcript's final provider refusal, when the provider reported a quota limit rather than a transient error. */

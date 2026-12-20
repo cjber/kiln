@@ -917,12 +917,14 @@ export async function listNativeSessions({
       ? { ...session, paused: true, activity: undefined, turnEnded: undefined }
       : session,
   );
+  // Name accounts from each process before saving rows, so a stopped session resumes in the account it ran on.
+  const accounted = withAccounts(listed);
   let stopped: Session[] = [];
   let problem = "";
   try {
     const server = owned?.[0]?.server;
     stopped = restartStopped(
-      listed,
+      accounted,
       owned && new Set(owned.map((pane) => pane.name)),
       undefined,
       server === undefined ? undefined : { server, paneIds: paneOf },
@@ -930,7 +932,7 @@ export async function listNativeSessions({
   } catch (error) {
     problem = `Stopped sessions unavailable: ${error instanceof Error ? error.message : String(error)}`;
   }
-  const found = withAccounts(attachParents([...listed, ...stopped]));
+  const found = attachParents([...accounted, ...stopped]);
   rememberParents(found);
   const missing = claude.kept ? { reason: "claude agents failed or timed out", agent: "claude" as const } : undefined;
   return { sessions: await closeFinishedChildren(found), problem, missing };

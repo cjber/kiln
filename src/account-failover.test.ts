@@ -133,7 +133,7 @@ test("a session no account can take is reported once and left in its pane", asyn
   };
   const settings: Settings = {
     ...defaults,
-    agents: { ...defaults.agents, codex: [process.execPath], muse: [], opencode: [], agy: [] },
+    agents: { ...defaults.agents, codex: [process.execPath], agy: [], muse: [], opencode: [], pi: [] },
     accounts: [{ agent: "claude", name: "two", home: join(root, "two") }],
   };
   const full = async (agent: string): Promise<never> => {
@@ -147,7 +147,7 @@ test("a session no account can take is reported once and left in its pane", asyn
   const dir = join(root, "stuck-claims");
   const events = await failOverLimited([session], settings, now, dir, full, move, () => now);
   expect(events.map(failoverNotice)).toEqual([
-    "stuck reached its usage limit: every claude account is at its limit. codex fallback unavailable: every codex account is at its limit. pi fallback unavailable: every pi account is at its limit",
+    "stuck reached its usage limit: every claude account is at its limit. codex fallback unavailable: every codex account is at its limit",
   ]);
   expect(await failOverLimited([session], settings, now, dir, full, move, () => now)).toEqual([]);
   // An account that opens later takes it on the next look.

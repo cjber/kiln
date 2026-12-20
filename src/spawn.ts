@@ -265,8 +265,8 @@ export async function spawnRemoteAgent(
   const allowed: readonly Agent[] =
     options.agent === "auto"
       ? autoChain
-      : options.agent === "claude" && !options.resume && options.account === undefined
-        ? [options.agent, ...fallbackAgents]
+      : !options.resume && options.account === undefined
+        ? [options.agent, ...fallbackAgents.filter((agent) => agent !== options.agent)]
         : [options.agent];
   if (
     typeof name !== "string" ||
@@ -1107,6 +1107,8 @@ async function startSpawn(
       ? [
           ...command,
           ...(agent === "codex" ? writable.flatMap((directory) => ["--add-dir", directory]) : []),
+          ...(options.model ? ["--model", options.model] : []),
+          ...effortFlags(agent, options.effort),
           ...promptArguments(agent, options.prompt),
         ]
       : headlessCommand(
@@ -1529,11 +1531,16 @@ function handoffBrief(
   cwd: string,
   prompt?: string,
   sourceTitle?: string,
+  sourceAccount?: string,
+  settings?: Settings,
 ) {
+  const configured = settings?.accounts.find(
+    (account) => account.agent === sourceAgent && account.name === (sourceAccount ?? defaultAccount),
+  );
   const transcript =
     sourceAgent === "claude"
       ? findClaudeTranscript(id, cwd)
-      : transcriptFile({ agent: sourceAgent, id, cwd, startedAt: 0, place: { kind: "saved" } })?.path;
+      : transcriptFile({ agent: sourceAgent, id, cwd, startedAt: 0, place: { kind: "saved" } }, configured?.home)?.path;
   if (sourceAgent === "claude" && !prompt && !transcript) return undefined;
   const receipt = agent === "codex" ? `@handoff:codex-${crypto.randomUUID()}` : undefined;
   const source = sourceAgent === "claude" ? "Claude" : agentName(sourceAgent);
@@ -1567,10 +1574,11 @@ export async function moveToProvider(
   settings: Settings,
   sourceAgent: Agent = "claude",
   sourceTitle?: string,
+  sourceAccount?: string,
 ): Promise<{ child: string; receipt?: string } | undefined> {
   if (!exists(name) || ended(name)) return undefined;
   const record = spawnRecord(name);
-  const handoff = handoffBrief(agent, sourceAgent, id, cwd, record?.brief, sourceTitle);
+  const handoff = handoffBrief(agent, sourceAgent, id, cwd, record?.brief, sourceTitle, sourceAccount, settings);
   if (!handoff) return undefined;
   const launch = await startSpawn(
     {
@@ -1682,7 +1690,7 @@ async function restartOnNextAccount(
         : undefined;
       const prompt = promptFor(resume !== undefined);
       const handoff = switched
-        ? handoffBrief(agent, record.agent, record.id, record.cwd, prompt, record.title)
+        ? handoffBrief(agent, record.agent, record.id, record.cwd, prompt, record.title, record.account, settings)
         : undefined;
       const receipt = handoff?.receipt ?? record.handoffReceipt;
       const launch = await startSpawn(
@@ -1783,13 +1791,9 @@ async function failOver(
   const quota = await readQuota(now, settings.accounts, settings.agents.agy).catch(() => []);
   const hit = detectLimit(record, now, quota, output, settings.accounts);
   if (!hit) return;
-  if (
-    record.agent === "claude" &&
-    record.interactive &&
-    hit.observedAt !== undefined &&
-    claimedLiveFailover(record.id, hit.observedAt)
-  )
-    return;
+  if (hit.observedAt !== undefined) hit.observedAt = Math.trunc(hit.observedAt);
+  const claimId = record.agent === "claude" ? record.id : `${record.agent}-${record.id}`;
+  if (record.interactive && hit.observedAt !== undefined && claimedLiveFailover(claimId, hit.observedAt)) return;
   // A limit that refuses one model leaves the rest of the account working, so only a whole-account limit spends it.
   if (hit.resetsAt !== undefined && spendsAccount(hit.limit)) {
     const window = hit.quotaWindow ?? hit.limit?.window;

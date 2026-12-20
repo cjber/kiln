@@ -41,7 +41,15 @@ class ScreenshotActivity : ComponentActivity() {
                     NewSessionSheet(
                         StartOptions(
                             listOf("/home/demo/code/atlas", "/home/demo/code/kiln"),
-                            listOf(Agent.AUTO, Agent.CLAUDE, Agent.CODEX, Agent.OPENCODE),
+                            listOf(
+                                Agent.AUTO,
+                                Agent.CLAUDE,
+                                Agent.CODEX,
+                                Agent.OPENCODE,
+                                Agent.PI,
+                                Agent.MUSE,
+                                Agent.AGY,
+                            ),
                             listOf(
                                 AccountOption(Agent.CLAUDE, "home", "ok"),
                                 AccountOption(Agent.CLAUDE, "work", "spent"),

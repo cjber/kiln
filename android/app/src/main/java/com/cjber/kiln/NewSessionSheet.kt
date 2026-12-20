@@ -77,7 +77,10 @@ fun NewSessionSheet(
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
                 return@Column
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 options.agents.forEach { value ->
                     FilterChip(
                         selected = chosen == value,

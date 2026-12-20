@@ -15,6 +15,7 @@ describe("limit detection", () => {
   test("a recorded Muse session that failed on tier_limit/429 is a limit, with the reset time from its one sentence", () => {
     const hit = museLimit("01a1f627-f68d-7ff2-8ba1-80af5b6151af", join(fixtures, "muse"));
     expect(hit?.resetsAt).toBe(Date.parse("2026-11-23T00:00:00Z"));
+    expect(Number.isInteger(hit?.observedAt)).toBe(true);
     expect(museLimit("00000000-0000-0000-0000-000000000000", join(fixtures, "muse"))).toBeUndefined();
   });
 
@@ -190,24 +191,34 @@ describe("limit detection", () => {
       const dir = join(root, "sessions", "2026", "12", "01");
       mkdirSync(dir, { recursive: true });
       const resetsAt = now + 3_600_000;
-      writeFileSync(
-        join(dir, "rollout-2026-12-01T00-00-00-codex-limit-id.jsonl"),
-        JSON.stringify({
-          timestamp: new Date(now - 500).toISOString(),
-          payload: {
-            rate_limits: {
-              primary: { used_percent: 100, resets_at: resetsAt / 1000 },
-              secondary: null,
-            },
+      const log = join(dir, "rollout-2026-12-01T00-00-00-codex-limit-id.jsonl");
+      const reading = JSON.stringify({
+        timestamp: new Date(now - 500).toISOString(),
+        payload: {
+          rate_limits: {
+            primary: { used_percent: 100, resets_at: resetsAt / 1000, window_minutes: 10080 },
+            secondary: null,
           },
-        }),
-      );
+        },
+      });
+      writeFileSync(log, reading);
       const accounts = [{ agent: "codex" as const, name: "work", home: root }];
       expect(codexSessionLimit("codex-limit-id", now - 1000, "work", accounts)).toEqual({
         resetsAt,
         observedAt: now - 500,
+        quotaWindow: "wk",
         limit: { kind: "account", label: "Codex usage limit" },
       });
+      // A newer task_complete supersedes the full reading, so the completed task is not treated as refused.
+      writeFileSync(
+        log,
+        `${reading}\n${JSON.stringify({
+          timestamp: new Date(now - 100).toISOString(),
+          type: "event_msg",
+          payload: { type: "task_complete" },
+        })}\n`,
+      );
+      expect(codexSessionLimit("codex-limit-id", now - 1000, "work", accounts)).toBeUndefined();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

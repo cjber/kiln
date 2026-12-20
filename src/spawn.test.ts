@@ -55,7 +55,13 @@ import { killServer } from "./tmux-server";
 // A private tmux server, so these tests never touch the real sessions.
 Bun.env.KILN_TMUX_SERVER = `kiln-spawn-${process.pid}`;
 const paneDir = mkdtempSync(join(tmpdir(), "kiln-spawn-pane-"));
+const realWhich = Bun.which;
+// Never let a fallback in these tests resolve a real provider binary and start live work outside the fixture.
+const testWhich = spyOn(Bun, "which").mockImplementation((command, options) =>
+  ["claude", "codex", "opencode", "pi", "muse", "agy"].includes(command) ? null : realWhich(command, options),
+);
 afterAll(() => {
+  testWhich.mockRestore();
   killServer(`kiln-spawn-${process.pid}`);
   rmSync(paneDir, { recursive: true, force: true });
 });
