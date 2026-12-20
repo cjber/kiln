@@ -476,7 +476,10 @@ const dataHome = () => process.env.XDG_DATA_HOME || join(homedir(), ".local", "s
 export const opencodeDatabase = () => join(dataHome(), "opencode", "opencode.db");
 
 /** The JSONL transcript a local Claude, Codex or Pi session writes, or undefined when it has none kiln can find. */
-export function transcriptFile(session: Session): { path: string; agent: "claude" | "codex" | "pi" } | undefined {
+export function transcriptFile(
+  session: Session,
+  home?: string,
+): { path: string; agent: "claude" | "codex" | "pi" } | undefined {
   const id = session.id;
   if (!id || session.remote || session.place.kind === "cloud") return undefined;
   // An id becomes part of a glob, so only the characters provider ids use are accepted.
@@ -488,14 +491,14 @@ export function transcriptFile(session: Session): { path: string; agent: "claude
       break;
     case "codex":
       path = sessionFile(
-        join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions"),
+        join(home ?? process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions"),
         // The timestamp before the id has a fixed width, so a suffix of a longer id cannot match.
         `*/*/*/rollout-????-??-??T??-??-??-${id}.jsonl`,
       );
       break;
     case "pi":
       path = sessionFile(
-        join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions"),
+        join(home ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions"),
         `*/*_${id}.jsonl`,
       );
       break;

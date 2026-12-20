@@ -248,8 +248,8 @@ export function reconcile(
       goneAt: undefined,
       pane: recorded?.pane,
       runBound: recorded?.runBound,
-      // What its spawn recorded for a restart on another account, which no listing carries.
-      account: recorded?.account,
+      // What its spawn recorded for a restart on another account, or what this run's environment names.
+      account: session.account ?? recorded?.account,
       brief: recorded?.brief,
       handoffReceipt: recorded?.handoffReceipt,
       replacedSessions: continuation?.replacedSessions,
@@ -320,6 +320,7 @@ export function reconcile(
         lastActiveAt: item.lastActiveAt,
         lifecycle: "stopped" as const,
         branch: gitBranch(item.cwd),
+        ...(item.account === undefined ? {} : { account: item.account }),
         place: { kind: "saved" as const },
       })),
   };

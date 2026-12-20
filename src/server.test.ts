@@ -567,6 +567,36 @@ test("phone writes pass the gate only when on, for an offered directory, an enab
   }
 });
 
+test("phone start offers auto for any enabled provider, even without Claude or Codex", async () => {
+  const { pairing } = fixture();
+  const paired = pairing.exchange(pairing.invite(), "Pixel");
+  if (!paired) throw new Error("pairing failed");
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    idleInterval: 60_000,
+    settings: () => ({
+      ...defaults,
+      phoneWrite: true,
+      agents: { ...defaults.agents, claude: [], codex: [] },
+    }),
+    quota: async () => [],
+    discover: async () => ({ sessions: [], problem: "", stale: false }),
+  });
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.port}/v1/directories`, {
+      headers: { Authorization: `Bearer ${paired.token}` },
+    });
+    const body = (await response.json()) as { agents: string[] };
+    expect(body.agents).toEqual(["auto", "opencode", "pi", "muse", "agy"]);
+  } finally {
+    server.stop();
+    pairing.close();
+  }
+});
+
 test("a phone resumes a stopped session only with writes on, and hears why one did not start", async () => {
   const { directory, pairing } = fixture();
   const project = mkdtempSync(join(directory, "project-"));

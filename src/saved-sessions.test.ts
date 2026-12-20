@@ -66,6 +66,13 @@ test("a session saved in an earlier boot comes back stopped, until it is running
   expect(resumed.saved).toMatchObject([{ id: "a", boot: "boot-2", pid: 20 }]);
 });
 
+test("a stopped session keeps the account its running process was on", () => {
+  const { saved } = reconcile([], [{ ...running, agent: "codex", account: "work" }], "boot-1", 0, dead, unknown);
+  expect(saved).toMatchObject([{ agent: "codex", account: "work" }]);
+  const restarted = reconcile(saved, [], "boot-2", 0, dead, unknown);
+  expect(restarted.stopped).toMatchObject([{ agent: "codex", account: "work", lifecycle: "stopped" }]);
+});
+
 test("a spawned session seen running keeps what its spawn recorded for a restart on another account", () => {
   const { saved } = reconcile([], [running], "boot-1", 0, dead, unknown);
   const recorded = saved.map((item) => ({

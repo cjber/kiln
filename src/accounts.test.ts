@@ -11,11 +11,14 @@ test("each agent's account is the variable its own CLI reads", () => {
   expect(accountEnv({ agent: "codex", name: "a", home: "/h" })).toEqual({ CODEX_HOME: "/h" });
   expect(accountEnv({ agent: "muse", name: "a", home: "/h" })).toEqual({ XDG_CONFIG_HOME: "/h" });
   expect(accountEnv({ agent: "opencode", name: "a", home: "/h" })).toEqual({ XDG_DATA_HOME: "/h" });
+  expect(accountEnv({ agent: "pi", name: "a", home: "/h" })).toEqual({ PI_CODING_AGENT_DIR: "/h" });
 });
 
 test("login runs the native login after the configured command", () => {
   expect(loginCommand("codex", defaults)).toEqual(["codex", "login"]);
   expect(loginCommand("opencode", defaults)).toEqual(["opencode", "auth", "login"]);
+  expect(loginCommand("pi", defaults, ["anthropic"])).toEqual(["pi", "auth", "login", "anthropic"]);
+  expect(() => loginCommand("pi", defaults)).toThrow("usage: kiln login pi <name> <provider>");
   expect(
     loginCommand("claude", { ...defaults, agents: { ...defaults.agents, claude: ["claude", "--chrome"] } }),
   ).toEqual(["claude", "auth", "login"]);
@@ -115,6 +118,31 @@ test("a Claude home keeps its own MCP needs-auth cache and unlinks a shared one"
     expect(() => lstatSync(join(home, "mcp-needs-auth-cache.json"))).toThrow();
     expect(lstatSync(join(home, "settings.json")).isSymbolicLink()).toBe(true);
   }
+});
+
+test("a Pi home shares settings and sessions, and owns only its auth files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-home-"));
+  const real = join(dir, "agent");
+  mkdirSync(join(real, "skills"), { recursive: true });
+  writeFileSync(join(real, "settings.json"), "{}");
+  writeFileSync(join(real, "auth.json"), "secret");
+  writeFileSync(join(real, "mcp-auth.json"), "secret");
+  const home = join(dir, "account");
+  prepareHome({ agent: "pi", name: "a", home }, real);
+  prepareHome({ agent: "pi", name: "a", home }, real);
+  expect(readlinkSync(join(home, "settings.json"))).toBe(join(real, "settings.json"));
+  expect(readlinkSync(join(home, "skills"))).toBe(join(real, "skills"));
+  expect(readlinkSync(join(home, "sessions"))).toBe(join(real, "sessions"));
+  expect(existsSync(join(home, "sessions"))).toBe(true);
+  expect(() => lstatSync(join(home, "auth.json"))).toThrow();
+  expect(() => lstatSync(join(home, "mcp-auth.json"))).toThrow();
+});
+
+test("a running Pi is named by its agent dir, and an unlisted dir has no name", () => {
+  const accounts = [{ agent: "pi" as const, name: "work", home: "/srv/pi-work" }];
+  expect(accountOf("pi", { PI_CODING_AGENT_DIR: "/srv/pi-work" }, accounts)).toBe("work");
+  expect(accountOf("pi", {}, accounts)).toBe("default");
+  expect(accountOf("pi", { PI_CODING_AGENT_DIR: "/srv/elsewhere" }, accounts)).toBeUndefined();
 });
 
 test("a running Claude is named by its config dir, and one in an unlisted dir has no name", () => {

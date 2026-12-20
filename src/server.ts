@@ -206,10 +206,10 @@ function settingsDiscovery(): () => Promise<Discovered> {
   return () => discover(loadSettings());
 }
 
-/** The agents a phone may start: `auto` first, which the phone's remote control reaches when Claude or Codex is enabled. */
+/** The agents a phone may start: `auto` first, choosing the provider with the most allowance, then each enabled agent. */
 function offeredAgents(current: Settings): AgentChoice[] {
   const enabled = agents.filter((agent) => current.agents[agent].length);
-  return enabled.some((agent) => agent === "claude" || agent === "codex") ? ["auto", ...enabled] : enabled;
+  return enabled.length ? ["auto", ...enabled] : [];
 }
 
 export function startServer({

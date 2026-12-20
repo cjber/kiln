@@ -106,6 +106,7 @@ fun activityColor(activity: Activity): Color =
 
 fun agentColor(agent: Agent): Color =
     when (agent) {
+        Agent.AUTO -> Tui.tealBright
         Agent.CLAUDE -> Tui.orange
         Agent.CODEX -> Tui.teal
         Agent.OPENCODE -> Tui.fgBright
@@ -116,6 +117,7 @@ fun agentColor(agent: Agent): Color =
 
 fun agentName(agent: Agent): String =
     when (agent) {
+        Agent.AUTO -> "Auto"
         Agent.CLAUDE -> "Claude"
         Agent.CODEX -> "Codex"
         Agent.OPENCODE -> "OpenCode"

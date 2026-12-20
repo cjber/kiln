@@ -25,7 +25,14 @@ const museResetSentence = /Subscription quota exhausted\. Your usage window rese
 const logStepBytes = 1 << 20;
 
 /** What reading a Muse session log so far has found, and where to carry on. */
-type LogRead = { inode: number; offset: number; limited: boolean; observedAt?: number; resetsAt?: number };
+type LogRead = {
+  inode: number;
+  offset: number;
+  limited: boolean;
+  quotaTerminal: boolean;
+  observedAt?: number;
+  resetsAt?: number;
+};
 
 /**
  * Read a Muse session log from where `from` stopped to its last complete line, so a log read again costs only what was
@@ -36,7 +43,7 @@ function readLog(path: string, from?: LogRead): LogRead {
   const read: LogRead =
     from && from.inode === info.ino && from.offset <= info.size
       ? { ...from }
-      : { inode: info.ino, offset: 0, limited: false };
+      : { inode: info.ino, offset: 0, limited: false, quotaTerminal: false };
   let buffer = Buffer.alloc(Math.min(logStepBytes, info.size - read.offset));
   const fd = openSync(path, "r");
   try {
@@ -73,16 +80,33 @@ function readLines(read: LogRead, text: string): void {
       const event = JSON.parse(line) as {
         recorded_at?: number;
         payload?: {
-          event?: { details?: { facets?: { error_kind?: string; http_status?: number }[] }; reason?: string };
+          event?: {
+            kind?: string;
+            details?: { facets?: { error_kind?: string; http_status?: number }[] };
+            reason?: string;
+          };
         };
       };
       const body = event.payload?.event;
       if (body?.details?.facets?.some((facet) => facet.error_kind === "tier_limit" && facet.http_status === 429)) {
         read.limited = true;
-        read.observedAt = typeof event.recorded_at === "number" ? event.recorded_at / 1_000 : undefined;
+        read.observedAt =
+          typeof event.recorded_at === "number" ? Math.trunc(event.recorded_at / 1_000) : read.observedAt;
       }
-      const reset = body?.reason ? museResetSentence.exec(body.reason)?.[1] : undefined;
-      if (reset) read.resetsAt = Date.parse(reset);
+      if (body?.kind === "terminal") {
+        const quota =
+          body.details?.facets?.some((facet) => facet.error_kind === "tier_limit" && facet.http_status === 429) ||
+          Boolean(body.reason && museResetSentence.test(body.reason));
+        read.quotaTerminal = quota;
+        if (!quota) {
+          read.limited = false;
+          read.observedAt = undefined;
+          read.resetsAt = undefined;
+        } else if (body.reason) {
+          const reset = museResetSentence.exec(body.reason)?.[1];
+          if (reset) read.resetsAt = Date.parse(reset);
+        }
+      }
     } catch {
       // A malformed line holds no limit.
     }
@@ -90,7 +114,7 @@ function readLines(read: LogRead, text: string): void {
 }
 
 const hitOf = (read: LogRead): LimitHit | undefined =>
-  read.limited
+  read.limited && read.quotaTerminal
     ? {
         resetsAt: read.resetsAt !== undefined && !Number.isNaN(read.resetsAt) ? read.resetsAt : undefined,
         observedAt: read.observedAt,

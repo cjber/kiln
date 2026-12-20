@@ -5,8 +5,8 @@ import { basename, join, resolve } from "node:path";
 import { afterMuseWord } from "./muse";
 import type { Settings } from "./settings";
 
-/** Agents whose subscription accounts kiln keeps as separate config homes. Pi and agy have one. */
-export const accountAgents = ["claude", "codex", "muse", "opencode"] as const;
+/** Agents whose subscription accounts kiln keeps as separate config homes. Agy keeps one Google login in the OS keyring. */
+export const accountAgents = ["claude", "codex", "muse", "opencode", "pi"] as const;
 export type AccountAgent = (typeof accountAgents)[number];
 
 /** One login of an agent: `home` is the config home its native CLI is started with. */
@@ -69,11 +69,16 @@ export function accountEnv(account: Account): Record<string, string> {
       return { XDG_CONFIG_HOME: account.home };
     case "opencode":
       return { XDG_DATA_HOME: account.home };
+    case "pi":
+      return { PI_CODING_AGENT_DIR: account.home };
   }
 }
 
 /** Claude Code's own config dir, which is the `default` Claude account and what every other account shares. */
 export const claudeHome = () => join(homedir(), ".claude");
+
+/** Pi's own agent config dir, which is the `default` Pi account and what every other account shares. */
+export const piHome = () => process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 
 /**
  * What a Claude config dir keeps for its own login: the token, the account it belongs to, and the MCP servers that
@@ -95,6 +100,8 @@ function realRoot(agent: AccountAgent): string {
       return process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
     case "opencode":
       return process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+    case "pi":
+      return piHome();
   }
 }
 
@@ -160,11 +167,22 @@ export function prepareHome(account: Account, root = realRoot(account.agent)): v
         if (entry !== "opencode") link(join(root, entry), join(account.home, entry));
       mkdirSync(join(account.home, "opencode"), { recursive: true, mode: 0o700 });
       return;
+    case "pi": {
+      // Pi's auth and MCP sign-ins belong to one account; the agent directory is otherwise shared, including its
+      // sessions so a conversation can be resumed on another login.
+      const owned = ["auth.json", "mcp-auth.json"];
+      for (const entry of existsSync(root) ? readdirSync(root) : [])
+        if (!owned.includes(entry) && !entry.endsWith(".lock")) link(join(root, entry), join(account.home, entry));
+      mkdirSync(join(root, "sessions"), { recursive: true, mode: 0o700 });
+      if (!existsSync(join(account.home, "sessions")))
+        symlinkSync(join(root, "sessions"), join(account.home, "sessions"));
+      return;
+    }
   }
 }
 
-/** The agent's native login command, after its configured command. */
-export function loginCommand(agent: AccountAgent, settings: Settings): string[] {
+/** The agent's native login command, after its configured command. Pi needs the provider to sign in to. */
+export function loginCommand(agent: AccountAgent, settings: Settings, extra: readonly string[] = []): string[] {
   const command = settings.agents[agent];
   if (!command[0]) throw new Error(`${agent} is hidden in [agents]; give it a command to log in`);
   switch (agent) {
@@ -182,17 +200,22 @@ export function loginCommand(agent: AccountAgent, settings: Settings): string[] 
     }
     case "opencode":
       return [...command, "auth", "login"];
+    case "pi": {
+      if (extra.length !== 1 || !extra[0] || extra[0].startsWith("-"))
+        throw new Error("usage: kiln login pi <name> <provider>");
+      return [...command, "auth", "login", extra[0]];
+    }
   }
 }
 
 /** `kiln login <agent> <name>`: the configured account's home, prepared, with the native login run inside it. */
 export async function runLoginCli(args: readonly string[], settings: Settings): Promise<number> {
   const [agent, name, ...extra] = args;
-  if (!agent || !name || extra.length) throw new Error("usage: kiln login <agent> <name>");
+  if (!agent || !name || (agent !== "pi" && extra.length)) throw new Error("usage: kiln login <agent> <name>");
   if (!isAccountAgent(agent)) throw new Error(`${agent} has no accounts; accounts are for ${accountAgents.join(", ")}`);
   const account = settings.accounts.find((item) => item.agent === agent && item.name === name);
   if (!account) throw new Error(`no [[accounts]] entry for ${agent} "${name}" in kiln's config`);
-  const argv = loginCommand(agent, settings);
+  const argv = loginCommand(agent, settings, extra);
   if (!Bun.which(argv[0] ?? "")) throw new Error(`${argv[0]} is not on PATH`);
   prepareHome(account);
   const child = Bun.spawn(argv, {
@@ -219,9 +242,10 @@ export function accountOf(
   if (!own.length && agent !== "claude") return undefined;
   const variable = agent === "claude" ? "CLAUDE_CONFIG_DIR" : (Object.keys(accountEnv(own[0] as Account))[0] as string);
   const home = environment[variable];
-  const found = own.find((account) => home !== undefined && resolve(expandHome(account.home)) === resolve(home));
+  if (home === undefined) return defaultAccount;
+  const resolved = resolve(expandHome(home));
+  const found = own.find((account) => resolve(expandHome(account.home)) === resolved);
   if (found) return found.name;
-  // Claude's default is one known dir, so a run in some other dir is on a login kiln has no name for.
-  if (agent === "claude" && home && resolve(home) !== claudeHome()) return undefined;
-  return defaultAccount;
+  // An agent's default is one known dir, so a run in some other dir is on a login kiln has no name for.
+  return resolved === resolve(agent === "claude" ? claudeHome() : realRoot(agent)) ? defaultAccount : undefined;
 }

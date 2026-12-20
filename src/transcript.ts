@@ -109,7 +109,12 @@ function persist(path: string, saved: Progress, size: number) {
  * that named none, which refuses the whole account. A conversation told to wrap up carries neither, so its account's
  * usage says when it resets.
  */
-export type Limited = { at: number; resetsAt?: number; limit?: LimitScope };
+export type Limited = {
+  at: number;
+  resetsAt?: number;
+  limit?: LimitScope;
+  quotaWindow?: string;
+};
 
 /**
  * The refusal a transcript record holds, if it is one. Claude Code writes the provider's refusal as an assistant

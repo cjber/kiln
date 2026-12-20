@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { pinFor } from "./accounts";
+import { defaultAccount, pinFor } from "./accounts";
 import { claudeTranscript, findClaudeTranscript } from "./claude-inbox";
 import { archiveCodexThread, CodexArchiveUnconfirmed } from "./codex";
 import { focus } from "./kitty";
@@ -144,7 +144,7 @@ export async function openSession(session: Session, settings: Settings): Promise
       // The row stays until the resumed conversation is seen running, so a resume that fails can be tried again.
       let route: Awaited<ReturnType<typeof resumeRoute>>;
       try {
-        route = await resumeRoute(session.agent, session.cwd, settings);
+        route = await resumeRoute(session.agent, session.cwd, settings, session.account);
       } catch (error) {
         return notice(error instanceof Error ? error.message : "could not choose an account");
       }
@@ -254,8 +254,6 @@ export function agentCommand(
 function sessionName(agent: Agent, resume?: string): string {
   return `${agent}-${resume ? createHash("sha256").update(resume).digest("hex").slice(0, 16) : crypto.randomUUID()}`;
 }
-
-const phoneChain: readonly Agent[] = ["claude", "codex"];
 
 /** Start an agent in a session on kiln's tmux server. A resumed conversation has one session, named after it, that a second open reuses. */
 async function launch(
@@ -375,7 +373,7 @@ export async function resumeStopped(
   let problem = "";
   let route: Awaited<ReturnType<typeof resumeRoute>>;
   try {
-    route = await resumeRoute(session.agent, session.cwd, settings);
+    route = await resumeRoute(session.agent, session.cwd, settings, session.account);
   } catch (error) {
     return failed(error instanceof Error ? error.message : "could not choose an account");
   }
@@ -432,17 +430,26 @@ export function codexReconnectCommand(settings: Settings, threadId: string): str
 /**
  * The account a conversation is resumed on. Claude's accounts share one transcript store, so a conversation carries on
  * on whichever has the most headroom, and on kiln's own when none can be chosen. Another agent's conversation lives in
- * the home it began in, which only its own environment names.
+ * the account home it began in, so that account is asked for when it is configured.
  */
-async function resumeRoute(agent: Agent, cwd: string, settings: Settings): Promise<Pick<Route, "env" | "unset">> {
-  if (agent !== "claude") return { env: {} };
-  try {
-    return await routeNew(agent, settings, { cwd });
-  } catch (error) {
-    // A pinned directory's sessions run on its account or not at all.
-    if (pinFor(settings, agent, cwd)) throw error;
-    return { env: {} };
+async function resumeRoute(
+  agent: Agent,
+  cwd: string,
+  settings: Settings,
+  account?: string,
+): Promise<Pick<Route, "env" | "unset">> {
+  if (agent === "claude") {
+    try {
+      return await routeNew(agent, settings, { cwd });
+    } catch (error) {
+      // A pinned directory's sessions run on its account or not at all.
+      if (pinFor(settings, agent, cwd)) throw error;
+      return { env: {} };
+    }
   }
+  const own = settings.accounts.filter((candidate) => candidate.agent === agent);
+  if (!own.length) return { env: {} };
+  return routeNew(agent, settings, { cwd, requested: account ?? defaultAccount });
 }
 
 /** Start a new conversation on the account selected for this directory. */
@@ -492,14 +499,7 @@ async function startSession(
         ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
         : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
     }
-    // The phone follows a session through remote control, which only Claude and Codex offer.
-    const fallbacks = phone
-      ? agent === "auto"
-        ? phoneChain
-        : ["codex" as const]
-      : agent === "auto"
-        ? autoChain
-        : undefined;
+    const fallbacks = agent === "auto" ? autoChain : undefined;
     const options = { cwd, requested: account, ...(fallbacks ? { fallbacks } : {}) };
     const next = await routeForStart(agent, settings, options);
     const startSelected = (selected: typeof next) =>

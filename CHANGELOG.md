@@ -13,6 +13,10 @@ verbatim.
 - **The phone says when a Claude session cannot take its reply as approval.** A message to a Claude session kiln did not start reaches it as another agent's, so Claude declines to treat "yes" as approval. The app now says so after sending, and suggests resuming the session through kiln.
 - **`kiln msg spawn` warns a headless Codex parent.** A `codex exec` run reads only its brief, so a child it spawns cannot send it a reply; the spawn now says so and suggests a shared file.
 - **Android releases retry a failed build once.** A tag push no longer fails on a transient Gradle plugin download.
+- **`auto` and every fallback pick by usage.** Kiln ranks providers and accounts by the spare allowance of their tightest window, putting providers with no usage numbers last, instead of trying a fixed order. New tasks, resumed sessions, phone starts and headless children move to the provider with the most allowance left when the current account pool is exhausted.
+- **Every provider's interactive session fails over when its limit is hit.** Codex, Muse, OpenCode, Pi and Antigravity sessions now report their provider's structured quota refusal to failover as Claude does, and an interactive successor starts on another account or the best provider. Headless OpenCode exits read their database error and Pi exits their transcript refusal.
+- **Pi has multiple accounts.** `[[accounts]]` accepts `agent = "pi"` with `PI_CODING_AGENT_DIR` homes that share settings and sessions. Sign in with `kiln login pi <name> <provider>`. Antigravity stays single-login because it keeps one Google login in the OS keyring.
+- **Android can start `auto` sessions.** The new-session sheet offers `auto` first like the terminal and web picker, and every provider remains selectable with its accounts.
 
 ## [0.44.1] - 2026-12-17
 

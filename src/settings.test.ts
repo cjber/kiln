@@ -64,7 +64,10 @@ test("[[accounts]] lists extra logins and rejects what kiln cannot honour", () =
   ]);
   expect(defaults.accounts).toEqual([]);
   const bad = (body: string) => () => parseSettings(`[[accounts]]\n${body}`, "config.toml");
-  expect(bad('agent = "pi"\nname = "a"\nhome = "/x"')).toThrow("must be claude, codex, muse or opencode");
+  expect(bad('agent = "agy"\nname = "a"\nhome = "/x"')).toThrow("must be claude, codex, muse, opencode, pi");
+  expect(parseSettings('[[accounts]]\nagent = "pi"\nname = "a"\nhome = "/x"', "config.toml").accounts).toEqual([
+    { agent: "pi", name: "a", home: "/x" },
+  ]);
   expect(bad('agent = "codex"\nname = "default"\nhome = "/x"')).toThrow("takes only disabled = true");
   expect(bad('agent = "codex"\nname = "a b"\nhome = "/x"')).toThrow("accounts.name");
   expect(bad('agent = "codex"\nname = "a"')).toThrow("accounts.home is required");
@@ -91,7 +94,7 @@ test("an account can be turned off, the agent's own included, and a directory pi
   const account = '[[accounts]]\nagent = "claude"\nname = "work"\nhome = "/x"\ndisabled = true\n';
   const bad = (body: string) => () => parseSettings(`${account}[[pins]]\n${body}`, "config.toml");
   expect(bad('dir = "job"\nagent = "claude"\naccount = "default"')).toThrow("pins.dir must be an absolute directory");
-  expect(bad('dir = "/job"\nagent = "pi"\naccount = "default"')).toThrow("pins.agent");
+  expect(bad('dir = "/job"\nagent = "agy"\naccount = "default"')).toThrow("pins.agent");
   expect(bad('dir = "/job"\nagent = "claude"\naccount = "nobody"')).toThrow('no claude account "nobody"');
   expect(bad('dir = "/job"\nagent = "claude"\naccount = "work"')).toThrow("is disabled");
   expect(bad('dir = "/job"\nagent = "claude"\naccount = "default"\nmodel = "x"')).toThrow(

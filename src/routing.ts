@@ -29,9 +29,21 @@ function describeLimit(account: QuotaAccount, now: number): string {
   return until !== undefined && Number.isFinite(until) ? `${cause}, resets ${new Date(until).toISOString()}` : cause;
 }
 
-/** Spare allowance in the account's tightest window; an account whose provider reports no numbers ranks in the middle. */
+/** Spare allowance in the account's tightest relevant window; an account whose provider reports no numbers ranks last. */
 export function headroom(account: QuotaAccount): number {
-  return account.windows.length ? Math.max(0, Math.min(...account.windows.map((window) => 100 - window.percent))) : -1;
+  const spare = (windows: QuotaAccount["windows"]) =>
+    windows.length ? Math.max(0, Math.min(...windows.map((window) => 100 - window.percent))) : -1;
+  if (account.agent === "agy") {
+    const groups = new Map<string, QuotaAccount["windows"]>();
+    for (const window of account.windows) {
+      const group = agyGroup(window.label);
+      groups.set(group, [...(groups.get(group) ?? []), window]);
+    }
+    if (account.agyGroup !== undefined && groups.has(account.agyGroup))
+      return spare(groups.get(account.agyGroup) ?? []);
+    if (groups.size) return Math.max(...[...groups.values()].map(spare));
+  }
+  return spare(account.windows);
 }
 
 function routeFor(account: QuotaAccount, configured: readonly Account[]): Route {
@@ -49,6 +61,10 @@ function routeFor(account: QuotaAccount, configured: readonly Account[]): Route 
 
 /** How a signed-out account is signed in again: kiln's own login for a configured one, the agent's for its default. */
 export function signIn(account: Pick<QuotaAccount, "agent" | "name">): string {
+  if (account.agent === "pi")
+    return account.name === undefined || account.name === defaultAccount
+      ? "sign in with pi auth login <provider>"
+      : `run kiln login pi ${account.name} <provider>`;
   return account.name === undefined || account.name === defaultAccount
     ? `sign in with ${account.agent} auth login`
     : `run kiln login ${account.agent} ${account.name}`;
@@ -128,10 +144,6 @@ export async function routeNew(
   } = {},
 ): Promise<Route> {
   const { skip = [], now = Date.now() } = options;
-  if (agent === "pi") {
-    if (options.requested !== undefined) throw new Error("pi has a single account; drop --account");
-    return { env: {} };
-  }
   const pin = options.requested === undefined ? pinFor(settings, agent, options.cwd) : undefined;
   if (pin && skip.includes(pin.account))
     throw new Error(`${pin.dir} is pinned to ${agent} account ${pin.account}, which is at its limit`);
@@ -151,16 +163,19 @@ export async function routeNew(
     accountDisabled(settings, account.agent, account.name) ? { ...account, disabled: true } : account,
   );
   try {
-    const eligible = options.fallback
-      ? marked.filter(
-          (account) =>
-            account.agent === agent &&
-            account.windows.length > 0 &&
-            (agent !== "agy" ||
-              (account.agyGroup === "gemini" && account.windows.some((window) => agyGroup(window.label) === "gemini"))),
-        )
-      : marked;
-    if (!eligible.length && options.fallback) throw new Error(`no ${agent} account has confirmed allowance`);
+    const eligible =
+      options.fallback && agent !== "pi"
+        ? marked.filter(
+            (account) =>
+              account.agent === agent &&
+              account.windows.length > 0 &&
+              (agent !== "agy" ||
+                (account.agyGroup !== undefined &&
+                  account.windows.some((window) => agyGroup(window.label) === account.agyGroup))),
+          )
+        : marked;
+    if (!eligible.length && options.fallback && agent !== "pi")
+      throw new Error(`no ${agent} account has confirmed allowance`);
     return chooseRoute(agent, eligible, settings.accounts, now, requested, skip);
   } catch (error) {
     if (pin && error instanceof Error) throw new Error(`${error.message} (${pin.dir} is pinned to it)`);
@@ -185,24 +200,83 @@ export type AgentChoice = Agent | "auto";
 export const isAgentChoice = (value: string): value is AgentChoice =>
   value === "auto" || agents.includes(value as Agent);
 
-// OpenCode can run any provider configured for the project. Its Go quota does not identify which one will run, so a
-// Claude task that runs out moves only to providers whose own allowance is known.
-export const fallbackAgents = ["codex", "agy", "muse"] as const;
+/** Every provider, in the order used to break ties between equal allowance. */
+export const autoChain: readonly Agent[] = ["claude", "codex", "agy", "muse", "opencode", "pi"];
+
+/** Every provider a failed start or exhausted account may move to when no explicit list is given. */
+export const fallbackAgents: readonly Agent[] = autoChain;
+
+function agyHasGroup(account: QuotaAccount): boolean {
+  return (
+    account.agyGroup !== undefined && account.windows.some((window) => agyGroup(window.label) === account.agyGroup)
+  );
+}
+
+type RankingMode = "auto" | "fallback";
 
 /**
- * The order `auto` tries: Claude on every account (most headroom first), then Codex, then Antigravity, Muse, OpenCode,
- * and Pi last, which reports no allowance and so is the run that is always open.
+ * Order providers by the spare allowance of their best usable account, using one quota read. Providers with no
+ * numbers rank after providers with numbers, and `fallbacks` order breaks ties. A provider with confirmed usage
+ * requirements keeps them: only Claude in an auto start and Pi, which reports no allowance, may run with unknown usage.
  */
-export const autoChain: readonly Agent[] = ["claude", ...fallbackAgents, "opencode", "pi"];
+async function orderedAgents(
+  candidates: readonly Agent[],
+  settings: ProviderSettings,
+  options: StartOptions,
+  mode: RankingMode,
+): Promise<Agent[]> {
+  const now = options.now ?? Date.now();
+  let quota: readonly QuotaAccount[];
+  try {
+    quota = await readQuota(now, settings.accounts ?? [], settings.agents?.agy);
+  } catch {
+    return [...candidates];
+  }
+  const marked = quota.map((account) =>
+    accountDisabled(settings, account.agent, account.name) ? { ...account, disabled: true } : account,
+  );
+  const scored = candidates.map((agent, index) => {
+    const rows = marked.filter((account) => account.agent === agent);
+    const requested = pinFor(settings, agent, options.cwd)?.account;
+    const usable = rows.filter(
+      (account) =>
+        !account.disabled &&
+        !account.needsLogin &&
+        !atLimit(account, now) &&
+        (requested === undefined || (account.name ?? defaultAccount) === requested),
+    );
+    const confirmed =
+      agent === "pi"
+        ? usable
+        : usable.filter((account) => account.windows.length > 0 && (agent !== "agy" || agyHasGroup(account)));
+    const unknownAllowed = mode === "auto" && (agent === "claude" || agent === "pi");
+    const pool = mode === "fallback" && agent === "pi" ? usable : unknownAllowed ? usable : confirmed;
+    let score = -2;
+    if (rows.length === 0) score = unknownAllowed || (mode === "fallback" && agent === "pi") ? -1 : -2;
+    else if (pool.length) score = Math.max(...pool.map(headroom));
+    // A provider with confirmed allowance is still ordered by usage; a number-less one ranks after every known one.
+    if (
+      mode === "auto" &&
+      (agent === "claude" || agent === "pi") &&
+      usable.length &&
+      !usable.some((a) => a.windows.length)
+    )
+      score = -1;
+    return { agent, index, score };
+  });
+  return scored.toSorted((a, b) => b.score - a.score || a.index - b.index).map(({ agent }) => agent);
+}
 
 async function fallbackRoute(
   settings: ProviderSettings,
   options: StartOptions,
   route: typeof routeNew,
   cause: unknown,
+  exclude: readonly Agent[] = [],
 ): Promise<Selection> {
   const reasons = [cause instanceof Error ? cause.message : String(cause)];
-  for (const agent of options.fallbacks ?? fallbackAgents) {
+  const candidates = (options.fallbacks ?? fallbackAgents).filter((agent) => !exclude.includes(agent));
+  for (const agent of await orderedAgents(candidates, settings, options, "fallback")) {
     const command = settings.agents?.[agent] ?? [agent];
     if (!command[0]) continue;
     try {
@@ -227,24 +301,25 @@ export async function withProviderFallback<T>(
   route = routeNew,
 ): Promise<T> {
   let candidate = selected;
-  const remaining = [...(options.fallbacks ?? fallbackAgents)];
+  const candidates = options.fallbacks ?? fallbackAgents;
+  const tried = new Set<Agent>([selected.agent]);
   for (;;) {
     try {
       return await launch(candidate);
     } catch (error) {
       if (!(error instanceof ProviderStartFailed)) throw error;
-      const index = remaining.indexOf(candidate.agent);
-      if (index < 0) throw error;
-      remaining.splice(0, index + 1);
-      candidate = await fallbackRoute(settings, { ...options, fallbacks: remaining }, route, error);
+      const left = candidates.filter((agent) => !tried.has(agent));
+      if (!left.length) throw error;
+      candidate = await fallbackRoute(settings, { ...options, fallbacks: left }, route, error);
+      tried.add(candidate.agent);
     }
   }
 }
 
 /**
- * The first provider of the chain a run can start on. Claude is asked as an ordinary start, so a pinned directory or an
- * unreadable quota behave as they do there; the others need confirmed allowance, as a fallback does. A provider that
- * is hidden, missing from PATH, signed out or spent is skipped, and every reason is reported when none is left.
+ * The provider with the most allowance that a run can start on. Claude and Pi are asked as ordinary starts even when
+ * their usage is unknown; the others need confirmed allowance, as a fallback does. A provider that is hidden, missing
+ * from PATH, signed out or spent is skipped, and every reason is reported when none is left.
  */
 async function autoRoute(
   settings: ProviderSettings,
@@ -253,7 +328,8 @@ async function autoRoute(
 ): Promise<Selection> {
   if (options.requested !== undefined) throw new Error("auto picks the account itself; name an agent to use --account");
   const reasons: string[] = [];
-  for (const agent of options.fallbacks ?? autoChain) {
+  const candidates = options.fallbacks ?? autoChain;
+  for (const agent of await orderedAgents(candidates, settings, options, "auto")) {
     const command = settings.agents?.[agent] ?? [agent];
     try {
       if (!command[0]) throw new Error("hidden in [agents]");
@@ -267,7 +343,7 @@ async function autoRoute(
   throw new Error(`no agent can start: ${reasons.join("; ")}`);
 }
 
-/** A new Claude task can change providers before its first turn when its account pool is exhausted. */
+/** A failed start before a conversation began can move to the provider with the most allowance left. */
 export async function routeForStart(
   agent: AgentChoice,
   settings: ProviderSettings,
@@ -278,30 +354,36 @@ export async function routeForStart(
   try {
     return { agent, route: await route(agent, settings, options) };
   } catch (error) {
-    if (
-      !(error instanceof AccountsAtLimit) ||
-      agent !== "claude" ||
-      options.requested !== undefined ||
-      pinFor(settings, agent, options.cwd)
-    )
+    if (!(error instanceof AccountsAtLimit) || options.requested !== undefined || pinFor(settings, agent, options.cwd))
       throw error;
-    return fallbackRoute(settings, options, route, error);
+    const candidates = (options.fallbacks ?? autoChain).filter((candidate) => candidate !== agent);
+    return fallbackRoute(settings, { ...options, fallbacks: candidates }, route, error, [agent]);
   }
 }
 
-/** Keep a refused Claude conversation on Claude while another account can take it. */
+/** Keep a refused conversation on its provider while another account can take it, else move to the best allowance. */
 export async function routeAfterLimit(
   agent: Agent,
   settings: ProviderSettings,
-  options: { skip: readonly string[]; now: number; cwd: string; fallbacks?: readonly Agent[] },
+  options: {
+    skip: readonly string[];
+    now: number;
+    cwd: string;
+    fallbacks?: readonly Agent[];
+    /** A refusal with no reset time must not bounce between accounts of the same provider. */
+    sameProvider?: boolean;
+  },
   route = routeNew,
 ): Promise<Selection> {
+  const pinned = pinFor(settings, agent, options.cwd);
   try {
+    if (options.sameProvider === false) throw new Error(`no other ${agent} account is available`);
     const next = await route(agent, settings, options);
     if (!options.skip.includes(next.name ?? defaultAccount)) return { agent, route: next };
     throw new Error(`no other ${agent} account is available`);
   } catch (error) {
-    if (agent !== "claude" || pinFor(settings, agent, options.cwd)) throw error;
-    return fallbackRoute(settings, options, route, error);
+    if (pinned) throw error;
+    const candidates = (options.fallbacks ?? fallbackAgents).filter((candidate) => candidate !== agent);
+    return fallbackRoute(settings, { ...options, fallbacks: candidates }, route, error, [agent]);
   }
 }
