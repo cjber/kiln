@@ -31,7 +31,7 @@ export type Failover =
   /** No other account could take it; `reason` says when one has allowance again. */
   | { kind: "stuck"; session: Session; reason: string }
   | { kind: "unconfirmed"; session: Session; agent: Agent }
-  | { kind: "failed"; session: Session; to: string; agent: Agent };
+  | { kind: "failed"; session: Session; to: string; agent: Agent; reason?: string };
 
 const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "failover");
 
@@ -306,18 +306,28 @@ export async function failOverLimited(
             },
             route,
           )
-      ).catch((error: unknown) => (error instanceof ProviderLaunchUnconfirmed ? error : false));
+      ).catch((error: unknown) => error);
       if (moved instanceof ProviderLaunchUnconfirmed) {
         events.push({ kind: "unconfirmed", session, agent: next.agent });
         continue;
       }
       const to = next.route.name ?? defaultAccount;
-      if (typeof moved === "object") events.push({ kind: "handoff-started", agent: next.agent, session, to, ...moved });
-      else if (moved) events.push({ kind: "moved", session, to });
+      if (typeof moved === "object" && moved !== null && !(moved instanceof Error))
+        events.push({
+          kind: "handoff-started",
+          agent: next.agent,
+          session,
+          to,
+          ...(moved as { child: string; receipt?: string }),
+        });
+      else if (moved === true) events.push({ kind: "moved", session, to });
       else {
         // A restart that failed is tried again on the next call, and reported once.
         rmSync(join(dir, `${claimId}.${at}.moved`), { force: true });
-        if (claim(dir, claimId, at, "failed")) events.push({ kind: "failed", session, to, agent: next.agent });
+        if (claim(dir, claimId, at, "failed")) {
+          const reason = moved instanceof Error ? moved.message : undefined;
+          events.push({ kind: "failed", session, to, agent: next.agent, ...(reason ? { reason } : {}) });
+        }
       }
     }
   } finally {
@@ -343,7 +353,7 @@ export function failoverNotice(event: Failover): string {
       return `${title} reached its ${limit}. Kiln could not confirm what ${agentName(event.agent)} ran. Check the provider history before resuming.`;
     case "failed": {
       const destination = `${agentName(event.agent)} account ${event.to}`;
-      return `${title} reached its ${limit} and could not be restarted on ${destination}`;
+      return `${title} reached its ${limit} and could not be restarted on ${destination}${event.reason ? `: ${event.reason}` : ""}`;
     }
   }
 }

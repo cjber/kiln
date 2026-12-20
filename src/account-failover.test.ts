@@ -6,6 +6,7 @@ import { availableAgain, failOverLimited, failoverNotice } from "./account-failo
 import { startFromPhone } from "./launcher";
 import type { QuotaAccount } from "./quota";
 import * as quota from "./quota";
+import { ProviderStartFailed } from "./routing";
 import * as savedSessions from "./saved-sessions";
 import { agentName, type Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
@@ -356,6 +357,63 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
     )[0]?.kind,
   ).toBe("stuck");
   expect(attempts).toEqual(["claude"]);
+});
+
+test("a fallback blocked by a Codex startup prompt reports the blocker", async () => {
+  const now = Date.now();
+  const session: Session = {
+    agent: "claude",
+    id: "blocked-fallback",
+    account: "default",
+    title: "blocked",
+    cwd: root,
+    startedAt: now,
+    limited: { resetsAt: now + 60_000, at: now },
+    place: { kind: "kiln", name: "claude-blocked-fallback" },
+  };
+  const settings: Settings = {
+    ...defaults,
+    agents: {
+      ...defaults.agents,
+      codex: [process.execPath],
+      claude: [],
+      opencode: [],
+      pi: [],
+      muse: [],
+      agy: [],
+    },
+  };
+  const read = spyOn(quota, "readQuota").mockResolvedValue([
+    { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+  ]);
+  const moveCodex = async () => {
+    throw new ProviderStartFailed("Codex did not start: Codex is waiting at the hook review prompt");
+  };
+  try {
+    const route = async (agent: string) => {
+      if (agent === "codex") return { env: {} };
+      throw new Error(`${agent} is full`);
+    };
+    const events = await failOverLimited(
+      [session],
+      settings,
+      now,
+      join(root, "blocked-claims"),
+      route,
+      undefined,
+      () => now,
+      undefined,
+      undefined,
+      moveCodex,
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "failed", agent: "codex" });
+    expect(failoverNotice(events[0] as (typeof events)[number])).toBe(
+      "blocked reached its usage limit and could not be restarted on Codex account default: Codex did not start: Codex is waiting at the hook review prompt",
+    );
+  } finally {
+    read.mockRestore();
+  }
 });
 
 test("a Codex session stopped on its limit moves to another account in a new pane", async () => {
