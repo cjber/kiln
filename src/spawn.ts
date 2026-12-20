@@ -19,6 +19,7 @@ import { agyConversationId } from "./agy";
 import { claudeConfigDir, findClaudeTranscript } from "./claude-inbox";
 import { claudeConfig, type LaunchOutcome, settleLaunch, trustClaudeWorkspace } from "./claude-trust";
 import { askClaude, claudeTokenHash, recordClaudeLoginFailure } from "./claude-usage";
+import { type CodexStartupBlocker, codexStartupBlocker } from "./codex-startup";
 import { transcriptFile } from "./conversation";
 import { agentCommand, claudeCommand, promptArguments } from "./launcher";
 import { spendsAccount } from "./limit-scope";
@@ -838,6 +839,24 @@ export async function spawnedConversation(
   }
 }
 
+/**
+ * Wait for an interactive Codex to open its thread, watching its pane for a startup prompt that waits for a person.
+ * A prompt wins over a thread found in the same pass, since the thread has not begun work until the prompt is answered.
+ */
+async function spawnedInteractiveCodex(
+  pid: number,
+  name: string,
+  waitMs = codexThreadWaitMs,
+): Promise<{ thread?: string; blocker?: CodexStartupBlocker }> {
+  for (const deadline = Date.now() + waitMs; ; await sleep(25)) {
+    const blocker = codexStartupBlocker(screen(name)?.text ?? "");
+    if (blocker) return { blocker };
+    const thread = codexThreadId(pid);
+    if (thread) return { thread };
+    if (hasExited(pid) !== false || Date.now() >= deadline) return {};
+  }
+}
+
 /** How long a spawn waits for tmux to read the status of a command that has exited. */
 const exitReadWaitMs = 1_000;
 
@@ -1132,12 +1151,23 @@ async function startSpawn(
       throw new Error(`could not start ${agentName(agent)}: ${tmuxFailure()}`);
     }
     const pid = await panePid(name);
-    const thread = pid
-      ? await spawnedConversation(
-          pid,
-          { codex: codexThreadId, agy: agyConversationId, muse: museConversationId }[agent],
-        )
-      : undefined;
+    const started = pid
+      ? agent === "codex" && interactive
+        ? await spawnedInteractiveCodex(pid, name)
+        : {
+            thread: await spawnedConversation(
+              pid,
+              { codex: codexThreadId, agy: agyConversationId, muse: museConversationId }[agent],
+            ),
+          }
+      : {};
+    if (started.blocker) {
+      kill(name);
+      release();
+      clearMountPoints(gitGrant(options.dir).metadata);
+      throw new ProviderStartFailed(`${agentName(agent)} did not start: ${started.blocker.reason}`);
+    }
+    const thread = started.thread;
     // A short turn can finish between two identity reads. The exit status alone cannot establish what ran.
     const failed = thread ? undefined : await settledExit(name, pid);
     // A finished agy run that exited cleanly before its conversation was seen still answered; its exit report says so.
