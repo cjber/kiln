@@ -277,7 +277,11 @@ describe("automatic provider routing", () => {
       { agent: "codex", windows: [{ label: "wk", percent: 100 }], source: "codex-daemon" },
     ]);
     try {
-      expect(await routeAfterLimit("codex", settings, { cwd: "/work", now, skip: ["default"] })).toEqual({
+      const withClaude = {
+        ...settings,
+        agents: { ...settings.agents, claude: [process.execPath], pi: [] },
+      };
+      expect(await routeAfterLimit("codex", withClaude, { cwd: "/work", now, skip: ["default"] })).toEqual({
         agent: "claude",
         route: { env: {} },
       });
