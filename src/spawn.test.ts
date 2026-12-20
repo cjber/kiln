@@ -340,6 +340,170 @@ for (const status of [1, 0]) {
   }, 40_000);
 }
 
+const codexStartupPrompts = [
+  {
+    kind: "workspace trust",
+    prompt: [
+      "  Folder access",
+      "  /home/test/work",
+      "",
+      "  Trust this folder? Codex can read, edit, and run files here, subject to your",
+      "  permission settings. Folder settings can run code automatically, even",
+      "  without a model request. Continue only if you trust these files. Your trust",
+      "  decision will be saved.",
+      "",
+      "› 1. Trust and continue",
+      "  2. Back to Agent Command Center",
+    ].join("\n"),
+    reason: "Codex is waiting at the workspace trust prompt",
+  },
+  {
+    kind: "hook review",
+    prompt: [
+      "  Hooks need review",
+      "  1 hook is new or changed.",
+      "  Hooks can run outside the sandbox after you trust them.",
+      "",
+      "› Trust all and continue",
+      "  Continue without trusting (hooks won't run)",
+    ].join("\n"),
+    reason: "Codex is waiting at the hook review prompt",
+  },
+  {
+    kind: "daemon compatibility",
+    prompt: [
+      "  Background server has incompatible feature settings",
+      "  These settings persist and can disable functionality for other clients.",
+      "  Restart may interrupt active or queued work.",
+      "",
+      "› Restart with these settings",
+      "  Run without daemon this time",
+    ].join("\n"),
+    reason: "Codex is waiting at the daemon compatibility prompt",
+  },
+] as const;
+
+for (const fixture of codexStartupPrompts) {
+  test(`an interactive Codex waiting at the ${fixture.kind} prompt fails fast and leaves no session`, async () => {
+    const saved = { state: Bun.env.XDG_STATE_HOME, config: Bun.env.XDG_CONFIG_HOME, codex: Bun.env.CODEX_HOME };
+    const root = join(paneDir, `codex-startup-${fixture.kind.replaceAll(" ", "-")}`);
+    mkdirSync(join(root, "config", "kiln"), { recursive: true });
+    const codex = join(root, "codex.sh");
+    writeFileSync(codex, `#!/bin/sh\ncat <<'PROMPT'\n${fixture.prompt}\nPROMPT\nexec sleep 30\n`, { mode: 0o755 });
+    writeFileSync(join(root, "config", "kiln", "config.toml"), `[agents]\ncodex = [${JSON.stringify(codex)}]\n`);
+    Bun.env.XDG_STATE_HOME = join(root, "state");
+    Bun.env.XDG_CONFIG_HOME = join(root, "config");
+    Bun.env.CODEX_HOME = join(root, "codex");
+    try {
+      const before = Date.now();
+      await expect(
+        spawnAgent({ agent: "codex", dir: root, prompt: "go", interactive: true }, "claude:parent"),
+      ).rejects.toThrow(`Codex did not start: ${fixture.reason}`);
+      expect(Date.now() - before).toBeLessThan(5_000);
+      const listed = Bun.spawnSync([
+        "tmux",
+        "-L",
+        `kiln-spawn-${process.pid}`,
+        "list-sessions",
+        "-F",
+        "#{session_name}",
+      ]);
+      expect(
+        listed.stdout
+          .toString()
+          .split("\n")
+          .filter((session) => session.startsWith("codex-")),
+      ).toEqual([]);
+      const outboxes = join(outboxPath("none"), "..");
+      expect(existsSync(outboxes) ? readdirSync(outboxes) : []).toEqual([]);
+      expect(peekUnread("claude:parent")).toHaveLength(0);
+    } finally {
+      for (const [key, value] of [
+        ["XDG_STATE_HOME", saved.state],
+        ["XDG_CONFIG_HOME", saved.config],
+        ["CODEX_HOME", saved.codex],
+      ] as const) {
+        if (value === undefined) delete Bun.env[key];
+        else Bun.env[key] = value;
+      }
+    }
+  }, 15_000);
+}
+
+test("an auto spawn falls back from blocked interactive Codex to another provider", async () => {
+  const saved = {
+    state: Bun.env.XDG_STATE_HOME,
+    config: Bun.env.XDG_CONFIG_HOME,
+    codex: Bun.env.CODEX_HOME,
+    claude: Bun.env.CLAUDE_CONFIG_DIR,
+  };
+  const root = join(paneDir, "codex-startup-fallback");
+  mkdirSync(join(root, "config", "kiln"), { recursive: true });
+  mkdirSync(join(root, "claude"), { recursive: true });
+  const codex = join(root, "codex.sh");
+  writeFileSync(
+    codex,
+    `#!/bin/sh\nprintf '%s\\n' 'Hooks need review' '1 hook is new or changed.' 'Trust all and continue'\nexec sleep 30\n`,
+    { mode: 0o755 },
+  );
+  const claude = join(root, "claude.sh");
+  writeFileSync(
+    claude,
+    [
+      "#!/bin/sh",
+      'config_dir="$CLAUDE_CONFIG_DIR"',
+      '[ -n "$config_dir" ] || config_dir="$HOME/.claude"',
+      'while [ "$#" -gt 0 ]; do',
+      '  if [ "$1" = "--session-id" ]; then id="$2"; shift 2; continue; fi',
+      "  shift",
+      "done",
+      'mkdir -p "$config_dir/sessions"',
+      `printf '{"sessionId":"%s"}' "$id" > "$config_dir/sessions/$$.json"`,
+      "sleep 30",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(root, "config", "kiln", "config.toml"),
+    `[agents]\ncodex = [${JSON.stringify(codex)}]\nclaude = [${JSON.stringify(claude)}]\n`,
+  );
+  Bun.env.XDG_STATE_HOME = join(root, "state");
+  Bun.env.XDG_CONFIG_HOME = join(root, "config");
+  Bun.env.CODEX_HOME = join(root, "codex");
+  Bun.env.CLAUDE_CONFIG_DIR = join(root, "claude");
+  const quotaRead = spyOn(quota, "readQuota").mockResolvedValue([
+    { agent: "codex", name: "default", windows: [{ label: "wk", percent: 0 }], source: "codex-daemon" },
+    { agent: "claude", name: "default", windows: [{ label: "5h", percent: 50 }], source: "claude-usage" },
+  ]);
+  let child: string | undefined;
+  try {
+    child = await spawnAgent({ agent: "auto", dir: root, prompt: "go", interactive: true }, "claude:parent");
+    expect(child).toStartWith("claude:");
+    const listed = Bun.spawnSync(["tmux", "-L", `kiln-spawn-${process.pid}`, "list-sessions", "-F", "#{session_name}"]);
+    expect(
+      listed.stdout
+        .toString()
+        .split("\n")
+        .filter((session) => session.startsWith("codex-")),
+    ).toEqual([]);
+  } finally {
+    quotaRead.mockRestore();
+    if (child) {
+      const id = child.slice("claude:".length);
+      kill(`claude-${id.replaceAll("-", "").slice(0, 20)}`);
+    }
+    for (const [key, value] of [
+      ["XDG_STATE_HOME", saved.state],
+      ["XDG_CONFIG_HOME", saved.config],
+      ["CODEX_HOME", saved.codex],
+      ["CLAUDE_CONFIG_DIR", saved.claude],
+    ] as const) {
+      if (value === undefined) delete Bun.env[key];
+      else Bun.env[key] = value;
+    }
+  }
+}, 20_000);
+
 // tmux reads the exit after the kernel does, on a later read or, past the wait, never; either way the spawn fails.
 for (const lag of ["once", "past the wait"] as const) {
   test(`a Codex spawn that exits before tmux reads its pane as dead, ${lag}, still fails with the reason (#418)`, async () => {

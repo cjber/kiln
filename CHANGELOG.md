@@ -17,6 +17,7 @@ verbatim.
 - **Every provider's interactive session fails over when its limit is hit.** Codex, Muse, OpenCode, Pi and Antigravity sessions now report their provider's structured quota refusal to failover as Claude does, and an interactive successor starts on another account or the best provider. Headless OpenCode exits read their database error and Pi exits their transcript refusal.
 - **Pi has multiple accounts.** `[[accounts]]` accepts `agent = "pi"` with `PI_CODING_AGENT_DIR` homes that share settings and sessions. Sign in with `kiln login pi <name> <provider>`. Antigravity stays single-login because it keeps one Google login in the OS keyring.
 - **Android can start `auto` sessions.** The new-session sheet offers `auto` first like the terminal and web picker, and every provider remains selectable with its accounts.
+- **Blocked Codex starts fail and fall back instead of stalling.** When an interactive Codex waits at a folder trust, hook review or daemon compatibility prompt, Kiln closes that pane and reports the prompt so a spawn or quota handoff can try another provider. Without this, unattended handoffs and scheduled sweeps stayed at the prompt.
 
 ## [0.44.1] - 2026-12-17
 
