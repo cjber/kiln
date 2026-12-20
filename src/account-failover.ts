@@ -9,7 +9,7 @@ import { spendsAccount } from "./limit-scope";
 import { agyLimit, codexSessionLimit, opencodeLimit, piSessionLimit } from "./limits";
 import { museLimit } from "./muse-limit";
 import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
-import { routeAfterLimit, routeNew, withProviderFallback } from "./routing";
+import { fallbackAgents, routeAfterLimit, routeNew, withProviderFallback } from "./routing";
 import { type Agent, agentName, type Session } from "./sessions";
 import type { Settings } from "./settings";
 import {
@@ -277,7 +277,13 @@ export async function failOverLimited(
         : withProviderFallback(
             next,
             settings,
-            { cwd: session.cwd, now },
+            {
+              cwd: session.cwd,
+              now,
+              ...(resetsAt === undefined && session.agent !== "claude"
+                ? { fallbacks: fallbackAgents.filter((agent) => agent !== session.agent) }
+                : {}),
+            },
             async (candidate) => {
               next = candidate;
               const stale =
