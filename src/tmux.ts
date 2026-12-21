@@ -869,5 +869,6 @@ export async function attach(name: string, settings: Settings): Promise<void> {
   if (code) throw new Error(problem.trim() || `tmux attach-session exited with status ${code}`);
 }
 export function kill(name: string): boolean {
-  return run("kill-session", "-t", name);
+  // A vanished session must never resolve to another session by prefix.
+  return run("kill-session", "-t", `=${name}`);
 }

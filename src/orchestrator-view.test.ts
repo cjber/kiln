@@ -279,3 +279,70 @@ test("Shift+O opens orchestrator from main app list and q returns to the list; s
   expect(standaloneQuit).toBe(1);
   standalone.stop();
 });
+
+function closeFixture(sessions: Session[], pulls = new Map<string, PullRequest[]>()) {
+  const closed: Session[] = [];
+  const { controller, sent } = fakeOrchestrator();
+  const view = createOrchestratorView({
+    orchestrator: controller,
+    getSessions: () => sessions,
+    getPulls: () => pulls,
+    getQuota: () => [],
+    getNow: () => 1_800_000_000_000,
+    getProblem: () => "",
+    onBack: () => {},
+    onQuit: () => {},
+    onAttach: () => {},
+    onAttachPane: () => {},
+    onClose: (session) => closed.push(session),
+    onRefresh: () => {},
+    redraw: () => {},
+  });
+  const app = createTestApp({ ...view, columns: 117, rows: 36 });
+  return { app, closed, sent };
+}
+
+test("x types in chat and closes only the waiting child after confirmation in status", () => {
+  const parent = makeSession("parent");
+  const child = makeSession("child", { activity: "waiting", spawnParent: sessionIdentity(parent) });
+  const { app, closed, sent } = closeFixture([parent, child]);
+  app.press("x");
+  app.press("enter");
+  expect(sent[0]?.text).toBe("x");
+  app.press("tab");
+  app.press("x");
+  app.press("n");
+  app.press("y");
+  expect(closed).toHaveLength(0);
+  app.press("x");
+  expect(closed).toHaveLength(0);
+  app.press("y");
+  expect(closed).toEqual([child]);
+});
+
+test("a failing PR cannot authorize closing a working session, even if it was waiting at x", () => {
+  const session = makeSession("build", { activity: "waiting" });
+  const sessions = [session];
+  const failing = makePr(42, { checks: { passed: 0, failed: 1, running: 0 } });
+  const { app, closed } = closeFixture(sessions, new Map([[sessionIdentity(session), [failing]]]));
+  app.press("tab");
+  app.press("x");
+  sessions[0] = { ...session, activity: "working" };
+  app.frame.redraw();
+  app.press("y");
+  expect(app.screen().join("\n")).toContain("PR #42 failing");
+  app.press("x");
+  app.press("y");
+  expect(closed).toHaveLength(0);
+});
+
+test("confirmation cannot close the replacement row after the selected session disappears", () => {
+  const sessions = [makeSession("old", { activity: "waiting" })];
+  const { app, closed } = closeFixture(sessions);
+  app.press("tab");
+  app.press("x");
+  sessions[0] = makeSession("new", { activity: "waiting" });
+  app.frame.redraw();
+  app.press("y");
+  expect(closed).toHaveLength(0);
+});

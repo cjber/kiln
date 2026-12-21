@@ -399,6 +399,8 @@ export function createApp({
       },
       onQuit,
       onAttach: (session) => runAction(openSession(session, settings).then(follow)),
+      refreshBeforeClose: refresh,
+      onClose: (session) => runAction(close(session)),
       onAttachPane: (pane) => runAction(handOver(pane)),
       onRefresh: () => runAction(refresh()),
       redraw: () => invalidate(),

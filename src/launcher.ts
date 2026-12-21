@@ -669,6 +669,10 @@ export async function closeSession(session: Session): Promise<true | string> {
       default:
         return place satisfies never;
     }
+    // A private OpenCode run can keep holding the archived conversation outside the shared service.
+    if (session.agent === "opencode" && session.pid !== undefined && processRunning(session.pid)) {
+      return `OpenCode process ${session.pid} is still running after the archive request`;
+    }
     // A session closed on purpose is not one for a restart to bring back.
     forget(session);
     return true;
