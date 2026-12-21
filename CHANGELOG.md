@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.46.3] - 2026-12-21
+
+- **Focus on your sessions.** The terminal orchestrator hides managed workers from its lists and counts unless they need your input. Independent forks stay visible.
+
 ## [0.46.2] - 2026-12-21
 
 - **See when the orchestrator is working.** The cursor blinks while you type and moves with every space. The input area shows when a message is sending, queued or blocked. Codex uses its shared daemon so the orchestrator can receive messages.

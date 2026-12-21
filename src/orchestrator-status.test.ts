@@ -7,7 +7,7 @@ import {
   phoneBlockers,
   statusRows,
 } from "./orchestrator-status";
-import { type Session, sessionIdentity } from "./sessions";
+import { agents, type Session, sessionIdentity } from "./sessions";
 
 const makeSession = (id: string, overrides: Partial<Session> = {}): Session => ({
   agent: "codex",
@@ -389,6 +389,72 @@ test("families stay together within priority tiers before decisions are numbered
     [2, "fork", 1],
     [3, "child", 2],
   ]);
-  expect(status.active[0]?.session.id).toBe("busy");
-  expect(status.active[0]?.depth).toBeUndefined();
+  expect(status.active).toEqual([]);
+});
+
+test("only workers asking for input appear alongside independent sessions", () => {
+  for (const agent of agents) {
+    const root = makeSession("root", { agent, pid: 1 });
+    const worker = makeSession("worker", { agent, parentSessionId: "root", pid: 2 });
+    const waiting = makeSession("request", { agent, parentSessionPid: 2, activity: "waiting" });
+    const fork = makeSession("fork", { agent, forkedFromId: "root" });
+    const status = classifySessions(
+      [
+        root,
+        worker,
+        waiting,
+        fork,
+        makeSession("idle", { agent, activity: "idle", spawnParent: sessionIdentity(root) }),
+        makeSession("done", { agent, lifecycle: "completed", parentSessionPid: 1 }),
+        makeSession("gone", { agent, lifecycle: "stopped", activity: "waiting", parentSessionPid: 1 }),
+      ],
+      new Map(),
+    );
+    expect(status.active.map((row) => row.session.id)).toEqual(["root", "fork"]);
+    expect(status.needsYou.map((row) => [row.number, row.session.id])).toEqual([[1, "request"]]);
+    expect(status.done).toEqual([]);
+    expect(classifySessions([worker], new Map()).active[0]?.session).toBe(worker);
+    expect(
+      allIdentities(classifySessions([root, worker], new Map(), { excludeIdentity: sessionIdentity(root) })),
+    ).toEqual([]);
+  }
+});
+
+test("a hidden worker cannot claim its parent's failing PR", () => {
+  const root = makeSession("root");
+  const worker = makeSession("worker", { parentSessionId: "root", lastActiveAt: 20 });
+  const pr = makePr(1, { checks: { failed: 1, running: 0, passed: 0 } });
+  const status = classifySessions(
+    [worker, root],
+    pullsFor([
+      [worker, [pr]],
+      [root, [pr]],
+    ]),
+  );
+  expect(status.needsYou.map((row) => row.session.id)).toEqual(["root"]);
+});
+
+test("phone drafts can still address a worker numbered by Android", () => {
+  const root = makeSession("root");
+  const worker = makeSession("child", { parentSessionId: "root", activity: "idle" });
+  const rows = [root, worker];
+  const phone = classifySessions(rows, new Map(), { phoneDraft: true });
+  expect(phoneBlockers(phone.needsYou, [sessionIdentity(worker)])?.[0]?.session).toBe(worker);
+  expect(classifySessions(rows, new Map()).needsYou).toEqual([]);
+});
+
+test("phone drafts preserve both numbered IDs when workers share a failing PR", () => {
+  const root = makeSession("root");
+  const worker = makeSession("worker", { parentSessionId: "root" });
+  const pr = makePr(1, { checks: { failed: 1, running: 0, passed: 0 } });
+  const status = classifySessions(
+    [root, worker],
+    pullsFor([
+      [root, [pr]],
+      [worker, [pr]],
+    ]),
+    { phoneDraft: true },
+  );
+  const ids = [sessionIdentity(worker), sessionIdentity(root)];
+  expect(phoneBlockers(status.needsYou, ids)?.map((item) => item.identity)).toEqual(ids);
 });

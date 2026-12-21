@@ -2,7 +2,15 @@ import { basename } from "node:path";
 import { type PullRequest, stageOf } from "./dashboard";
 import { sessionAction } from "./launcher";
 import { sessionStatus, sessionTitle } from "./session-list";
-import { answersTo, nestSessions, type Session, sessionIdentity, sessionRepository, treeParents } from "./sessions";
+import {
+  answersTo,
+  nestSessions,
+  type Session,
+  sessionIdentity,
+  sessionParents,
+  sessionRepository,
+  treeParents,
+} from "./sessions";
 
 export type BlockerTone = "attention" | "danger" | "ready" | "done";
 export type ActiveTone = "active" | "ready" | "attention" | "muted";
@@ -54,6 +62,7 @@ export type OrchestratorRow =
 export type ClassifyOptions = {
   excludeIdentity?: string;
   excludePane?: string;
+  phoneDraft?: boolean;
 };
 
 const newest = (prs: readonly PullRequest[]): PullRequest | undefined =>
@@ -139,7 +148,11 @@ export function classifySessions(
   const claimedPrUrls = new Set<string>();
 
   // Process most recently active sessions first so PR-level blocker deduplication awards the PR to the freshest owner.
-  const ordered = [...sessions].sort((left, right) => (right.lastActiveAt ?? 0) - (left.lastActiveAt ?? 0));
+  // Managed workers leave PR ownership to their parent, except a live worker waiting on input.
+  const parents = options.phoneDraft ? undefined : sessionParents(sessions);
+  const ordered = sessions
+    .filter((session) => !parents?.get(session) || (session.lifecycle === undefined && session.activity === "waiting"))
+    .sort((left, right) => (right.lastActiveAt ?? 0) - (left.lastActiveAt ?? 0));
 
   for (const session of ordered) {
     if (options.excludeIdentity && answersTo(session, options.excludeIdentity)) continue;
@@ -186,7 +199,7 @@ export function classifySessions(
       const pr = failingPr ?? openPr;
       blocker = { tier: 0, detail: "needs input", tone: "attention", pr };
     } else if (failingPr) {
-      claimedPrUrls.add(failingPr.url);
+      if (!options.phoneDraft) claimedPrUrls.add(failingPr.url);
       blocker = {
         tier: 1,
         detail:
@@ -197,7 +210,7 @@ export function classifySessions(
         pr: failingPr,
       };
     } else if (idle && greenPr) {
-      claimedPrUrls.add(greenPr.url);
+      if (!options.phoneDraft) claimedPrUrls.add(greenPr.url);
       blocker = {
         tier: 2,
         detail: `PR #${greenPr.number} green · ready to merge`,

@@ -740,7 +740,8 @@ async function shootOrchestrator(): Promise<void> {
     initialView: "orchestrator",
     onQuit: () => {},
     loadQuota: async () => demoQuota.slice(0, 4),
-    loadSessions: async () => nestSessions(demo),
+    loadSessions: async () =>
+      nestSessions(demo.map((row) => (row.pid === 103 ? { ...row, parentSessionPid: 101 } : row))),
     orchestrator: controller,
   });
   await capture(
