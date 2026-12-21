@@ -69,12 +69,13 @@ test("renders vertical-by-default layout at 117x54, navigates panels with h/l, a
   const attached: Session[] = [];
   const { controller, sent } = fakeOrchestrator();
 
+  let now = 1_800_000_000_000;
   const view = createOrchestratorView({
     orchestrator: controller,
     getSessions: () => [blocker, worker],
     getPulls: () => pulls,
     getQuota: () => [],
-    getNow: () => 1_800_000_000_000,
+    getNow: () => now,
     getProblem: () => "",
     onBack: () => {},
     onQuit: () => {},
@@ -93,6 +94,25 @@ test("renders vertical-by-default layout at 117x54, navigates panels with h/l, a
   expect(screen).toContain("orchestrator · auto (Agy)");
   expect(screen).toContain("status · [orchestrator]");
 
+  app.press("a");
+  for (let n = 1; n <= 3; n++) {
+    app.press(" ");
+    expect(app.screen().join("\n")).toContain(`› a${" ".repeat(n)}▌`);
+  }
+  now += 500;
+  app.frame.redraw();
+  expect(app.screen().join("\n")).not.toContain("▌");
+  now += 500;
+  app.frame.redraw();
+  expect(app.screen().join("\n")).toContain("› a   ▌");
+  app.press("ctrl+u");
+  const snap = controller.snapshot();
+  snap.busy = true;
+  snap.queued = 1;
+  app.frame.redraw();
+  expect(app.screen().join("\n")).toContain("working… · 1 queued");
+  snap.busy = false;
+  snap.queued = 0;
   // Opens directly in orchestrator typing mode: typing + enter sends immediately with blocker context.
   for (const ch of "1 approved") app.press(ch);
   app.press("enter");
@@ -105,6 +125,7 @@ test("renders vertical-by-default layout at 117x54, navigates panels with h/l, a
   app.press("escape");
   app.press("h");
   expect(app.screen().join("\n")).toContain("[status] · orchestrator");
+  expect(app.screen().join("\n")).not.toContain("▌");
   app.press("enter");
   expect(attached).toEqual([blocker]);
 

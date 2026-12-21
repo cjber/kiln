@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  agents,
   keepLast,
   nestSessions,
   openable,
@@ -92,8 +93,8 @@ test("cross-provider parents use the parent's provider and keep grandchildren ne
 });
 
 test("every provider pair nests by process or explicit provider identity", () => {
-  for (const parentAgent of ["claude", "codex", "pi", "muse"] as const) {
-    for (const childAgent of ["claude", "codex", "pi", "muse"] as const) {
+  for (const parentAgent of agents) {
+    for (const childAgent of agents) {
       const parent: Session = {
         agent: parentAgent,
         id: "parent",
@@ -111,6 +112,7 @@ test("every provider pair nests by process or explicit provider identity", () =>
         place: { kind: "elsewhere" },
       };
       for (const linked of [
+        { ...child, spawnParent: sessionIdentity(parent) },
         { ...child, parentSessionPid: 1 },
         { ...child, parentSessionId: "parent", parentSessionAgent: parentAgent },
       ]) {

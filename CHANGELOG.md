@@ -9,6 +9,9 @@ verbatim.
 
 ## [Unreleased]
 
+- **See when the orchestrator is working.** The cursor blinks while you type and moves with every space. The input area shows when a message is sending, queued or blocked. Codex uses its shared daemon so the orchestrator can receive messages.
+- **Keep forks with their parent sessions.** Kiln uses the source session recorded by each provider to group forks under their live parent.
+
 ## [0.46.1] - 2026-12-21
 
 - **See which sessions need you.** The terminal and Android highlight ready sessions in bright green and list them under `needs you`. The orchestrator connects to Codex daemon threads, keeps chat visible when startup stalls, and shows workspace prompts that need your attention.

@@ -386,7 +386,7 @@ export function createApp({
       getSessions: () => sessions,
       getPulls: () => pulls,
       getQuota: () => quota,
-      getNow: () => now,
+      getNow: () => Date.now(),
       getProblem: () => problem,
       getNotice: () => notice,
       clearNotice: () => {
@@ -423,10 +423,13 @@ export function createApp({
       }
       if (!refreshRun) runAction(refresh());
     }, refreshMs);
+    let halfSecond = false;
     clock = setInterval(() => {
+      halfSecond = !halfSecond;
+      if (!orchestrating && halfSecond) return;
       now = Date.now();
       invalidate();
-    }, 1_000);
+    }, 500);
   }
 
   function stop() {

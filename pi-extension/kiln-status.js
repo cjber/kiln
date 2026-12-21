@@ -64,6 +64,8 @@ export default function status(pi) {
       // The process start time tells kiln this file is not a leftover from a reused pid.
       startedAt: startedAt(),
       sessionId: manager.getSessionId(),
+      sessionFile: manager.getSessionFile(),
+      parentFile: manager.getHeader()?.parentSession,
       title: manager.getSessionName() ?? firstPrompt(manager),
       activity: prompts ? "waiting" : running ? "working" : "idle",
       updatedAt: Date.now(),

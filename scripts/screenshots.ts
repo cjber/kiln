@@ -715,7 +715,7 @@ async function shootOrchestrator(): Promise<void> {
     agent: "agy",
     identity: "agy:orch",
     pane: "agy-orch",
-    busy: false,
+    busy: true,
     queued: 0,
     messages: [
       {
@@ -726,7 +726,7 @@ async function shootOrchestrator(): Promise<void> {
       { id: "m2", kind: "you", text: "1 tell codex to use exponential backoff, close 3" },
       { id: "m3", kind: "tool", text: "Bash: kiln msg send codex:102 use exponential backoff" },
       { id: "m4", kind: "tool", text: "Bash: kiln close claude:106" },
-      { id: "m5", kind: "agent", text: "Relayed to codex:102 and closed claude:106." },
+      { id: "m5", kind: "you", text: "What still needs me?" },
     ],
   };
   const controller: OrchestratorController = {
@@ -747,7 +747,7 @@ async function shootOrchestrator(): Promise<void> {
     view,
     "orchestrator",
     [],
-    ["needs you", "orchestrator · auto (Agy)", "Relayed to codex:102"],
+    ["needs you", "orchestrator · auto (Agy)", "working…", "What still needs me?"],
     "orchestrator · auto",
     34,
     117,

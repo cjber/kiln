@@ -8,6 +8,7 @@ import { checkout, toolPath } from "./workdir";
 /** What the records read so far say; the later records only ever replace a field. */
 type Facts = {
   title?: string;
+  parentSessionId?: string;
   generated?: string;
   workdir?: string;
   codeMode?: boolean;
@@ -37,7 +38,7 @@ const cache = new Map<string, Progress>();
 const storePath = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kiln", "transcripts.sqlite");
 const stores = new Map<string, Database>();
 /** Raised when a new fact is read: a row already read past its record cannot supply it, and older rows expire unused. */
-const factsVersion = 4;
+const factsVersion = 5;
 const rowKey = (path: string) => `${factsVersion}:${path}`;
 const forgetAfterMs = 30 * 24 * 60 * 60 * 1000;
 
@@ -85,7 +86,7 @@ function restore(path: string): Progress | undefined {
 
 /** Saves progress at a line boundary; a row another process carried further on the same file is kept. */
 function persist(path: string, saved: Progress, size: number) {
-  const { title, generated, workdir, codeMode, turnEnded, limited, wrappedUp } = saved;
+  const { title, parentSessionId, generated, workdir, codeMode, turnEnded, limited, wrappedUp } = saved;
   store()
     .query(
       "INSERT INTO transcripts (path, inode, offset, modified, facts, used) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET inode = excluded.inode, offset = excluded.offset, modified = excluded.modified, facts = excluded.facts, used = excluded.used WHERE NOT (excluded.inode = transcripts.inode AND transcripts.offset > excluded.offset AND transcripts.offset <= ?)",
@@ -96,7 +97,7 @@ function persist(path: string, saved: Progress, size: number) {
       saved.lineEnd,
       // Only progress that reached the end of the file can vouch for its modification time.
       saved.lineEnd === size ? saved.modified : 0,
-      JSON.stringify({ title, generated, workdir, codeMode, turnEnded, limited, wrappedUp }),
+      JSON.stringify({ title, parentSessionId, generated, workdir, codeMode, turnEnded, limited, wrappedUp }),
       Date.now(),
       size,
     );
@@ -143,6 +144,7 @@ export function limitRecord(record: {
  */
 export type TranscriptDetails = {
   title?: string;
+  parentSessionId?: string;
   workdir?: string;
   codeMode?: boolean;
   turnEnded?: boolean;
@@ -190,6 +192,7 @@ export function readTranscript(path: string): TranscriptDetails {
         for (const line of lines) {
           if (
             !line.includes('-title"') &&
+            !line.includes('"forkedFrom"') &&
             !line.includes('"tool_use"') &&
             !line.includes('"repl-mode"') &&
             !line.includes('"end_turn"') &&
@@ -200,6 +203,8 @@ export function readTranscript(path: string): TranscriptDetails {
             continue;
           try {
             const record = JSON.parse(line);
+            if (typeof record.forkedFrom?.sessionId === "string" && record.forkedFrom.sessionId)
+              saved.parentSessionId = record.forkedFrom.sessionId;
             if (record.type === "custom-title" && typeof record.customTitle === "string")
               saved.title = record.customTitle.trim() || undefined;
             else if (record.type === "ai-title" && typeof record.aiTitle === "string")
@@ -275,6 +280,7 @@ function shared<Args extends unknown[], Result>(use: (...args: Args) => Result, 
 
 function details(saved: Facts): TranscriptDetails {
   return {
+    parentSessionId: saved.parentSessionId,
     title: saved.title ?? saved.generated,
     workdir: saved.workdir,
     codeMode: saved.codeMode,

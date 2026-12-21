@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { piStatus } from "./pi-status";
+import { piParents, piStatus } from "./pi-status";
 import { processStartedAt } from "./sessions";
 
 const directory = mkdtempSync(join(tmpdir(), "kiln-pi-status-"));
@@ -34,7 +34,15 @@ test("the extension hands each message kiln leaves to Pi once, as a follow-up, a
     on: (name: string, handler: () => void) => handlers.set(name, handler),
     sendUserMessage: (...args: unknown[]) => sent.push(args),
   };
-  const ctx = { sessionManager: { getBranch: () => [], getSessionId: () => "s1", getSessionName: () => "t" } };
+  const ctx = {
+    sessionManager: {
+      getHeader: () => ({ parentSession: "parent.jsonl" }),
+      getSessionFile: () => "fork.jsonl",
+      getBranch: () => [],
+      getSessionId: () => "s1",
+      getSessionName: () => "t",
+    },
+  };
   try {
     const inbox = join(directory, `${process.pid}.inbox`);
     mkdirSync(inbox, { recursive: true });
@@ -44,7 +52,10 @@ test("the extension hands each message kiln leaves to Pi once, as a follow-up, a
     handlers.get("session_start")?.({}, ctx);
     handlers.get("session_start")?.({}, ctx);
     // The record names this process by the start time kiln itself reads for it.
-    expect(piStatus(process.pid, processStartedAt(process.pid) ?? 0).id).toBe("s1");
+    const fork = piStatus(process.pid, processStartedAt(process.pid) ?? 0);
+    expect(fork.id).toBe("s1");
+    expect(piParents([fork, { id: "source", sessionFile: "parent.jsonl" }])[0]?.parentSessionId).toBe("source");
+    expect(piParents([fork])[0]?.parentSessionId).toBeUndefined();
     writeFileSync(join(inbox, "2.tmp"), JSON.stringify({ text: "half written" }));
     writeFileSync(join(inbox, "3.json"), JSON.stringify({ text: "after start" }));
     for (let tries = 0; sent.length < 2 && tries < 50; tries++) await Bun.sleep(20);

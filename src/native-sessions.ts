@@ -23,7 +23,7 @@ import {
   opencodeSessions,
   opencodeWorkdir,
 } from "./opencode";
-import { piStatus } from "./pi-status";
+import { piParents, piStatus } from "./pi-status";
 import { attachParents, rememberParents, restartStopped } from "./saved-sessions";
 import {
   type Activity,
@@ -235,11 +235,12 @@ export function finishedClaudeJobs(listed: readonly ClaudeAgent[]): Session[] {
     )
       return [];
     const transcript = claudeTranscript(item.cwd, item.sessionId);
-    const { title, workdir } = transcript ? readTranscript(transcript) : {};
+    const { title, parentSessionId, workdir } = transcript ? readTranscript(transcript) : {};
     return [
       {
         agent: "claude" as const,
         id: item.sessionId,
+        parentSessionId,
         title: title ?? item.name,
         cwd: item.cwd,
         workdir,
@@ -310,7 +311,7 @@ async function claudeSessions(
     )
     .flatMap((item) => {
       const transcript = claudeTranscript(item.cwd, item.sessionId);
-      const { title, workdir, turnEnded, limited } = transcript ? readTranscript(transcript) : {};
+      const { title, parentSessionId, workdir, turnEnded, limited } = transcript ? readTranscript(transcript) : {};
       const status = claudeStatus(
         item.status,
         claudeRecord(item.pid),
@@ -327,6 +328,7 @@ async function claudeSessions(
         pid: item.pid,
         processStart: item.processStart,
         id: item.sessionId,
+        parentSessionId,
         title: title ?? item.name,
         agent: "claude" as const,
         cwd: processCwd(item.pid) ?? item.cwd,
@@ -479,30 +481,35 @@ function firstLine(path: string): string | undefined {
   }
 }
 
-/** A rollout's opening record never changes, so each file is read once. */
-const rolloutThreads = new Map<string, { id: string; parent?: string } | undefined>();
+type RolloutThread = { id: string; parent?: string; forkedFrom?: string };
 
-function rolloutThread(path: string): { id: string; parent?: string } | undefined {
+/** A rollout's opening record never changes, so each file is read once. */
+const rolloutThreads = new Map<string, RolloutThread | undefined>();
+const rolloutPath = /\/sessions\/.*\/rollout-[^/]+\.jsonl$/;
+
+function rolloutThread(path: string): RolloutThread | undefined {
   if (rolloutThreads.has(path)) return rolloutThreads.get(path);
   const line = firstLine(path);
   // The record is written after the file is opened, so an empty rollout is read again on the next pass.
   if (line === undefined) return undefined;
-  let thread: { id: string; parent?: string } | undefined;
+  let thread: RolloutThread | undefined;
   try {
     const record = JSON.parse(line) as {
       type?: unknown;
       payload?: {
         id?: unknown;
         parent_thread_id?: unknown;
+        forked_from_id?: unknown;
         source?: { subagent?: { thread_spawn?: { parent_thread_id?: unknown } } };
       };
     };
     if (record.type === "session_meta" && typeof record.payload?.id === "string") {
-      const { id, parent_thread_id: legacyParent, source } = record.payload;
+      const { id, parent_thread_id: legacyParent, forked_from_id: forkedFromId, source } = record.payload;
       const parent = source?.subagent?.thread_spawn?.parent_thread_id;
       thread = {
         id,
         parent: typeof parent === "string" ? parent : typeof legacyParent === "string" ? legacyParent : undefined,
+        forkedFrom: typeof forkedFromId === "string" ? forkedFromId : undefined,
       };
     }
   } catch {
@@ -512,20 +519,57 @@ function rolloutThread(path: string): { id: string; parent?: string } | undefine
   return thread;
 }
 
+/** A subagent keeps its spawn parent; a fork of a conversation names the thread it was forked from. */
+function rolloutParent(thread: RolloutThread): string | undefined {
+  return thread.parent ?? thread.forkedFrom;
+}
+
+/** The thread a rollout file names, when the process holds several. */
+export function codexRolloutParent(
+  files: readonly string[],
+  threadId: string,
+  read: (path: string) => RolloutThread | undefined = rolloutThread,
+): string | undefined {
+  for (const path of files) {
+    if (!rolloutPath.test(path)) continue;
+    const thread = read(path);
+    if (thread?.id === threadId) return rolloutParent(thread);
+  }
+  return undefined;
+}
+
 /**
  * The thread a `codex exec` run answers as, which is the id its commands see in `CODEX_THREAD_ID`. The process
  * holds a rollout for it and one for each sub-agent it starts; every sub-agent's rollout names the thread that
- * started it, so the run's own thread is the one with no parent.
+ * started it, so the run's own thread is the one with no sub-agent parent. A fork keeps its source as its parent
+ * when both rollouts are held, while a forked run without its source held still answers as its own fork thread.
  */
+function codexExecOwnThread(
+  files: readonly string[],
+  read: (path: string) => RolloutThread | undefined = rolloutThread,
+): RolloutThread | undefined {
+  const threads = [
+    ...new Map(
+      files
+        .filter((path) => rolloutPath.test(path))
+        .flatMap((path) => {
+          const thread = read(path);
+          return thread ? ([[thread.id, thread]] as const) : [];
+        }),
+    ).values(),
+  ];
+  const ids = new Set(threads.map((thread) => thread.id));
+  const roots = threads.filter(
+    (thread) => thread.parent === undefined && (thread.forkedFrom === undefined || !ids.has(thread.forkedFrom)),
+  );
+  return roots.length === 1 ? roots[0] : undefined;
+}
+
 export function codexExecThread(
   files: readonly string[],
-  read: (path: string) => { id: string; parent?: string } | undefined = rolloutThread,
+  read: (path: string) => RolloutThread | undefined = rolloutThread,
 ): string | undefined {
-  const threads = files
-    .filter((path) => /\/sessions\/.*\/rollout-[^/]+\.jsonl$/.test(path))
-    .flatMap((path) => read(path) ?? []);
-  const roots = threads.filter((thread) => thread.parent === undefined);
-  return roots.length === 1 ? roots[0]?.id : undefined;
+  return codexExecOwnThread(files, read)?.id;
 }
 
 function hasTerminal(pid: number): boolean {
@@ -541,12 +585,14 @@ function hasTerminal(pid: number): boolean {
  * and RPC modes other programs drive. Only a Pi that kiln started reports its identity and activity.
  */
 async function piProcesses(): Promise<AgentProcess[]> {
-  return (await pidsNamed("pi")).flatMap((pid) => {
-    const cwd = processCwd(pid);
-    if (!cwd || !hasTerminal(pid) || isDaemon(pid)) return [];
-    const started = startedAt(pid);
-    return [{ pid, agent: "pi" as const, cwd, startedAt: started, ...piStatus(pid, started) }];
-  });
+  return piParents(
+    (await pidsNamed("pi")).flatMap((pid) => {
+      const cwd = processCwd(pid);
+      if (!cwd || !hasTerminal(pid) || isDaemon(pid)) return [];
+      const started = startedAt(pid);
+      return [{ pid, agent: "pi" as const, cwd, startedAt: started, ...piStatus(pid, started) }];
+    }),
+  );
 }
 
 /**

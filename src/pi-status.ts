@@ -34,7 +34,14 @@ function piActivity(status: unknown): Activity | undefined {
   }
 }
 
-export type PiStatus = { id?: string; title?: string; activity?: Activity; lastActiveAt?: number };
+export type PiStatus = {
+  sessionFile?: string;
+  parentFile?: string;
+  id?: string;
+  title?: string;
+  activity?: Activity;
+  lastActiveAt?: number;
+};
 
 /** A Pi started without kiln's extension has no record; a record for another process with this pid is ignored. */
 export function piStatus(pid: number, startedAt: number): PiStatus {
@@ -42,6 +49,8 @@ export function piStatus(pid: number, startedAt: number): PiStatus {
     const record = JSON.parse(readFileSync(join(statusDirectory(), `${pid}.json`), "utf8"));
     if (record.pid !== pid || record.startedAt !== Math.trunc(startedAt)) return {};
     return {
+      sessionFile: typeof record.sessionFile === "string" ? record.sessionFile : undefined,
+      parentFile: typeof record.parentFile === "string" ? record.parentFile : undefined,
       id: typeof record.sessionId === "string" ? record.sessionId : undefined,
       title: typeof record.title === "string" ? record.title : undefined,
       activity: piActivity(record.activity),
@@ -55,4 +64,13 @@ export function piStatus(pid: number, startedAt: number): PiStatus {
 /** Where kiln leaves messages for a Pi it started; the extension creates it, so a Pi without it cannot take one. */
 export function piInbox(pid: number): string {
   return join(statusDirectory(), `${pid}.inbox`);
+}
+
+/** Pi links forks by session path. Only resolve paths reported by live Pi processes. */
+export function piParents<T extends PiStatus>(rows: T[]) {
+  const ids = new Map(rows.filter((row) => row.sessionFile && row.id).map((row) => [row.sessionFile, row.id]));
+  return rows.map(({ sessionFile, parentFile, ...row }) => ({
+    ...row,
+    parentSessionId: parentFile && parentFile !== sessionFile ? ids.get(parentFile) : undefined,
+  }));
 }

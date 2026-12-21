@@ -454,3 +454,33 @@ test("a resumed Codex id does not clear a startup prompt or receive a message pr
   expect(controller.snapshot().error).toContain("workspace trust");
   expect(posts).toBe(0);
 });
+
+test("an archived Codex pane cannot strand a draft, and its replacement uses the shared daemon", async () => {
+  let binding: OrchestratorBinding = { pane: "codex-old", agent: "codex", startedAt: 1 };
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    cwd: "/fixture",
+    deps: {
+      loadBinding: () => binding,
+      saveBinding: (b) => {
+        binding = b;
+        return true;
+      },
+      claimBinding: (b) => {
+        binding = b;
+        return true;
+      },
+      paneAlive: () => true,
+      readScreen: () => ({
+        text: "This thread was archived\nPress U to unarchive this thread and continue here.",
+        width: 80,
+      }),
+      startAuto: async (_, settings) => {
+        expect(settings.agents.codex).toEqual(["codex", "--remote", "unix://"]);
+        return { kind: "attach", name: "codex-replacement" };
+      },
+    },
+  });
+  await controller.send("hello", [], []);
+  expect(controller.snapshot()).toMatchObject({ pane: "codex-replacement", state: "starting", queued: 1 });
+});

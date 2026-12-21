@@ -113,12 +113,24 @@ export function orchestratorBootstrapPrompt(command = replyCommand(), startedAt?
   ].join("\n");
 }
 
+const archived = "The Codex orchestrator was archived. Send to start a new session.";
+
+// Codex can otherwise open an in-process thread that never accepts Kiln's turn/start calls.
+function orchestratorSettings(settings: Settings): Settings {
+  const command = settings.agents.codex;
+  if (command.some((arg) => arg === "--remote" || arg.startsWith("--remote=") || arg === "--no-daemon"))
+    return settings;
+  return { ...settings, agents: { ...settings.agents, codex: [...command, "--remote", "unix://"] } };
+}
+
 function detectStartupBlocker(
   pane: string,
   readScreen: (pane: string) => { text: string; width: number } | undefined,
 ): string | undefined {
   const text = readScreen(pane)?.text;
   if (!text) return undefined;
+  if (text.includes("This thread was archived") && text.includes("Press U to unarchive this thread and continue here."))
+    return archived;
   const codex = codexStartupBlocker(text);
   if (codex) return codex.reason;
   if (text.includes("Do you trust the contents of this project?") && text.includes("Yes, I trust this folder")) {
@@ -392,7 +404,7 @@ export function createOrchestrator({
           state = "starting";
           if (identity && resumingId !== identity) {
             resumingId = identity;
-            void resumeBound(found, settings())
+            void resumeBound(found, orchestratorSettings(settings()))
               .then((outcome) => {
                 if ("problem" in outcome) {
                   failedResumeId = identity;
@@ -421,6 +433,10 @@ export function createOrchestrator({
       } else {
         if (state !== "ready" || !canReceive(found)) {
           checkStartup(pane);
+          if (!error && found.agent === "codex" && found.id && !canReceive(found)) {
+            error = `Codex is disconnected. Run kiln reconnect ${sessionIdentity(found)}`;
+            state = "error";
+          }
           if (error || !canReceive(found)) {
             onChange();
             return;
@@ -446,9 +462,9 @@ export function createOrchestrator({
 
   async function ensure(sessions: readonly Session[]): Promise<void> {
     sync(sessions);
-    if (currentSession) return;
+    if (currentSession && error !== archived) return;
     if (starting) return starting;
-    if (currentBinding?.pane && paneAlive(currentBinding.pane)) return;
+    if (currentBinding?.pane && error !== archived && paneAlive(currentBinding.pane)) return;
     if (currentBinding && now() - currentBinding.startedAt < CLAIM_TTL_MS && !currentBinding.pane) return;
 
     const run = (async () => {
@@ -462,6 +478,7 @@ export function createOrchestrator({
           onChange();
           return;
         }
+        currentSession = undefined;
         currentBinding = { startedAt };
         state = "starting";
         error = undefined;
@@ -469,7 +486,7 @@ export function createOrchestrator({
 
         const workspace = cwd ?? defaultWorkspaceDir();
         const prompt = orchestratorBootstrapPrompt(deps.kilnCommand, startedAt);
-        const outcome = await startAuto(workspace, settings(), prompt);
+        const outcome = await startAuto(workspace, orchestratorSettings(settings()), prompt);
         if (outcome.kind === "attach") {
           const agentPrefix = outcome.name.split("-")[0] as Agent | undefined;
           const nextBinding: OrchestratorBinding = {
@@ -522,7 +539,7 @@ export function createOrchestrator({
 
     // Always revalidate binding against latest sessions before dispatching.
     sync(sessions);
-    if (!currentSession) await ensure(sessions);
+    if (!currentSession || error === archived) await ensure(sessions);
     const recipient = currentSession;
     if (recipient && state === "ready" && outbox.length === 0) {
       const to = sessionIdentity(recipient);
