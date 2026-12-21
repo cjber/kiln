@@ -183,7 +183,10 @@ fun classifyMobileSessions(
                             repo,
                             OrchestratorTone.READY,
                         )
-            row.activity == Activity.IDLE && mergedPr == null && !waitingOnCi ->
+            row.activity == Activity.IDLE &&
+                row.where != Place.CLOUD &&
+                mergedPr == null &&
+                !waitingOnCi ->
                 blockers +=
                     3 to
                         OrchestratorBlockerRow(
@@ -265,6 +268,15 @@ private fun toneBadgeBg(tone: OrchestratorTone): Color? =
         else -> null
     }
 
+internal fun draftRows(
+    current: List<OrchestratorBlockerRow>,
+    ids: List<String>?,
+): List<OrchestratorBlockerRow> {
+    if (ids == null) return current
+    val byId = current.associateBy { it.row.id }
+    return ids.mapIndexedNotNull { index, id -> byId[id]?.copy(number = index + 1) }
+}
+
 @Composable
 fun OrchestratorPanel(
     rows: List<Row>,
@@ -284,8 +296,8 @@ fun OrchestratorPanel(
             classifyMobileSessions(rows, feed?.identity, hiddenIds, now)
         }
     var draft by rememberSaveable { mutableStateOf("") }
-    var draftNeedsYou by remember { mutableStateOf<List<OrchestratorBlockerRow>?>(null) }
-    val needsYou = draftNeedsYou ?: status.needsYou
+    var draftIds by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    val needsYou = draftRows(status.needsYou, draftIds)
     val chatState = rememberLazyListState()
     val messages = feed?.messages.orEmpty()
 
@@ -564,8 +576,9 @@ fun OrchestratorPanel(
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { next ->
-                            if (next.isBlank()) draftNeedsYou = null
-                            else if (draft.isBlank()) draftNeedsYou = status.needsYou
+                            if (next.isBlank()) draftIds = null
+                            else if (draft.isBlank())
+                                draftIds = status.needsYou.mapTo(arrayListOf()) { it.row.id }
                             draft = next
                         },
                         modifier = Modifier.weight(1f),
@@ -585,9 +598,9 @@ fun OrchestratorPanel(
                         onClick = {
                             val text = draft.trim()
                             if (text.isNotEmpty()) {
-                                val blockerIds = needsYou.map { it.row.id }
+                                val blockerIds = draftIds.orEmpty()
                                 draft = ""
-                                draftNeedsYou = null
+                                draftIds = null
                                 onSend(text, blockerIds)
                             }
                         },

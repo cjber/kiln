@@ -115,4 +115,12 @@ class OrchestratorTest {
                 .copy(prs = listOf(pr(11, draft = true), pr(10, queued = true)))
         assertEquals(0, classifyMobileSessions(listOf(session)).needsYou.size)
     }
+
+    @Test
+    fun `restoring a draft preserves numbering even if a session leaves`() {
+        val current =
+            classifyMobileSessions(listOf(row("codex:b", activity = Activity.IDLE))).needsYou
+        val restored = draftRows(current, arrayListOf("codex:a", "codex:b"))
+        assertEquals(2, restored.single().number)
+    }
 }
