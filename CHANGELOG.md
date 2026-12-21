@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.46.2] - 2026-12-21
+
 - **See when the orchestrator is working.** The cursor blinks while you type and moves with every space. The input area shows when a message is sending, queued or blocked. Codex uses its shared daemon so the orchestrator can receive messages.
 - **Keep forks with their parent sessions.** Kiln uses the source session recorded by each provider to group forks under their live parent.
 
