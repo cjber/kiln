@@ -678,6 +678,8 @@ export function startServer({
           orchestrator.sync(listed);
           const snap = orchestrator.snapshot();
           const status = classifySessions(listed, pullsByIdentity, {
+            // Android numbers worker rows locally. Keep their IDs valid when it sends a draft.
+            includeWorkers: true,
             excludeIdentity: snap.identity,
             excludePane: snap.pane,
           });

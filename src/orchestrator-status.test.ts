@@ -433,3 +433,12 @@ test("a hidden worker cannot claim its parent's failing PR", () => {
   );
   expect(status.needsYou.map((row) => row.session.id)).toEqual(["root"]);
 });
+
+test("phone drafts can still address a worker numbered by Android", () => {
+  const root = makeSession("root");
+  const worker = makeSession("child", { parentSessionId: "root", activity: "idle" });
+  const rows = [root, worker];
+  const phone = classifySessions(rows, new Map(), { includeWorkers: true });
+  expect(phoneBlockers(phone.needsYou, [sessionIdentity(worker)])?.[0]?.session).toBe(worker);
+  expect(classifySessions(rows, new Map()).needsYou).toEqual([]);
+});

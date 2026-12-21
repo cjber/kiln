@@ -62,6 +62,7 @@ export type OrchestratorRow =
 export type ClassifyOptions = {
   excludeIdentity?: string;
   excludePane?: string;
+  includeWorkers?: boolean;
 };
 
 const newest = (prs: readonly PullRequest[]): PullRequest | undefined =>
@@ -148,9 +149,9 @@ export function classifySessions(
 
   // Process most recently active sessions first so PR-level blocker deduplication awards the PR to the freshest owner.
   // Managed workers leave PR ownership to their parent, except a live worker waiting on input.
-  const parents = sessionParents(sessions);
+  const parents = options.includeWorkers ? undefined : sessionParents(sessions);
   const ordered = sessions
-    .filter((session) => !parents.get(session) || (session.lifecycle === undefined && session.activity === "waiting"))
+    .filter((session) => !parents?.get(session) || (session.lifecycle === undefined && session.activity === "waiting"))
     .sort((left, right) => (right.lastActiveAt ?? 0) - (left.lastActiveAt ?? 0));
 
   for (const session of ordered) {

@@ -258,7 +258,7 @@ Peer access trusts the local operating-system user: any program running as that 
 
 Directory headings are orange. Sessions needing permission are yellow, ready sessions have a bright green dot, and working sessions use subdued text. The header counts input requests even when children are collapsed. Open a yellow session to answer in the provider TUI.
 
-Press `O` or run `kiln orchestrator` to steer sessions from one input box. The Android app has the same Orchestrator view. The numbered `needs you` list includes sessions ready for input. Workers appear only when they ask for input. Independent forks stay visible. Sessions waiting on running checks or a merge queue stay active unless they need intervention.
+Press `O` or run `kiln orchestrator` to steer sessions from one input box. The Android app has the same Orchestrator view. The numbered `needs you` list includes sessions ready for input. In the terminal, workers appear only when they ask for input. Independent forks stay visible. Sessions waiting on running checks or a merge queue stay active unless they need intervention.
 
 Each session row carries a dim line with its repository, worktree, branch, pull request and count of changed files. An expanded session shows `⌄` in place of `›` and its children under it, each with the same line.
 
