@@ -337,6 +337,7 @@ test("bounds text, skips malformed rows, leaves the database untouched, and reje
       new Uint8Array([0x12, 0x05, 0x61]),
     ]);
     add(db, 2, assistantStep({ response: "ok", modified: "ok" }), 15, 3);
+    db.run("INSERT INTO steps (idx, step_type, status, step_payload) VALUES (3,15,3,zeroblob(5000000))");
   } finally {
     db.close();
   }
@@ -348,7 +349,7 @@ test("bounds text, skips malformed rows, leaves the database untouched, and reje
     { id: "0", at: undefined, kind: "you", text: `${"x".repeat(4_000)}…` },
     { id: "2", at: undefined, kind: "agent", text: "ok" },
   ]);
-  expect(page.cursor).toBe("3");
+  expect(page.cursor).toBe("4");
   expect(page.reset).toBe(true);
   expect(readFileSync(path).equals(before)).toBe(true);
 });

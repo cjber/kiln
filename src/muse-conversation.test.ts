@@ -244,6 +244,7 @@ test("pages at 200 items and keeps the latest items on reset", () => {
   expect(first.items.at(-1)?.text).toBe("item-204");
   expect(read(first.cursor)).toEqual({ items: [], cursor: first.cursor, reset: false });
 
+  appendFileSync(path, Buffer.from([0xff, 10]));
   appendFileSync(
     path,
     records(205, 205)

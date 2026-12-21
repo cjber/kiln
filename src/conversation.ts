@@ -178,24 +178,24 @@ export function readConversation(
     start = end - body.length;
   }
   // Only complete lines are consumed; a line still being written is read on the next call.
-  const last = body.lastIndexOf(10);
-  const complete = last === -1 ? body.subarray(0, 0) : body.subarray(0, last + 1);
   const items: Item[] = [];
   let consumed = 0;
-  for (const line of complete.toString("utf8").split("\n")) {
-    if (resume && Number.isFinite(appendLimit)) consumed += Buffer.byteLength(line) + 1;
+  while (consumed < body.length) {
+    const newline = body.indexOf(10, consumed);
+    if (newline === -1) break;
+    const line = body.toString("utf8", consumed, newline);
+    consumed = newline + 1;
     if (!line) continue;
     try {
       items.push(...toItems(JSON.parse(line)));
-      if (resume && items.length >= appendLimit)
-        return { items, cursor: `${info.ino}:${start + consumed}`, reset: false };
+      if (resume && items.length >= appendLimit) break;
     } catch {
       // A malformed line holds nothing to show.
     }
   }
   return {
     items: resume ? items : items.slice(-limit),
-    cursor: `${info.ino}:${start + complete.length}`,
+    cursor: `${info.ino}:${start + consumed}`,
     reset: !resume,
   };
 }

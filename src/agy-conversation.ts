@@ -109,7 +109,6 @@ type StepRow = {
   step_type: number;
   status: number;
   payload: Uint8Array | null;
-  size: number;
 };
 
 /** One user or visible assistant item from a stored `gemini_coder.Step` protobuf payload. */
@@ -130,7 +129,7 @@ function stepItem(row: StepRow): Item | undefined {
 }
 
 const columns =
-  "idx, step_type, status, CASE WHEN length(step_payload) <= ? THEN step_payload ELSE NULL END AS payload, COALESCE(length(step_payload), 0) AS size";
+  "idx, step_type, status, CASE WHEN length(step_payload) <= ? THEN step_payload ELSE NULL END AS payload";
 
 /** A first read walks backwards. When a reply is being written, retry from that step on the next poll. */
 function readPage(path: string, start?: number): Page {
@@ -156,7 +155,7 @@ function readPage(path: string, start?: number): Page {
           if (item) items.push(item);
         }
       }
-      bytes += row.size;
+      bytes += row.payload?.byteLength ?? 0;
       if (items.length >= pageLimit || bytes >= maxScanBytes) break;
     }
     return { items: tail ? items.reverse() : items, cursor: String(next ?? 0), reset: tail };
