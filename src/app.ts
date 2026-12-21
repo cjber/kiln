@@ -789,10 +789,10 @@ export function createApp({
     y = height - footer.length - (current ? 2 : 1) - (mode === "agent" ? 1 : 0);
     x = area.x;
     if (mode === "agent") {
-      write("new ", color.fgDim);
       const choices = startChoices(settings);
       const names = choices.map((agent) => (agent === "auto" ? "Auto" : agentName(agent)));
       const compact = names.reduce((total, name) => total + displayWidth(name) + 3, 4) > width - 2;
+      if (!compact || 10 + displayWidth(names[agentIndex] ?? "") <= width - 2) write("new ", color.fgDim);
       if (compact) write("‹ ", color.comment);
       for (const [index, agent] of choices.entries()) {
         const selected = index === agentIndex;
@@ -899,10 +899,11 @@ function headerLine(
         Math.max(displayWidth(` ${waiting}!`), width - 4 - (filter ? 2 + displayWidth(filter) : 0)),
       )
     : "";
-  // Columns left after the summary for ` /query`, keeping at least one character of the query.
-  const room = (summary: string) => width - displayWidth(`kiln${summary}${waitingText}`) - (filter ? 3 : 0);
-  const summary = [` ${tasks} tasks · ${sort}`, ` ${tasks} tasks`, ""].find((option) => room(option) >= 0) ?? "";
-  const query = filter && room(summary) >= 0 ? ` /${fit(filter, room(summary) + 1, "start")}` : "";
+  // Drop optional counts before truncating the text being typed.
+  const room = width - displayWidth(`kiln${waitingText}`);
+  const query = filter && room > 2 ? ` /${fit(filter, room - 2, "start")}` : "";
+  const summary =
+    [` ${tasks} tasks · ${sort}`, ` ${tasks} tasks`].find((option) => displayWidth(option + query) <= room) ?? "";
   return { summary, waiting: waitingText, query };
 }
 
@@ -932,8 +933,8 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           "enter open",
           ...(expanded ? [toggle, "e edits"] : ["e edits", toggle]),
           "esc clear",
-          "/ filter",
           "n new",
+          "/ filter",
           "j/k move",
           close ?? "",
         ],
@@ -955,6 +956,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           "h/l pick · enter dir · esc",
           "h/l · enter dir · esc",
           "h/l pick enter esc",
+          "h/l enter esc",
         ],
         width,
       );

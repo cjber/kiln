@@ -153,6 +153,9 @@ test("with nothing to select the hints drop row keys, and a kept filter offers e
 
 test("a narrow terminal keeps the waiting count, the typed query and the way out of each prompt", async () => {
   const tiny = { width: 20, height: 8 };
+  expect(await frameAfter([], tiny, [], "no agents")).toContain("n new");
+  expect(await frameAfter([waitingSession], tiny, ["/", ..."wrongvalue"], "no sessions")).toContain("value");
+  expect(await frameAfter([], { width: 16, height: 8 }, ["n", "j", "j", "j"], "OpenCode")).toContain("h/l enter esc");
   const waiting = Array.from({ length: 15 }, (_, i) => ({ ...waitingSession, id: String(i) }));
   expect(await frameAfter(waiting, tiny, [], "15 waiting")).not.toContain("need inpu");
   expect(await frameAfter(waiting, tiny, ["/", "a", "t", "l"], "/atl")).toContain("15!");
