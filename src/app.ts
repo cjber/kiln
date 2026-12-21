@@ -33,7 +33,7 @@ import {
   type Session,
   sessionDirectory,
   sessionIdentity,
-  sessionParents,
+  treeParents,
 } from "./sessions";
 import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
@@ -386,7 +386,7 @@ export function createApp({
       getSessions: () => sessions,
       getPulls: () => pulls,
       getQuota: () => quota,
-      getNow: () => now,
+      getNow: () => Date.now(),
       getProblem: () => problem,
       getNotice: () => notice,
       clearNotice: () => {
@@ -423,10 +423,13 @@ export function createApp({
       }
       if (!refreshRun) runAction(refresh());
     }, refreshMs);
+    let halfSecond = false;
     clock = setInterval(() => {
+      halfSecond = !halfSecond;
+      if (!orchestrating && halfSecond) return;
       now = Date.now();
       invalidate();
-    }, 1_000);
+    }, 500);
   }
 
   function stop() {
@@ -532,7 +535,7 @@ export function createApp({
       if (filter.trim() && !nextFilter.trim() && current) {
         selection = selectionAt(list, at);
         // Filtering reveals descendants even when their ancestors are collapsed.
-        const parents = sessionParents(sessions);
+        const parents = treeParents(sessions);
         const next = new Set(expanded);
         for (let parent = parents.get(current); parent; parent = parents.get(parent)) {
           next.add(sessionIdentity(parent));

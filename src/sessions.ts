@@ -48,6 +48,8 @@ export type Session = {
   processStart?: number;
   /** The live session whose agent spawned this process. */
   parentSessionPid?: number;
+  /** Independent history source, used only to draw the tree. */
+  forkedFromId?: string;
   parentSessionId?: string;
   parentSessionAgent?: Agent;
   /** The kiln id `kiln msg spawn` recorded for the session that started this one; it outranks process ancestry. */
@@ -391,13 +393,13 @@ export async function listSessions(
 }
 
 /** Provider relationships survive daemon execution, where children have no terminal PID. */
-export function sessionParents(sessions: readonly Session[]): Map<Session, Session | undefined> {
+export function sessionParents(sessions: readonly Session[], includeForks = false): Map<Session, Session | undefined> {
   const ids = new Map<string, Session[]>();
   const pids = new Map<number, Session[]>();
   const identities = new Map<string, Session[]>();
   for (const session of sessions) {
-    if (!session.remote && session.id !== undefined) {
-      const key = `${session.agent}:${session.id}`;
+    if (session.id !== undefined) {
+      const key = `${session.remote?.device.name ?? ""}:${session.agent}:${session.id}`;
       const group = ids.get(key) ?? [];
       group.push(session);
       ids.set(key, group);
@@ -418,11 +420,12 @@ export function sessionParents(sessions: readonly Session[]): Map<Session, Sessi
       session.spawnParent === undefined
         ? undefined
         : identities.get(session.spawnParent)?.find((parent) => parent !== session);
+    const source = session.parentSessionId ?? (includeForks ? session.forkedFromId : undefined);
     const provider =
-      session.parentSessionId === undefined
+      source === undefined
         ? undefined
         : ids
-            .get(`${session.parentSessionAgent ?? session.agent}:${session.parentSessionId}`)
+            .get(`${session.remote?.device.name ?? ""}:${session.parentSessionAgent ?? session.agent}:${source}`)
             ?.find((parent) => parent !== session);
     const process =
       session.parentSessionPid === undefined
@@ -446,9 +449,13 @@ export function sessionParents(sessions: readonly Session[]): Map<Session, Sessi
   return parents;
 }
 
+/** A fork is a sibling conversation for lifecycle and messaging, a child only for display. */
+export function treeParents(sessions: readonly Session[]) {
+  return sessionParents(sessions, true);
+}
+
 /** Keep children directly beneath their parent, preserving the order within each group. */
-export function nestSessions(sessions: readonly Session[]): Session[] {
-  const parents = sessionParents(sessions);
+export function nestSessions(sessions: readonly Session[], parents = treeParents(sessions)): Session[] {
   const children = new Map<Session | undefined, Session[]>();
   for (const session of sessions) {
     const parent = parents.get(session);

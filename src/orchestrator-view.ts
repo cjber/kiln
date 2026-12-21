@@ -78,8 +78,35 @@ function padLeft(value: string, width: number): string {
   return " ".repeat(Math.max(0, width - displayWidth(value))) + value;
 }
 
+function treeTitle(text: string, depth = 0): string {
+  return depth ? `${"  ".repeat(depth - 1)}↳ ${text}` : text;
+}
+
+const graphemes = new Intl.Segmenter();
+
+// Prose wrapping trims whitespace. The editor must keep every cell, including trailing spaces.
+function inputLines(value: string, width: number): string[] {
+  const lines = [];
+  let line = "";
+  let columns = 0;
+  for (const { segment } of graphemes.segment(value)) {
+    const size = displayWidth(segment);
+    if (segment === "\n" || (columns && columns + size > width)) {
+      lines.push(line);
+      line = "";
+      columns = 0;
+    }
+    if (segment !== "\n") {
+      line += segment;
+      columns += size;
+    }
+  }
+  lines.push(line);
+  return lines;
+}
+
 function dropLastGrapheme(value: string): string {
-  const parts = Array.from(new Intl.Segmenter().segment(value), (part) => part.segment);
+  const parts = Array.from(graphemes.segment(value), (part) => part.segment);
   parts.pop();
   return parts.join("");
 }
@@ -143,6 +170,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
   let selectedIndex = 0;
   let sideBySide = false;
   let input = "";
+  let blinkStart = props.getNow();
   let frozenBlockers: readonly OrchestratorBlocker[] | undefined;
   let chatScrollFromBottom = 0;
   let notice = "";
@@ -219,6 +247,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
   function keys(key: Key): boolean {
     if (!isTyped(key)) return false;
     const name = key.base;
+    blinkStart = props.getNow();
     if (key.ctrl && name === "c") {
       props.onQuit();
       return true;
@@ -460,7 +489,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
               x = writePanel(
                 x,
                 rowY,
-                fitEnd(item.title, titleBudget),
+                fitEnd(treeTitle(item.title, item.depth), titleBudget),
                 stale ? color.comment : sel ? color.fgBright : color.fg,
                 bg,
                 sel && !stale,
@@ -527,7 +556,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
               x = writePanel(
                 x,
                 rowY,
-                padToWidth(fitEnd(item.title, titleWidth), titleWidth),
+                padToWidth(fitEnd(treeTitle(item.title, item.depth), titleWidth), titleWidth),
                 sel ? color.fgBright : color.fg,
                 bg,
                 sel,
@@ -572,7 +601,14 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
               const sumBudget = Math.max(8, pw - rightWidth - 6);
               let x = writePanel(px + 1, rowY, sel ? "› " : "  ", sel ? color.peach : color.comment, bg, sel);
               x = writePanel(x, rowY, "✓ ", color.green, bg);
-              writePanel(x, rowY, fitEnd(item.summary, sumBudget), sel ? color.fg : color.fgDim, bg, sel);
+              writePanel(
+                x,
+                rowY,
+                fitEnd(treeTitle(item.summary, item.depth), sumBudget),
+                sel ? color.fg : color.fgDim,
+                bg,
+                sel,
+              );
               const rx = px + pw - rightWidth;
               if (showId) {
                 let cx = writePanel(rx, rowY, padLeft(fitEnd(item.identity, 18), 18), color.comment, bg);
@@ -624,14 +660,9 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
       hx = writeAt(hx, py, "orchestrator", color.peach, color.bg, true);
       hx = writeAt(hx, py, " · ", color.comment);
       hx = writeAt(hx, py, "auto", color.tealBright, color.bg, true);
-      const meta = snap.agent
-        ? ` (${agentName(snap.agent)}${snap.account ? ` · ${snap.account}` : ""}${snap.busy ? " · working…" : ""})`
-        : snap.state === "starting"
-          ? " (starting…)"
-          : "";
-      if (meta) hx = writeAt(hx, py, fitEnd(meta, Math.max(0, px + pw - hx - 1)), color.comment);
-      if (snap.queued > 0 && hx + 12 < px + pw) {
-        writeAt(hx, py, ` · ${snap.queued} queued`, color.yellow);
+      if (snap.agent) {
+        const meta = ` (${agentName(snap.agent)}${snap.account ? ` · ${snap.account}` : ""})`;
+        writeAt(hx, py, fitEnd(meta, Math.max(0, px + pw - hx - 1)), color.comment);
       }
 
       // Always keep the input box visible inside the panel, shrinking chat rows first on short terminals.
@@ -694,25 +725,44 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
         }
       }
 
-      if (inputDividerY > py) hline(px + 1, inputDividerY, pw - 2);
+      if (inputDividerY > py) {
+        hline(px + 1, inputDividerY, pw - 2);
+        const progress = snap.error
+          ? "blocked"
+          : snap.state === "starting"
+            ? "starting…"
+            : snap.busy
+              ? "working…"
+              : snap.queued
+                ? ""
+                : snap.messages.at(-1)?.pending
+                  ? "sending…"
+                  : "";
+        const label = [progress, snap.queued ? `${snap.queued} queued` : ""].filter(Boolean).join(" · ");
+        if (label)
+          writeAt(
+            px + 2,
+            inputDividerY,
+            fitEnd(` ● ${label} `, Math.max(0, pw - 4)),
+            snap.error ? color.red : color.yellow,
+            color.bg,
+            true,
+          );
+      }
       const activeInput = focused && typing;
       const bg = activeInput ? inputBg : color.bg;
       paint(frame, { x: px + 1, y: inputY, columns: Math.max(1, pw - 2), rows: inputRows }, { bg });
 
       if (activeInput || input.length > 0) {
         const avail = Math.max(1, pw - 6);
-        const wrapped = input
-          ? input.split("\n").flatMap((para) => {
-              const parts = wrap(para, avail);
-              return parts.length ? parts : [""];
-            })
-          : [""];
-        const shown = wrapped.slice(-inputRows);
+        const shown = inputLines(input, avail).slice(-inputRows);
+        const cursorVisible = Math.floor((now - blinkStart) / 500) % 2 === 0;
         shown.forEach((line, idx) => {
           const prefix = idx === 0 ? "› " : "  ";
           let x = writeAt(px + 2, inputY + idx, prefix, activeInput ? color.peach : color.fgDim, bg, activeInput);
           x = writeAt(x, inputY + idx, line, activeInput ? color.fgBright : color.fg, bg, activeInput);
-          if (activeInput && idx === shown.length - 1) writeAt(x, inputY + idx, "▌", color.peach, bg, true);
+          if (activeInput && cursorVisible && idx === shown.length - 1)
+            writeAt(x, inputY + idx, "▌", color.peach, bg, true);
         });
       } else {
         const phText = 'tell orchestrator: "1 approved, link 2, close 3" or "start a session in …"';

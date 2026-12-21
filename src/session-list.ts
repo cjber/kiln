@@ -1,13 +1,6 @@
 import { basename } from "node:path";
 import { type SessionSort, sortSessions } from "./session-sort";
-import {
-  agentName,
-  type Session,
-  sessionDirectory,
-  sessionIdentity,
-  sessionParents,
-  sessionRepository,
-} from "./sessions";
+import { agentName, type Session, sessionDirectory, sessionIdentity, sessionRepository, treeParents } from "./sessions";
 
 export function sessionTitle(session: Session): string {
   const title = session.place.kind === "cloud" ? session.place.title : session.title;
@@ -54,7 +47,7 @@ export function sessionRows(
   expanded: ReadonlySet<string>,
 ): ListRow[] {
   const ordered = sortSessions(sessions, order);
-  const parents = sessionParents(ordered);
+  const parents = treeParents(ordered);
   const children = new Map<Session, Session[]>();
   for (const session of ordered) {
     const parent = parents.get(session);

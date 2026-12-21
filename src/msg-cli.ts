@@ -38,7 +38,7 @@ import {
   sessionAliases,
   sessionDirectory,
   sessionIdentity,
-  sessionParents,
+  treeParents,
 } from "./sessions";
 import { loadSettings } from "./settings";
 import {
@@ -213,7 +213,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
     case "list": {
       if (rest.length || values.all || as) break;
       const found = await sessions();
-      const parents = sessionParents(found);
+      const parents = treeParents(found);
       const depth = (session: Session): number => {
         let levels = 0;
         const seen = new Set<Session>([session]);

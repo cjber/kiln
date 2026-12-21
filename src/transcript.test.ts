@@ -200,3 +200,16 @@ test("a new process carries on from where any kiln process last read a transcrip
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a Claude fork keeps the source session across subsequent messages", () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-fork-"));
+  const path = join(root, "session.jsonl");
+  try {
+    writeFileSync(path, record({ type: "system", forkedFrom: { sessionId: "parent", messageUuid: "message" } }));
+    expect(readTranscript(path).forkedFromId).toBe("parent");
+    appendFileSync(path, record({ type: "user", parentUuid: "other" }));
+    expect(readTranscript(path).forkedFromId).toBe("parent");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

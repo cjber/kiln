@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  agents,
   keepLast,
   nestSessions,
   openable,
@@ -9,6 +10,7 @@ import {
   sessionAliases,
   sessionIdentity,
   sessionParents,
+  treeParents,
   withSubagentActivity,
 } from "./sessions";
 
@@ -92,8 +94,8 @@ test("cross-provider parents use the parent's provider and keep grandchildren ne
 });
 
 test("every provider pair nests by process or explicit provider identity", () => {
-  for (const parentAgent of ["claude", "codex", "pi", "muse"] as const) {
-    for (const childAgent of ["claude", "codex", "pi", "muse"] as const) {
+  for (const parentAgent of agents) {
+    for (const childAgent of agents) {
       const parent: Session = {
         agent: parentAgent,
         id: "parent",
@@ -111,6 +113,7 @@ test("every provider pair nests by process or explicit provider identity", () =>
         place: { kind: "elsewhere" },
       };
       for (const linked of [
+        { ...child, spawnParent: sessionIdentity(parent) },
         { ...child, parentSessionPid: 1 },
         { ...child, parentSessionId: "parent", parentSessionAgent: parentAgent },
       ]) {
@@ -248,4 +251,23 @@ test("discovery keeps the last rows with unknown activity until fresh status arr
     missing: { reason: "session processes are hidden" },
   });
   expect((await read("working")).sessions).toEqual([{ ...row, activity: "working", turnEnded: false }]);
+});
+
+test("a fork nests for display without a supervisor or shared activity", () => {
+  for (const agent of agents) {
+    const source: Session = {
+      agent,
+      id: "source",
+      activity: "idle",
+      cwd: "/repo",
+      startedAt: 1,
+      place: { kind: "kiln", name: "source" },
+    };
+    const fork: Session = { ...source, id: "fork", forkedFromId: "source", activity: "working" };
+    const rows = [fork, source];
+    expect(nestSessions(rows)).toEqual([source, fork]);
+    expect(treeParents(rows).get(fork)).toBe(source);
+    expect(sessionParents(rows).get(fork)).toBeUndefined();
+    expect(withSubagentActivity(rows)[1]?.activity).toBe("idle");
+  }
 });

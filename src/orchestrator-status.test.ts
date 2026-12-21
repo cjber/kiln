@@ -377,3 +377,18 @@ test("a newer draft cannot hide running checks on another PR", () => {
   const prs = [makePr(11, { draft: true }), makePr(10, { queued: true })];
   expect(classifySessions([session], pullsFor([[session, prs]])).needsYou).toHaveLength(0);
 });
+
+test("families stay together within priority tiers before decisions are numbered", () => {
+  const parent = makeSession("root", { activity: "waiting" });
+  const fork = makeSession("fork", { activity: "waiting", lastActiveAt: 40, parentSessionId: "root" });
+  const child = makeSession("child", { activity: "waiting", lastActiveAt: 30, parentSessionId: "fork" });
+  const busy = makeSession("busy", { parentSessionId: "child" });
+  const status = classifySessions([child, fork, busy, parent], new Map());
+  expect(status.needsYou.map((row) => [row.number, row.session.id, row.depth ?? 0])).toEqual([
+    [1, "root", 0],
+    [2, "fork", 1],
+    [3, "child", 2],
+  ]);
+  expect(status.active[0]?.session.id).toBe("busy");
+  expect(status.active[0]?.depth).toBeUndefined();
+});

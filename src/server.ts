@@ -48,8 +48,8 @@ import {
   type Session,
   sessionDirectory,
   sessionIdentity,
-  sessionParents,
   sessionRepository,
+  treeParents,
 } from "./sessions";
 import { loadSettings, type Settings, SettingsError } from "./settings";
 import { spawn } from "./setup";
@@ -869,7 +869,7 @@ export function startServer({
         sessions.some((row) => row.opencodeService) && (await servedOpencodeOrigin())
           ? (id: string) => opencode.path(id)
           : undefined;
-      const parents = sessionParents(sessions);
+      const parents = treeParents(sessions);
       const looked = sessions.some((row) => row.place.kind === "kiln") ? await seen() : new Map<string, number>();
       const watched = sockets.size > 0;
       const messaging = prMessages();
