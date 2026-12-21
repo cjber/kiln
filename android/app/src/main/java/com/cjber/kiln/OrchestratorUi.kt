@@ -147,6 +147,7 @@ fun classifyMobileSessions(
             else null
         val repo = repoName(row)
         val closeable = row.where == Place.KILN || row.where == Place.BACKGROUND
+        val waitingOnCi = openPr != null && (openPr.running > 0 || openPr.queued)
 
         when {
             row.activity == Activity.WAITING ->
@@ -179,10 +180,21 @@ fun classifyMobileSessions(
                             repo,
                             OrchestratorTone.READY,
                         )
+            row.activity == Activity.IDLE && mergedPr == null && !waitingOnCi ->
+                blockers +=
+                    3 to
+                        OrchestratorBlockerRow(
+                            0,
+                            row,
+                            if (openPr != null) "ready · ${pullStateLabel(openPr)}"
+                            else "ready for input",
+                            repo,
+                            OrchestratorTone.READY,
+                        )
             (row.activity == Activity.COMPLETED ||
                 (row.activity == Activity.IDLE && mergedPr != null)) && closeable ->
                 blockers +=
-                    3 to
+                    4 to
                         OrchestratorBlockerRow(
                             0,
                             row,
@@ -236,10 +248,18 @@ private fun toneColor(tone: OrchestratorTone): Color =
     when (tone) {
         OrchestratorTone.ATTENTION -> Tui.yellow
         OrchestratorTone.DANGER -> Tui.red
-        OrchestratorTone.READY -> Tui.green
+        OrchestratorTone.READY -> Tui.ready
         OrchestratorTone.ACTIVE -> Tui.tealBright
         OrchestratorTone.DONE -> Tui.tealBright
         OrchestratorTone.MUTED -> Tui.comment
+    }
+
+private fun toneBadgeBg(tone: OrchestratorTone): Color? =
+    when (tone) {
+        OrchestratorTone.READY -> Tui.readyBg
+        OrchestratorTone.ATTENTION -> Tui.yellowBg
+        OrchestratorTone.DANGER -> Tui.redBg
+        else -> null
     }
 
 @Composable
@@ -309,23 +329,54 @@ fun OrchestratorPanel(
                             color = Tui.yellow,
                             fontWeight = FontWeight.Bold,
                         )
-                        Column(Modifier.weight(1f)) {
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 item.row.title,
                                 style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = Tui.fgBright,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                "${item.detail} · ${item.repo}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Tui.fgDim,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val accent = toneColor(item.tone)
+                                val pillBg = toneBadgeBg(item.tone)
+                                if (pillBg != null) {
+                                    Text(
+                                        "● ${item.detail}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier =
+                                            Modifier.background(pillBg, RoundedCornerShape(4.dp))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        item.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    item.repo,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Tui.orange,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        StatusDot(toneColor(item.tone))
                     }
                 }
             }

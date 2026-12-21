@@ -301,3 +301,113 @@ test("preserves FIFO outbox when mailbox posting fails instead of dropping promp
   expect(posted).toEqual(["first prompt", "second prompt"]);
   expect(controller.snapshot().queued).toBe(0);
 });
+
+test("unreachable pane stays starting, surfaces workspace trust prompts, and recovers once reachable", () => {
+  const pane = "agy-boot";
+  const stored: OrchestratorBinding = { pane, agent: "agy", startedAt: 100 };
+  let screenText = "Loading Antigravity CLI...";
+  const booting: Session = {
+    agent: "agy",
+    cwd: "/home/test/.local/state/kiln/orchestrator",
+    startedAt: 100,
+    place: { kind: "kiln", name: pane },
+  };
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: () => true,
+      readScreen: () => ({ text: screenText, width: 100 }),
+      readConversation: () => undefined,
+      pendingCount: () => 0,
+    },
+  });
+
+  // No conversation id yet: must stay starting rather than claiming ready.
+  controller.sync([booting]);
+  expect(controller.snapshot().state).toBe("starting");
+  expect(controller.snapshot().error).toBeUndefined();
+
+  // If the pane sits at Agy's trust dialog, surface it immediately as an actionable error.
+  screenText = "Do you trust the contents of this project?\n> Yes, I trust this folder";
+  controller.sync([booting]);
+  expect(controller.snapshot().state).toBe("error");
+  expect(controller.snapshot().error).toContain("workspace trust prompt");
+
+  // Once the trust dialog clears and a conversation id appears, transition cleanly to ready.
+  screenText = "Ready";
+  controller.sync([{ ...booting, id: "conv-1", activity: "idle" }]);
+  expect(controller.snapshot().state).toBe("ready");
+  expect(controller.snapshot().error).toBeUndefined();
+});
+
+test("sending while the orchestrator is busy queues without surfacing a transient wait as an error", async () => {
+  const busyOrch = makeSession("orch-busy", { activity: "working" });
+  const stored: OrchestratorBinding = {
+    identity: sessionIdentity(busyOrch),
+    pane: "agy-orch-busy",
+    startedAt: 100,
+  };
+  let queuedCount = 0;
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: () => true,
+      readConversation: () => undefined,
+      postMessage: (_to, _body, id) => {
+        queuedCount++;
+        return { id: id ?? "m1" };
+      },
+      flushMessages: async () => [
+        {
+          message: { id: "m1", from: "kiln-orchestrator", to: "agy:orch-busy", body: "hi", createdAt: 1 },
+          delivered: false,
+          reason: "Agy is working",
+        },
+      ],
+      pendingCount: () => queuedCount,
+    },
+  });
+
+  await controller.send("1 approved", [], [busyOrch]);
+  expect(controller.snapshot().error).toBeUndefined();
+  expect(controller.snapshot().queued).toBe(1);
+});
+
+test("binds daemon-owned orchestrator threads (place.kind === 'thread') by dedicated workspace", () => {
+  const workspace = "/home/test/.local/state/kiln/orchestrator";
+  let stored: OrchestratorBinding | undefined = { pane: "codex-pane", agent: "codex", startedAt: 1000 };
+  const thread: Session = {
+    agent: "codex",
+    id: "thread-99",
+    title: "Manage Kiln sessions",
+    cwd: workspace,
+    startedAt: 1050,
+    lastActiveAt: 1100,
+    activity: "idle",
+    place: { kind: "thread", id: "thread-99", attach: ["codex", "resume", "thread-99"] },
+  };
+  const unrelated: Session = makeSession("other", { agent: "codex", cwd: "/home/test/repo", startedAt: 1060 });
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    cwd: workspace,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: (binding) => {
+        stored = binding;
+        return true;
+      },
+      readConversation: () => undefined,
+      pendingCount: () => 0,
+    },
+  });
+
+  controller.sync([unrelated, thread]);
+  expect(controller.snapshot().state).toBe("ready");
+  expect(controller.snapshot().identity).toBe("codex:thread-99");
+  expect(stored?.identity).toBe("codex:thread-99");
+});

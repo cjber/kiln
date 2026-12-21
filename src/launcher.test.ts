@@ -479,6 +479,31 @@ test("an agy resume names its conversation with --conversation", () => {
   expect(agentCommand("agy", defaults, id, "go")).toEqual(["agy", "--conversation", id, "--prompt-interactive=go"]);
 });
 
+test("trustCwd passes session-scoped trustedWorkspaces to agy without overriding explicit --settings", () => {
+  const dir = "/home/test/.local/state/kiln/orchestrator";
+  expect(agentCommand("agy", defaults, undefined, "ready", false, dir)).toEqual([
+    "agy",
+    "--settings",
+    JSON.stringify({ trustedWorkspaces: [dir] }),
+    "--prompt-interactive=ready",
+  ]);
+  const id = "01a1ee06-1787-71c3-b858-29eb0cd46d25";
+  expect(agentCommand("agy", defaults, id, undefined, false, dir)).toEqual([
+    "agy",
+    "--settings",
+    JSON.stringify({ trustedWorkspaces: [dir] }),
+    "--conversation",
+    id,
+  ]);
+  const custom = { ...defaults, agents: { ...defaults.agents, agy: ["agy", "--settings", "/tmp/s.json"] } };
+  expect(agentCommand("agy", custom, undefined, "ready", false, dir)).toEqual([
+    "agy",
+    "--settings",
+    "/tmp/s.json",
+    "--prompt-interactive=ready",
+  ]);
+});
+
 test("a muse resume follows the muse word, after any wrapper, and takes no prompt", () => {
   const id = "01a1ee06-1787-71c3-b858-29eb0cd46d25";
   // Muse's resume command rejects any prompt positional; resumeStopped refuses one instead.

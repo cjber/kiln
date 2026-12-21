@@ -39,7 +39,7 @@ import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
 import { reapUnclaimed } from "./spawn";
 import { attach } from "./tmux";
-import { color, displayWidth, isTyped, openInEditor, shifted, tilde, typed, untilde } from "./tui";
+import { color, displayWidth, isTyped, openInEditor, padToWidth, shifted, tilde, typed, untilde } from "./tui";
 import { changedFiles, checkout } from "./workdir";
 import { rankedDirectories, suggestedDirectories } from "./zoxide";
 
@@ -89,7 +89,7 @@ function pullRequestLine(pr: PullRequest): string {
 const toneColor: Record<Tone, Color> = {
   active: color.fgDim,
   attention: color.yellow,
-  ready: color.tealBright,
+  ready: color.ready,
   done: color.green,
   muted: color.comment,
 };
@@ -811,15 +811,17 @@ export function createApp({
         const fitted = fit(title, titleRoom, "end");
         const padding = " ".repeat(Math.max(0, titleWidth - displayWidth(fitted) - displayWidth(count)));
         const status = sessionStatus(session);
+        const emphasized = status.tone === "ready" || status.tone === "attention";
+        const statusText = emphasized ? `● ${status.label}` : status.label;
 
         write(active ? (open ? "⌄ " : "› ") : "  ", active ? color.peach : color.comment, bg);
         write(agentName(session.agent).padEnd(9), agentColor[session.agent], bg);
         if (showAccount)
           write(fit(session.account ?? "", accountWidth - 1, "end").padEnd(accountWidth), color.fgDim, bg);
-        write(fitted, toneColor[status.tone], bg);
+        write(fitted, toneColor[status.tone], bg, emphasized);
         write(count, color.comment, bg);
         write(`${padding}  `, toneColor[status.tone], bg);
-        if (showStatus) write(status.label.padEnd(12), toneColor[status.tone], bg);
+        if (showStatus) write(padToWidth(statusText, 12), toneColor[status.tone], bg, emphasized);
         if (showPr) {
           const list = pulls.get(row.key);
           const pr = list?.length ? newestFirst(list)[0] : undefined;

@@ -162,6 +162,7 @@ export function classifySessions(
     const closeable = "verb" in sessionAction(session);
 
     let blocker: { tier: number; detail: string; tone: BlockerTone; pr?: PullRequest } | undefined;
+    const waitingOnCi = openPr !== undefined && (openPr.checks.running > 0 || openPr.queued);
     if (waiting) {
       const pr = failingPr ?? openPr;
       blocker = { tier: 0, detail: "needs input", tone: "attention", pr };
@@ -184,9 +185,16 @@ export function classifySessions(
         tone: "ready",
         pr: greenPr,
       };
-    } else if ((completed || (idle && mergedPr)) && closeable) {
+    } else if (idle && !mergedPr && !waitingOnCi) {
       blocker = {
         tier: 3,
+        detail: openPr ? `ready · ${prState(openPr)}` : "ready for input",
+        tone: "ready",
+        pr: openPr,
+      };
+    } else if ((completed || (idle && mergedPr)) && closeable) {
+      blocker = {
+        tier: 4,
         detail: mergedPr ? `PR #${mergedPr.number} merged · ready to close` : "completed · ready to close",
         tone: "done",
         pr: mergedPr,

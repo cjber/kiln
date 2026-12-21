@@ -181,6 +181,34 @@ test("short terminal keeps input box visible and Ctrl+C triggers onQuit", () => 
   expect(backs).toBe(0);
 });
 
+test("renders errors below existing chat history without wiping prior messages", () => {
+  const { controller } = fakeOrchestrator({
+    state: "error",
+    error: "Agy is waiting at its workspace trust prompt; press a to attach",
+    messages: [{ id: "m1", kind: "agent", text: "Earlier reply stays visible." }],
+  });
+
+  const view = createOrchestratorView({
+    orchestrator: controller,
+    getSessions: () => [],
+    getPulls: () => new Map(),
+    getQuota: () => [],
+    getNow: () => 1_800_000_000_000,
+    getProblem: () => "",
+    onBack: () => {},
+    onQuit: () => {},
+    onAttach: () => {},
+    onAttachPane: () => {},
+    onRefresh: () => {},
+    redraw: () => {},
+  });
+
+  const app = createTestApp({ view: view.view, keys: view.keys, columns: 100, rows: 24 });
+  const screen = app.screen().join("\n");
+  expect(screen).toContain("Earlier reply stays visible.");
+  expect(screen).toContain("error: Agy is waiting at its workspace trust prompt");
+});
+
 test("Shift+O opens orchestrator from main app list and q returns to the list; standalone q quits", async () => {
   const s1 = makeSession("s1", { title: "Session one" });
   let quitCalls = 0;
