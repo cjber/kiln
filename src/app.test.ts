@@ -139,7 +139,7 @@ const waitingSession: Session = {
 test("with nothing to select the hints drop row keys, and a kept filter offers esc clear", async () => {
   const empty = await frameAfter([], { width: 100, height: 8 }, [], "no agents running");
   expect(empty).not.toContain("need input");
-  expect(empty).toContain("n new · / filter · q quit");
+  expect(empty).toContain("n new · O orchestrator · / filter · q quit");
   expect(empty).not.toContain("enter open");
   const unmatched = await frameAfter(
     [waitingSession],
@@ -147,7 +147,7 @@ test("with nothing to select the hints drop row keys, and a kept filter offers e
     ["/", "z", "z", "enter"],
     "no sessions match",
   );
-  expect(unmatched).toContain("esc clear · n new · / filter · q quit");
+  expect(unmatched).toContain("esc clear · n new · O orchestrator · / filter · q quit");
   expect(unmatched).not.toContain("j/k move");
 });
 

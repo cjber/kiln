@@ -10,7 +10,8 @@ import { agyLimit, codexSessionLimit, opencodeLimit, piSessionLimit } from "./li
 import { museLimit } from "./muse-limit";
 import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { fallbackAgents, routeAfterLimit, routeNew, withProviderFallback } from "./routing";
-import { type Agent, agentName, type Session } from "./sessions";
+import { rebindOrchestrator } from "./saved-sessions";
+import { type Agent, agentName, type Session, sessionIdentity } from "./sessions";
 import type { Settings } from "./settings";
 import {
   claudeRefusedAt,
@@ -332,16 +333,23 @@ export async function failOverLimited(
         continue;
       }
       const moved = outcome.value;
-      if (typeof moved === "object" && moved !== null)
+      if (typeof moved === "object" && moved !== null) {
+        const handoff = moved as { child: string; receipt?: string };
+        rebindOrchestrator(
+          { identity: sessionIdentity(session), pane: place.name },
+          { identity: handoff.child, pane: undefined, agent: next.agent, account: to, startedAt: now },
+        );
         events.push({
           kind: "handoff-started",
           agent: next.agent,
           session,
           to,
-          ...(moved as { child: string; receipt?: string }),
+          ...handoff,
         });
-      else if (moved === true) events.push({ kind: "moved", session, to });
-      else reportFailed();
+      } else if (moved === true) {
+        rebindOrchestrator({ identity: sessionIdentity(session), pane: place.name }, { account: to });
+        events.push({ kind: "moved", session, to });
+      } else reportFailed();
     }
   } finally {
     running = false;

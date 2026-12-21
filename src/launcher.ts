@@ -471,7 +471,7 @@ export async function startFromPhone(
   return startSession(agent, cwd, settings, { prompt, account, phone: true });
 }
 
-async function startSession(
+export async function startSession(
   agent: AgentChoice,
   cwd: string,
   settings: Settings,

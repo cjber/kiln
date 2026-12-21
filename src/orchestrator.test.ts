@@ -1,0 +1,255 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Page } from "./conversation";
+import {
+  createOrchestrator,
+  isBootstrapPrompt,
+  ORCHESTRATOR_CONTEXT_END,
+  ORCHESTRATOR_CONTEXT_START,
+  orchestratorBootstrapPrompt,
+  stripOrchestratorContext,
+} from "./orchestrator";
+import type { OrchestratorBlocker } from "./orchestrator-status";
+import {
+  claimOrchestratorBinding,
+  clearOrchestratorBinding,
+  type OrchestratorBinding,
+  orchestratorBinding,
+  rebindOrchestrator,
+  saveOrchestratorBinding,
+} from "./saved-sessions";
+import { type Session, sessionIdentity } from "./sessions";
+import { defaults } from "./settings";
+
+const makeSession = (id: string, overrides: Partial<Session> = {}): Session => ({
+  agent: "agy",
+  id,
+  title: `Task ${id}`,
+  cwd: "/home/test",
+  startedAt: 100,
+  lastActiveAt: 200,
+  activity: "idle",
+  place: { kind: "kiln", name: `agy-${id}` },
+  ...overrides,
+});
+
+test("stripOrchestratorContext removes appended status block and preserves user text", () => {
+  const wrapped = `1 approved, close 3${ORCHESTRATOR_CONTEXT_START}1. [agy:a] (repo) Title - needs input${ORCHESTRATOR_CONTEXT_END}`;
+  expect(stripOrchestratorContext(wrapped)).toBe("1 approved, close 3");
+  expect(stripOrchestratorContext("plain message")).toBe("plain message");
+  expect(isBootstrapPrompt(orchestratorBootstrapPrompt("kiln"))).toBe(true);
+  expect(isBootstrapPrompt("hello")).toBe(false);
+});
+
+test("singleton sqlite binding claims atomically and rebinds on failover", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-orch-db-"));
+  const dbPath = join(dir, "sessions.sqlite");
+  try {
+    expect(orchestratorBinding(dbPath)).toBeUndefined();
+    expect(claimOrchestratorBinding({ startedAt: 1000 }, undefined, dbPath)).toBe(true);
+    // A second concurrent process with no prior knowledge cannot overwrite the active claim.
+    expect(claimOrchestratorBinding({ startedAt: 2000 }, undefined, dbPath)).toBe(false);
+
+    saveOrchestratorBinding(
+      { identity: "claude:old", pane: "claude-1", agent: "claude", account: "work", startedAt: 1000 },
+      dbPath,
+    );
+    expect(orchestratorBinding(dbPath)).toMatchObject({ identity: "claude:old", pane: "claude-1", account: "work" });
+
+    expect(
+      rebindOrchestrator(
+        { identity: "claude:old", pane: "claude-1" },
+        { identity: "codex:new", pane: undefined, agent: "codex", account: "default", startedAt: 3000 },
+        dbPath,
+      ),
+    ).toBe(true);
+    expect(orchestratorBinding(dbPath)).toMatchObject({
+      identity: "codex:new",
+      agent: "codex",
+      account: "default",
+      startedAt: 3000,
+    });
+
+    clearOrchestratorBinding(9999, dbPath);
+    expect(orchestratorBinding(dbPath)?.identity).toBe("codex:new");
+    clearOrchestratorBinding(3000, dbPath);
+    expect(orchestratorBinding(dbPath)).toBeUndefined();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensure launches once via auto, resolves delayed identity, and flushes queued messages", async () => {
+  let stored: OrchestratorBinding | undefined;
+  let starts = 0;
+  const posted: { to: string; body: string }[] = [];
+  let flushed = 0;
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    cwd: "/home/test",
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: (binding) => {
+        stored = binding;
+      },
+      claimBinding: (next, prev) => {
+        if (stored && stored.startedAt !== prev) return false;
+        stored = next;
+        return true;
+      },
+      clearBinding: () => {
+        stored = undefined;
+      },
+      paneAlive: () => true,
+      startAuto: async () => {
+        starts++;
+        return { kind: "attach", name: "agy-orch-pane" };
+      },
+      readConversation: () => undefined,
+      postMessage: (to, body) => posted.push({ to, body }),
+      flushMessages: async () => {
+        flushed++;
+      },
+      pendingCount: () => 0,
+      now: () => 5000,
+    },
+  });
+
+  // Concurrent ensure calls trigger only one startAuto launch.
+  await Promise.all([controller.ensure([]), controller.ensure([])]);
+  expect(starts).toBe(1);
+  expect(stored?.pane).toBe("agy-orch-pane");
+  expect(controller.snapshot().state).toBe("starting");
+
+  // Sending before discovery surfaces the provider id queues locally instead of failing.
+  const worker = makeSession("worker1", { agent: "codex", place: { kind: "kiln", name: "codex-w1" } });
+  const blockers: OrchestratorBlocker[] = [
+    {
+      number: 1,
+      session: worker,
+      identity: sessionIdentity(worker),
+      title: "Fix tests",
+      detail: "needs input",
+      repo: "kiln",
+      tone: "attention",
+      context: "waiting",
+    },
+  ];
+  await controller.send("1 approved", blockers, [worker]);
+  expect(posted).toHaveLength(0);
+  expect(controller.snapshot().queued).toBe(1);
+  expect(controller.snapshot().messages[0]).toMatchObject({ kind: "you", text: "1 approved", pending: true });
+
+  // Once discovery finds the orchestrator pane with its provider id, binding updates and outbox flushes.
+  const liveOrch = makeSession("orch42", { place: { kind: "kiln", name: "agy-orch-pane" } });
+  controller.sync([worker, liveOrch]);
+  expect(controller.snapshot().state).toBe("ready");
+  expect(stored?.identity).toBe("agy:orch42");
+  expect(posted).toHaveLength(1);
+  expect(posted[0]?.to).toBe("agy:orch42");
+  expect(posted[0]?.body).toContain("1 approved");
+  expect(posted[0]?.body).toContain("1. [codex:worker1] (kiln) Fix tests - needs input");
+  expect(flushed).toBe(1);
+});
+
+test("sync reads incremental transcript pages, skips bootstrap prompt, handles resets, and reconciles optimistic sends", async () => {
+  const orch = makeSession("orch1");
+  let stored: OrchestratorBinding | undefined = { identity: sessionIdentity(orch), pane: "agy-orch1", startedAt: 100 };
+  const pages: Page[] = [
+    {
+      cursor: "c1",
+      reset: true,
+      items: [
+        { id: "boot", kind: "you", text: orchestratorBootstrapPrompt("kiln") },
+        { id: "ready", kind: "agent", text: "Ready to orchestrate." },
+      ],
+    },
+    {
+      cursor: "c2",
+      reset: false,
+      items: [
+        {
+          id: "u1",
+          kind: "you",
+          text: `approve 1${ORCHESTRATOR_CONTEXT_START}1. [codex:w] (kiln) T - needs input${ORCHESTRATOR_CONTEXT_END}`,
+        },
+        { id: "t1", kind: "tool", tool: "Bash", text: "kiln msg send codex:w ok" },
+        { id: "a1", kind: "agent", text: "Sent approval to codex:w." },
+      ],
+    },
+    {
+      cursor: "c3",
+      reset: true,
+      items: [{ id: "a2", kind: "agent", text: "Fresh after reset." }],
+    },
+  ];
+  let pageIndex = 0;
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: (binding) => {
+        stored = binding;
+      },
+      readConversation: () => () => pages[Math.min(pageIndex++, pages.length - 1)] as Page,
+      postMessage: () => {},
+      flushMessages: async () => {},
+      pendingCount: () => 0,
+    },
+  });
+
+  controller.sync([orch]);
+  expect(controller.snapshot().messages.map((m) => [m.kind, m.text])).toEqual([["agent", "Ready to orchestrate."]]);
+
+  await controller.send("approve 1", [], [orch]);
+  expect(controller.snapshot().messages.at(-1)).toMatchObject({ kind: "you", text: "approve 1", pending: true });
+
+  // Second sync brings echoed user message + tool + reply and clears optimistic duplicate.
+  controller.sync([orch]);
+  expect(controller.snapshot().messages.map((m) => [m.kind, m.text])).toEqual([
+    ["agent", "Ready to orchestrate."],
+    ["you", "approve 1"],
+    ["tool", "Bash: kiln msg send codex:w ok"],
+    ["agent", "Sent approval to codex:w."],
+  ]);
+
+  // Reset replaces history cleanly.
+  controller.sync([orch]);
+  expect(controller.snapshot().messages.map((m) => [m.kind, m.text])).toEqual([["agent", "Fresh after reset."]]);
+});
+
+test("resumes a stopped bound orchestrator session instead of launching a duplicate", async () => {
+  const stopped = makeSession("orch-old", { lifecycle: "stopped", place: { kind: "saved" } });
+  let stored: OrchestratorBinding | undefined = { identity: sessionIdentity(stopped), startedAt: 100 };
+  let resumed = 0;
+  let started = 0;
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: (binding) => {
+        stored = binding;
+      },
+      startAuto: async () => {
+        started++;
+        return { kind: "attach", name: "new-pane" };
+      },
+      resumeSession: async () => {
+        resumed++;
+        return { kind: "done" };
+      },
+      readConversation: () => undefined,
+      pendingCount: () => 0,
+    },
+  });
+
+  await controller.ensure([stopped]);
+  expect(resumed).toBe(1);
+  expect(started).toBe(0);
+  expect(controller.snapshot().state).toBe("starting");
+});

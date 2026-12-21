@@ -15,6 +15,7 @@ import {
   heldBecause,
   lastExit,
   NotNow,
+  orchestratorSender,
   phoneSender,
   processAgent,
   replyCommand,
@@ -158,6 +159,11 @@ test("the person's own phone message is typed into a kiln Claude as their prompt
     push: "claude",
   });
   expect(typedText({ ...message, from: phone }, undefined)).toBe("hi");
+  expect(typedText({ ...message, from: orchestratorSender }, undefined)).toBe("hi");
+  expect(route(session({ claudeInbox: true }), undefined, orchestratorSender)).toEqual({ push: "tmux" });
+  expect(route(session({ claudeInbox: true, activity: "working" }), undefined, orchestratorSender)).toEqual({
+    wait: "Claude is working",
+  });
   expect(typedText({ ...message, from: "claude:other" }, undefined)).toBe(
     frame({ ...message, from: "claude:other" }, undefined),
   );

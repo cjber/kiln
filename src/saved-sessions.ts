@@ -83,7 +83,7 @@ function open(path: string): Database {
     db = new Database(path, { create: true, strict: true });
     chmodSync(path, 0o600);
     db.exec(
-      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, handoffReceipt TEXT, replacedSessions TEXT, continuationDigest TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, paneId TEXT, PRIMARY KEY (agent, id)); CREATE TABLE IF NOT EXISTS closed (boot TEXT NOT NULL, server INTEGER NOT NULL, serverStart INTEGER NOT NULL, pane TEXT NOT NULL, PRIMARY KEY (boot, server, serverStart, pane));",
+      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, handoffReceipt TEXT, replacedSessions TEXT, continuationDigest TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, paneId TEXT, PRIMARY KEY (agent, id)); CREATE TABLE IF NOT EXISTS closed (boot TEXT NOT NULL, server INTEGER NOT NULL, serverStart INTEGER NOT NULL, pane TEXT NOT NULL, PRIMARY KEY (boot, server, serverStart, pane)); CREATE TABLE IF NOT EXISTS orchestrator (slot INTEGER PRIMARY KEY CHECK (slot = 1), identity TEXT, pane TEXT, agent TEXT, account TEXT, startedAt REAL NOT NULL);",
     );
     // Read and alter inside one immediate transaction, so two processes opening an old database at once
     // cannot both see a column missing and the second fail adding it.
@@ -665,4 +665,131 @@ export function restoreRow(item: Saved, path = statePath()): void {
 export function forget(session: Pick<Session, "agent" | "id">, path = statePath()): void {
   if (session.id !== undefined)
     open(path).query("DELETE FROM sessions WHERE agent = ? AND id = ?").run(session.agent, session.id);
+}
+
+/** Singleton binding to the persistent kiln orchestrator session so reopenings and processes share one session. */
+export type OrchestratorBinding = {
+  identity?: string;
+  pane?: string;
+  agent?: Agent;
+  account?: string;
+  startedAt: number;
+};
+
+type OrchestratorRow = {
+  identity: string | null;
+  pane: string | null;
+  agent: Agent | null;
+  account: string | null;
+  startedAt: number;
+};
+
+function fromOrchestratorRow(row: OrchestratorRow): OrchestratorBinding {
+  return {
+    identity: row.identity ?? undefined,
+    pane: row.pane ?? undefined,
+    agent: row.agent ?? undefined,
+    account: row.account ?? undefined,
+    startedAt: row.startedAt,
+  };
+}
+
+export function orchestratorBinding(path = statePath()): OrchestratorBinding | undefined {
+  try {
+    if (!existsSync(path)) return undefined;
+    const row = open(path)
+      .query<OrchestratorRow, []>("SELECT identity, pane, agent, account, startedAt FROM orchestrator WHERE slot = 1")
+      .get();
+    return row ? fromOrchestratorRow(row) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveOrchestratorBinding(binding: OrchestratorBinding, path = statePath()): void {
+  try {
+    open(path)
+      .query(
+        "INSERT OR REPLACE INTO orchestrator (slot, identity, pane, agent, account, startedAt) VALUES (1, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        binding.identity ?? null,
+        binding.pane ?? null,
+        binding.agent ?? null,
+        binding.account ?? null,
+        binding.startedAt,
+      );
+  } catch {
+    // A busy state file costs only persistence across restarts.
+  }
+}
+
+/**
+ * Atomically claim the orchestrator singleton slot before spawning so two concurrent opens never launch duplicates.
+ * Returns `true` when this caller claimed the slot (because none existed or `previousStartedAt` matched the stale row).
+ */
+export function claimOrchestratorBinding(
+  next: OrchestratorBinding,
+  previousStartedAt?: number,
+  path = statePath(),
+): boolean {
+  try {
+    const db = open(path);
+    const tx = db.transaction(() => {
+      const existing = db.query<{ startedAt: number }, []>("SELECT startedAt FROM orchestrator WHERE slot = 1").get();
+      if (existing && existing.startedAt !== previousStartedAt) return false;
+      db.query(
+        "INSERT OR REPLACE INTO orchestrator (slot, identity, pane, agent, account, startedAt) VALUES (1, ?, ?, ?, ?, ?)",
+      ).run(next.identity ?? null, next.pane ?? null, next.agent ?? null, next.account ?? null, next.startedAt);
+      return true;
+    });
+    return tx.immediate();
+  } catch {
+    return false;
+  }
+}
+
+export function clearOrchestratorBinding(expectedStartedAt?: number, path = statePath()): void {
+  try {
+    if (!existsSync(path)) return;
+    const db = open(path);
+    if (expectedStartedAt === undefined) db.query("DELETE FROM orchestrator WHERE slot = 1").run();
+    else db.query("DELETE FROM orchestrator WHERE slot = 1 AND startedAt = ?").run(expectedStartedAt);
+  } catch {
+    // Ignore cleanup errors on a missing or busy state file.
+  }
+}
+
+/** Update the orchestrator binding when quota failover moves its pane or replaces its provider session. */
+export function rebindOrchestrator(
+  match: { identity?: string; pane?: string },
+  next: { identity?: string; pane?: string; agent?: Agent; account?: string; startedAt?: number },
+  path = statePath(),
+): boolean {
+  try {
+    if (!existsSync(path)) return false;
+    const db = open(path);
+    const tx = db.transaction(() => {
+      const row = db
+        .query<OrchestratorRow, []>("SELECT identity, pane, agent, account, startedAt FROM orchestrator WHERE slot = 1")
+        .get();
+      if (!row) return false;
+      const matchesIdentity = match.identity !== undefined && row.identity === match.identity;
+      const matchesPane = match.pane !== undefined && row.pane === match.pane;
+      if (!matchesIdentity && !matchesPane) return false;
+      db.query(
+        "INSERT OR REPLACE INTO orchestrator (slot, identity, pane, agent, account, startedAt) VALUES (1, ?, ?, ?, ?, ?)",
+      ).run(
+        next.identity !== undefined ? next.identity : row.identity,
+        next.pane !== undefined ? next.pane : row.pane,
+        next.agent !== undefined ? next.agent : row.agent,
+        next.account !== undefined ? next.account : row.account,
+        next.startedAt ?? row.startedAt,
+      );
+      return true;
+    });
+    return tx.immediate();
+  } catch {
+    return false;
+  }
 }
