@@ -2,7 +2,15 @@ import { basename } from "node:path";
 import { type PullRequest, stageOf } from "./dashboard";
 import { sessionAction } from "./launcher";
 import { sessionStatus, sessionTitle } from "./session-list";
-import { answersTo, nestSessions, type Session, sessionIdentity, sessionRepository, treeParents } from "./sessions";
+import {
+  answersTo,
+  nestSessions,
+  type Session,
+  sessionIdentity,
+  sessionParents,
+  sessionRepository,
+  treeParents,
+} from "./sessions";
 
 export type BlockerTone = "attention" | "danger" | "ready" | "done";
 export type ActiveTone = "active" | "ready" | "attention" | "muted";
@@ -139,7 +147,11 @@ export function classifySessions(
   const claimedPrUrls = new Set<string>();
 
   // Process most recently active sessions first so PR-level blocker deduplication awards the PR to the freshest owner.
-  const ordered = [...sessions].sort((left, right) => (right.lastActiveAt ?? 0) - (left.lastActiveAt ?? 0));
+  // Managed workers leave PR ownership to their parent, except a live worker waiting on input.
+  const parents = sessionParents(sessions);
+  const ordered = sessions
+    .filter((session) => !parents.get(session) || (session.lifecycle === undefined && session.activity === "waiting"))
+    .sort((left, right) => (right.lastActiveAt ?? 0) - (left.lastActiveAt ?? 0));
 
   for (const session of ordered) {
     if (options.excludeIdentity && answersTo(session, options.excludeIdentity)) continue;
