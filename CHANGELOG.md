@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-21
+
 - **Read Muse and Antigravity conversations on the phone.** The phone, browser and `kiln msg view` show prompts and replies from both providers.
 - **Idle Antigravity sessions keep their status.** Kiln follows the session's presence lock when its database closes or it opens a child conversation.
 - **Codex handoffs keep their acknowledgment.** When discovery sees the new thread before its launch record arrives, Kiln combines the two records and keeps the parent and receipt.
