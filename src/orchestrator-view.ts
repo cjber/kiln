@@ -78,6 +78,10 @@ function padLeft(value: string, width: number): string {
   return " ".repeat(Math.max(0, width - displayWidth(value))) + value;
 }
 
+function treeTitle(text: string, depth = 0): string {
+  return depth ? `${"  ".repeat(depth - 1)}↳ ${text}` : text;
+}
+
 const graphemes = new Intl.Segmenter();
 
 // Prose wrapping trims whitespace. The editor must keep every cell, including trailing spaces.
@@ -485,7 +489,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
               x = writePanel(
                 x,
                 rowY,
-                fitEnd(item.title, titleBudget),
+                fitEnd(treeTitle(item.title, item.depth), titleBudget),
                 stale ? color.comment : sel ? color.fgBright : color.fg,
                 bg,
                 sel && !stale,
@@ -552,7 +556,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
               x = writePanel(
                 x,
                 rowY,
-                padToWidth(fitEnd(item.title, titleWidth), titleWidth),
+                padToWidth(fitEnd(treeTitle(item.title, item.depth), titleWidth), titleWidth),
                 sel ? color.fgBright : color.fg,
                 bg,
                 sel,
@@ -597,7 +601,14 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
               const sumBudget = Math.max(8, pw - rightWidth - 6);
               let x = writePanel(px + 1, rowY, sel ? "› " : "  ", sel ? color.peach : color.comment, bg, sel);
               x = writePanel(x, rowY, "✓ ", color.green, bg);
-              writePanel(x, rowY, fitEnd(item.summary, sumBudget), sel ? color.fg : color.fgDim, bg, sel);
+              writePanel(
+                x,
+                rowY,
+                fitEnd(treeTitle(item.summary, item.depth), sumBudget),
+                sel ? color.fg : color.fgDim,
+                bg,
+                sel,
+              );
               const rx = px + pw - rightWidth;
               if (showId) {
                 let cx = writePanel(rx, rowY, padLeft(fitEnd(item.identity, 18), 18), color.comment, bg);

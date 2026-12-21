@@ -432,10 +432,13 @@ async function codexExecProcesses(): Promise<AgentProcess[]> {
  * that turn ends: while the process runs, it is working. It runs on its own app server, not Codex's shared daemon.
  */
 export function codexExecProcess(pid: number, cwd: string, started: number, files: readonly string[]): AgentProcess {
+  const thread = codexExecThread(files);
+  const parentSessionId = thread === undefined ? undefined : rolloutParent(thread);
   return {
     pid,
     agent: "codex",
-    id: codexExecThread(files),
+    id: thread?.id,
+    ...(parentSessionId === undefined ? {} : { parentSessionId, parentSessionAgent: "codex" as const }),
     cwd,
     startedAt: started,
     activity: "working",
@@ -544,32 +547,20 @@ export function codexRolloutParent(
  * started it, so the run's own thread is the one with no sub-agent parent. A fork keeps its source as its parent
  * when both rollouts are held, while a forked run without its source held still answers as its own fork thread.
  */
-function codexExecOwnThread(
-  files: readonly string[],
-  read: (path: string) => RolloutThread | undefined = rolloutThread,
-): RolloutThread | undefined {
-  const threads = [
-    ...new Map(
-      files
-        .filter((path) => rolloutPath.test(path))
-        .flatMap((path) => {
-          const thread = read(path);
-          return thread ? ([[thread.id, thread]] as const) : [];
-        }),
-    ).values(),
-  ];
-  const ids = new Set(threads.map((thread) => thread.id));
-  const roots = threads.filter(
-    (thread) => thread.parent === undefined && (thread.forkedFrom === undefined || !ids.has(thread.forkedFrom)),
-  );
-  return roots.length === 1 ? roots[0] : undefined;
-}
-
 export function codexExecThread(
   files: readonly string[],
   read: (path: string) => RolloutThread | undefined = rolloutThread,
-): string | undefined {
-  return codexExecOwnThread(files, read)?.id;
+): RolloutThread | undefined {
+  const threads = new Map<string, RolloutThread>();
+  for (const file of files) {
+    if (!rolloutPath.test(file)) continue;
+    const thread = read(file);
+    if (thread) threads.set(thread.id, thread);
+  }
+  const roots = [...threads.values()].filter(
+    (thread) => !thread.parent && (!thread.forkedFrom || !threads.has(thread.forkedFrom)),
+  );
+  return roots.length === 1 ? roots[0] : undefined;
 }
 
 function hasTerminal(pid: number): boolean {
@@ -712,23 +703,23 @@ export function resumedCodexThread(args: readonly string[]): string | undefined 
  * The thread a Codex process works in, from the writer lock it holds for that thread while it runs. Older Codex TUIs
  * hold a local thread lock; they must not borrow a daemon thread's status.
  */
-export function codexThreadId(pid: number): string | undefined {
+function codexThreadIdFrom(pid: number, files: readonly string[]): string | undefined {
   try {
     const resumed = resumedCodexThread(readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"));
     if (resumed) return resumed;
-    for (const fd of readdirSync(`/proc/${pid}/fd`)) {
-      try {
-        const path = readlinkSync(`/proc/${pid}/fd/${fd}`);
-        const match = path.match(/\/thread-writer-locks\/([0-9a-f-]+)\.lock$/);
-        if (match) return match[1];
-      } catch {
-        // File descriptors can close during discovery.
-      }
-    }
   } catch {
     // The process may have exited.
+    return undefined;
+  }
+  for (const path of files) {
+    const match = path.match(/\/thread-writer-locks\/([0-9a-f-]+)\.lock$/);
+    if (match) return match[1];
   }
   return undefined;
+}
+
+export function codexThreadId(pid: number): string | undefined {
+  return codexThreadIdFrom(pid, openFiles(pid));
 }
 
 /** A task is a thread, not a terminal client; never guess ownership from its directory. */
@@ -749,7 +740,7 @@ export function withCodexThreads(
         cwd: thread?.cwd ?? process.cwd,
         activity: thread?.activity,
         lastActiveAt: thread?.updatedAt,
-        parentSessionId: thread?.parentThreadId,
+        parentSessionId: thread?.parentThreadId ?? process.parentSessionId,
       },
     ];
   });
@@ -877,10 +868,16 @@ export async function listNativeSessions({
   kitty = true,
 } = {}): Promise<{ sessions: Session[]; problem: string; missing?: Missing }> {
   const readCodex = async () => {
-    const processes = (await codexProcesses()).map(stamped).map((process) => ({
-      ...process,
-      threadId: codexThreadId(process.pid),
-    }));
+    const processes = (await codexProcesses()).map(stamped).map((process) => {
+      const files = openFiles(process.pid);
+      const threadId = codexThreadIdFrom(process.pid, files);
+      const parentSessionId = threadId ? codexRolloutParent(files, threadId) : undefined;
+      return {
+        ...process,
+        threadId,
+        ...(parentSessionId === undefined ? {} : { parentSessionId, parentSessionAgent: "codex" as const }),
+      };
+    });
     const threads = await codexThreads(processes.flatMap((process) => (process.threadId ? [process.threadId] : [])));
     return withCodexThreads(processes, threads);
   };

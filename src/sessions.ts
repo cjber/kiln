@@ -447,8 +447,7 @@ export function sessionParents(sessions: readonly Session[]): Map<Session, Sessi
 }
 
 /** Keep children directly beneath their parent, preserving the order within each group. */
-export function nestSessions(sessions: readonly Session[]): Session[] {
-  const parents = sessionParents(sessions);
+export function nestSessions(sessions: readonly Session[], parents = sessionParents(sessions)): Session[] {
   const children = new Map<Session | undefined, Session[]>();
   for (const session of sessions) {
     const parent = parents.get(session);

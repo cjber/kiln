@@ -12,6 +12,7 @@ export type CodexThread = {
   updatedAt?: number;
   activity?: Activity;
   title?: string;
+  /** Subagent spawn parent, or the source thread a fork was created from. */
   parentThreadId?: string;
 };
 
@@ -27,6 +28,7 @@ type Thread = {
   createdAt: number;
   updatedAt: number;
   parentThreadId: string | null;
+  forkedFromId?: string | null;
   status: ThreadStatus;
 };
 
@@ -204,7 +206,7 @@ export async function codexThreads(localIds: readonly string[] = []): Promise<Co
     return [
       {
         id: thread.id,
-        parentThreadId: thread.parentThreadId ?? undefined,
+        parentThreadId: thread.parentThreadId ?? thread.forkedFromId ?? undefined,
         cwd: thread.cwd,
         createdAt: thread.createdAt * 1000,
         updatedAt: thread.updatedAt * 1000,

@@ -10,6 +10,7 @@ import {
   claudeTurnShown,
   codexExecProcess,
   codexExecThread,
+  codexRolloutParent,
   deduplicateSessions,
   environParent,
   finishedClaudeJobs,
@@ -132,6 +133,21 @@ describe("Codex thread matching", () => {
   test("two terminals cannot share a single daemon status", () => {
     const result = withCodexThreads([process(1), process(2)], threads.slice(0, 1));
     expect(result.processes).toHaveLength(0);
+  });
+
+  test("a local CLI fork keeps its rollout parent when no daemon answers", () => {
+    const result = withCodexThreads(
+      [
+        {
+          ...process(1, "fork"),
+          parentSessionId: "source",
+          parentSessionAgent: "codex" as const,
+        },
+      ],
+      [],
+    );
+    expect(result.processes[0]?.parentSessionId).toBe("source");
+    expect(result.processes[0]?.parentSessionAgent).toBe("codex");
   });
 });
 
@@ -574,10 +590,55 @@ test("a codex exec run is named by its own thread, never by a sub-agent thread i
   ]);
   const read = (path: string) => threads.get(path);
   const files = ["/dev/null", "/home/u/.codex/state_5.sqlite", ...threads.keys(), "/repo/rollout-notes.jsonl"];
-  expect(codexExecThread(files, read)).toBe("root");
+  expect(codexExecThread(files, read)?.id).toBe("root");
   // Before Codex opens its rollout the run has no thread yet.
   expect(codexExecThread(["/dev/null"], read)).toBeUndefined();
   expect(codexExecThread([rollout("sub-1")], read)).toBeUndefined();
+});
+
+test("a Codex fork rollout points to its source, preserves the root original, and keeps subagent parents", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "kiln-codex-fork-"));
+  const sessions = join(scratch, "sessions", "2026", "12", "21");
+  try {
+    mkdirSync(sessions, { recursive: true });
+    const writeRollout = (name: string, payload: object) => {
+      const path = join(sessions, `rollout-${name}.jsonl`);
+      writeFileSync(path, `${JSON.stringify({ type: "session_meta", payload: { id: name, ...payload } })}\n`);
+      return path;
+    };
+    const original = writeRollout("original", { source: "cli" });
+    const fork = writeRollout("fork", { source: "cli", forked_from_id: "original" });
+    const subagent = writeRollout("subagent", {
+      source: { subagent: { thread_spawn: { parent_thread_id: "fork" } } },
+      forked_from_id: "original",
+    });
+    const legacySubagent = writeRollout("legacy-subagent", {
+      parent_thread_id: "spawn-parent",
+      forked_from_id: "fork-source",
+    });
+    // A forked exec run answers as its fork thread even when its source rollout is not held; when both are
+    // held, the root original stays the run's thread. A subagent keeps its spawn parent over fork metadata.
+    expect(codexExecThread([fork])?.id).toBe("fork");
+    expect(codexExecThread([original, fork])?.id).toBe("original");
+    expect(codexExecThread([fork, subagent])?.id).toBe("fork");
+    expect(codexExecThread([subagent])).toBeUndefined();
+    expect(codexExecProcess(41, "/work", 9, [fork])).toMatchObject({
+      id: "fork",
+      parentSessionId: "original",
+      parentSessionAgent: "codex",
+      activity: "working",
+      codexExec: true,
+    });
+    expect(codexExecProcess(41, "/work", 9, [original, fork])).toMatchObject({ id: "original" });
+    expect(codexExecProcess(41, "/work", 9, [original]).parentSessionId).toBeUndefined();
+    // A local CLI process finds its explicit fork source among its open rollouts.
+    expect(codexRolloutParent([original, subagent, fork], "fork")).toBe("original");
+    expect(codexRolloutParent([original, subagent, fork], "original")).toBeUndefined();
+    expect(codexRolloutParent([subagent], "subagent")).toBe("fork");
+    expect(codexRolloutParent([legacySubagent], "legacy-subagent")).toBe("spawn-parent");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
 
 test("a running codex exec process is working and is not on the shared daemon", () => {

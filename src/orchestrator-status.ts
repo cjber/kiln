@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { type PullRequest, stageOf } from "./dashboard";
 import { sessionAction } from "./launcher";
 import { sessionStatus, sessionTitle } from "./session-list";
-import { answersTo, type Session, sessionIdentity, sessionRepository } from "./sessions";
+import { answersTo, nestSessions, type Session, sessionIdentity, sessionParents, sessionRepository } from "./sessions";
 
 export type BlockerTone = "attention" | "danger" | "ready" | "done";
 export type ActiveTone = "active" | "ready" | "attention" | "muted";
@@ -10,6 +10,7 @@ export type ActiveTone = "active" | "ready" | "attention" | "muted";
 export type OrchestratorBlocker = {
   number: number;
   session: Session;
+  depth?: number;
   identity: string;
   title: string;
   detail: string;
@@ -21,6 +22,7 @@ export type OrchestratorBlocker = {
 
 type OrchestratorActive = {
   session: Session;
+  depth?: number;
   identity: string;
   title: string;
   state: string;
@@ -31,6 +33,7 @@ type OrchestratorActive = {
 
 type OrchestratorDone = {
   session: Session;
+  depth?: number;
   identity: string;
   summary: string;
   context: string;
@@ -106,6 +109,22 @@ function sanitizeMetadata(value: string): string {
     .replaceAll("</kiln-status>", "<\\/kiln-status>")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Group only peers. A waiting child must stay in needs you even when its parent is working.
+function nested<T extends { session: Session }>(items: T[]): T[] {
+  const bySession = new Map(items.map((item) => [item.session, item]));
+  const sessions = [...bySession.keys()];
+  const parents = sessionParents(sessions);
+  const depths = new Map<Session, number>();
+  return nestSessions(sessions, parents).map((session) => {
+    const parent = parents.get(session);
+    const depth = parent ? (depths.get(parent) ?? 0) + 1 : 0;
+    depths.set(session, depth);
+    const item = bySession.get(session);
+    if (!item) throw new Error("Missing session in status group");
+    return depth ? { ...item, depth } : item;
+  });
 }
 
 export function classifySessions(
@@ -248,13 +267,13 @@ export function classifySessions(
     });
   }
 
-  pending.sort(
-    (left, right) =>
-      left.tier - right.tier || (right.item.session.lastActiveAt ?? 0) - (left.item.session.lastActiveAt ?? 0),
-  );
-  const needsYou = pending.map(({ item }, index) => ({ ...item, number: index + 1 }));
+  const tiers = Map.groupBy(pending, (row) => row.tier);
+  const needsYou = [...tiers]
+    .sort(([a], [b]) => a - b)
+    .flatMap(([, rows]) => nested(rows.map((row) => row.item)))
+    .map((item, index) => ({ ...item, number: index + 1 }));
 
-  return { needsYou, active, done };
+  return { needsYou, active: nested(active), done: nested(done) };
 }
 
 export function statusRows(status: OrchestratorStatus): OrchestratorRow[] {
