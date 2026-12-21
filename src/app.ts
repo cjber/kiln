@@ -8,6 +8,8 @@ import { closeSession, createSession, type Outcome, openSession, sessionAction }
 import { post } from "./mailbox";
 import { flushInBackground, reachable, route, terminal } from "./messages";
 import { nativeNotifications } from "./notifications";
+import { createOrchestrator, type OrchestratorController } from "./orchestrator";
+import { createOrchestratorView } from "./orchestrator-view";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
 import type { AgentChoice } from "./routing";
 import { type DetailPart, newestFirst, sessionDetail } from "./session-detail";
@@ -177,6 +179,10 @@ type AppProps = {
   prs?: ReturnType<typeof pullRequests>;
   /** Plan usage for the footer; tests and screenshots give fixed numbers instead of reading the machine's. */
   loadQuota?: (accounts: Account[], agyCommand: readonly string[]) => Promise<QuotaAccount[]>;
+  /** Start directly in the single-orchestrator view (`kiln orchestrator`) instead of the session list. */
+  initialView?: "list" | "orchestrator";
+  /** Injected orchestrator controller; tests and screenshots supply a fake so no real agent starts. */
+  orchestrator?: OrchestratorController;
 };
 
 export function createApp({
@@ -187,6 +193,8 @@ export function createApp({
   initialNotice = "",
   prs: givenPrs,
   loadQuota = (accounts, agyCommand) => readQuota(Date.now(), accounts, agyCommand),
+  initialView = "list",
+  orchestrator: givenOrchestrator,
 }: AppProps) {
   let sessions: Session[] = [];
   let selection: Selection = { index: 0 };
@@ -203,6 +211,10 @@ export function createApp({
   let settings = initialSettings;
   let skills: ReturnType<typeof createSkillsView> | undefined;
   let reviewing: { session: Session; view: ReturnType<typeof createEditsView> } | undefined;
+  let orchestrating: ReturnType<typeof createOrchestratorView> | undefined;
+  let orchestratorController: OrchestratorController | undefined = givenOrchestrator;
+  let discovered = false;
+  let orchestratorEnsured = false;
   let invalidate = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;
   let clock: ReturnType<typeof setInterval> | undefined;
@@ -331,6 +343,14 @@ export function createApp({
     }
     // Re-anchor the cursor so it rests beside its session if that session later goes away.
     selection = resolveSelection(visible(), selection);
+    discovered = true;
+    if (orchestratorController) {
+      orchestratorController.sync(found.sessions);
+      if (orchestrating && !orchestratorEnsured && (!loadSessions || givenOrchestrator)) {
+        orchestratorEnsured = true;
+        runAction(orchestratorController.ensure(found.sessions));
+      }
+    }
     invalidate();
   }
 
@@ -355,8 +375,43 @@ export function createApp({
     return run;
   }
 
+  function openOrchestrator(standalone = false) {
+    orchestratorController ??= createOrchestrator({
+      settings: () => settings,
+      onChange: () => invalidate(),
+    });
+    const controller = orchestratorController;
+    orchestrating = createOrchestratorView({
+      orchestrator: controller,
+      getSessions: () => sessions,
+      getPulls: () => pulls,
+      getQuota: () => quota,
+      getNow: () => now,
+      getProblem: () => problem,
+      getNotice: () => notice,
+      clearNotice: () => {
+        notice = "";
+      },
+      standalone,
+      onBack: () => {
+        if (standalone) onQuit();
+        else orchestrating = undefined;
+      },
+      onQuit,
+      onAttach: (session) => runAction(openSession(session, settings).then(follow)),
+      onAttachPane: (pane) => runAction(handOver(pane)),
+      onRefresh: () => runAction(refresh()),
+      redraw: () => invalidate(),
+    });
+    if (discovered && !orchestratorEnsured && (!loadSessions || givenOrchestrator)) {
+      orchestratorEnsured = true;
+      runAction(controller.ensure(sessions));
+    }
+  }
+
   function start(redraw: () => void) {
     invalidate = redraw;
+    if (initialView === "orchestrator") openOrchestrator(true);
     runAction(refresh());
     timer = setInterval(() => {
       if (reviewing) {
@@ -449,6 +504,7 @@ export function createApp({
   }
 
   function keys(key: Key): boolean {
+    if (orchestrating) return orchestrating.keys(key);
     if (reviewing) return reviewing.view.keys(key);
     if (!isTyped(key)) return false;
     if (skills) return skills.keys(key);
@@ -549,7 +605,8 @@ export function createApp({
         mode = "filter";
         break;
       case "o":
-        order = sessionSorts[(sessionSorts.indexOf(order) + 1) % sessionSorts.length] ?? order;
+        if (shifted(key)) openOrchestrator(false);
+        else order = sessionSorts[(sessionSorts.indexOf(order) + 1) % sessionSorts.length] ?? order;
         break;
       case "space":
       case "tab":
@@ -649,6 +706,7 @@ export function createApp({
   }
 
   function view(frame: Frame) {
+    if (orchestrating) return orchestrating.view(frame);
     if (skills) return skills.view(frame);
     if (reviewing) return reviewing.view.view(frame);
     drawList(frame);
@@ -924,6 +982,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
         edits,
         filter && "esc clear",
         "n new",
+        "O orchestrator",
         close,
         "/ filter",
         "q quit",
@@ -936,6 +995,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           ...(expanded ? [toggle, "e edits"] : ["e edits", toggle]),
           "esc clear",
           "n new",
+          "O orchestrator",
           "/ filter",
           "j/k move",
           close ?? "",

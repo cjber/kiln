@@ -101,7 +101,48 @@ class ScreenshotActivity : ComponentActivity() {
                         details = {},
                         toggle = {},
                         initialScope =
-                            if (screen == "progress") SessionScope.PROGRESS else SessionScope.LIVE,
+                            when (screen) {
+                                "progress" -> SessionScope.PROGRESS
+                                "orchestrator" -> SessionScope.ORCHESTRATOR
+                                else -> SessionScope.LIVE
+                            },
+                        orchestratorFeed =
+                            if (screen == "orchestrator")
+                                OrchestratorFeed(
+                                    state = "ready",
+                                    identity = "agy:orch",
+                                    agent = Agent.AGY,
+                                    account = null,
+                                    busy = false,
+                                    queued = 0,
+                                    error = null,
+                                    write = true,
+                                    messages =
+                                        listOf(
+                                            OrchestratorChatMessage(
+                                                "m1",
+                                                "agent",
+                                                "2 things need you: 1. Fix retry backoff (PR #212 failing), 2. Summarise release notes (ready to close).",
+                                            ),
+                                            OrchestratorChatMessage(
+                                                "m2",
+                                                "you",
+                                                "1 fix the failing tests, close 2",
+                                            ),
+                                            OrchestratorChatMessage(
+                                                "m3",
+                                                "tool",
+                                                "Bash: kiln msg send codex:102 fix #212",
+                                            ),
+                                            OrchestratorChatMessage(
+                                                "m4",
+                                                "agent",
+                                                "Relayed to codex:102 and closed claude:106.",
+                                            ),
+                                        ),
+                                )
+                            else null,
+                        orchestratorCanWrite = screen == "orchestrator",
                     )
                 LaunchedEffect(Unit) {
                     if (screen == "handoff") return@LaunchedEffect

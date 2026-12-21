@@ -19,6 +19,7 @@ import type { DashboardRow, DashboardSnapshot, PullRequest } from "../src/dashbo
 import type { RepoActivity, RepoPr } from "../src/dashboard-repos";
 import type { Ledger } from "../src/edits";
 import { createEditsView } from "../src/edits-view";
+import type { OrchestratorController, OrchestratorSnapshot } from "../src/orchestrator";
 import type { QuotaAccount } from "../src/quota";
 import { nestSessions, type Session } from "../src/sessions";
 import { defaults } from "../src/settings";
@@ -171,14 +172,14 @@ type View = Pick<AppOptions, "view" | "keys"> & {
   stop?: () => void;
 };
 
-function svg(setup: Setup, rows: number): string {
-  const width = cols * cell.width + pad * 2;
+function svg(setup: Setup, rows: number, columns = cols): string {
+  const width = columns * cell.width + pad * 2;
   const height = rows * cell.height + pad * 2;
   const backgrounds: string[] = [];
   const glyphs: string[] = [];
   for (let row = 0; row < rows; row++) {
     const y = pad + row * cell.height;
-    for (let col = 0; col < cols; col++) {
+    for (let col = 0; col < columns; col++) {
       const x = pad + col * cell.width;
       const { text, fg, bg, bold } = setup.cell(col, row);
       const fill = cssColor(bg, color.bg);
@@ -224,14 +225,15 @@ async function capture(
   expected: readonly string[],
   initial: string,
   rows: number,
+  columns = cols,
 ) {
-  const setup = createTestApp({ view: app.view, keys: app.keys, columns: cols, rows });
+  const setup = createTestApp({ view: app.view, keys: app.keys, columns, rows });
   const path = join(scratch, `${name}.svg`);
   try {
     app.start?.(() => setup.frame.redraw());
     await reach(setup, name, [], [initial]);
     await reach(setup, name, keys, expected);
-    await Bun.write(path, svg(setup, rows));
+    await Bun.write(path, svg(setup, rows, columns));
   } finally {
     app.stop?.();
   }
@@ -707,12 +709,58 @@ async function shootDashboard(): Promise<void> {
   }
 }
 
+async function shootOrchestrator(): Promise<void> {
+  const snap: OrchestratorSnapshot = {
+    state: "ready",
+    agent: "agy",
+    identity: "agy:orch",
+    pane: "agy-orch",
+    busy: false,
+    queued: 0,
+    messages: [
+      {
+        id: "m1",
+        kind: "agent",
+        text: "3 things need you across 6 sessions:\n1. Fix retry backoff (Codex waiting on input).\n2. Review the retry fix (waiting on input).\n3. Summarise release notes (completed, ready to close).",
+      },
+      { id: "m2", kind: "you", text: "1 tell codex to use exponential backoff, close 3" },
+      { id: "m3", kind: "tool", text: "Bash: kiln msg send codex:102 use exponential backoff" },
+      { id: "m4", kind: "tool", text: "Bash: kiln close claude:106" },
+      { id: "m5", kind: "agent", text: "Relayed to codex:102 and closed claude:106." },
+    ],
+  };
+  const controller: OrchestratorController = {
+    ensure: async () => {},
+    sync: () => {},
+    send: async () => {},
+    snapshot: () => snap,
+  };
+  const view = createApp({
+    initialSettings: defaults,
+    initialView: "orchestrator",
+    onQuit: () => {},
+    loadQuota: async () => demoQuota.slice(0, 4),
+    loadSessions: async () => nestSessions(demo),
+    orchestrator: controller,
+  });
+  await capture(
+    view,
+    "orchestrator",
+    [],
+    ["needs you", "orchestrator · auto (Agy)", "Relayed to codex:102"],
+    "orchestrator · auto",
+    34,
+    117,
+  );
+}
+
 try {
   await shoot("list", ["j"], ["Codex · fix/retry-backoff", "[cloud-dev] Cache map tiles"]);
   await shoot("unavailable", [], ["status unavailable from provider"]);
   await shoot("archive", ["j", "x"], ["archive Codex in ~/code/atlas? y to confirm"]);
   await shoot("new", ["n", "l", "l"], ["[Codex]", "h/l or j/k pick agent"]);
   await shoot("skills", ["p"], ["kiln skills · project"], "kiln skills");
+  await shootOrchestrator();
   await shootEdits("edits", [], ["f follow newest edit"]);
   await shootEdits("edits-file", ["enter"], ["]/[ next change"]);
   await shootDashboard();

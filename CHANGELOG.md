@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Single orchestrator view on terminal and Android.** Run `kiln orchestrator` (or press `O` in the session list, or open the Orchestrator tab on Android) to see what needs you, what is active and what finished in a calm vertical split above one persistent `auto`-routed orchestrator chat that relays decisions, starts new sessions and closes finished ones. Use `h`/`l` or `Tab` to switch panels and `v` to toggle side-by-side layout.
+
 ## [0.45.0] - 2026-12-21
 
 - **Keep the selection visible.** Narrow terminals show the chosen agent. Clearing a filter keeps the selected child in view, and the Space hint follows the row’s expanded state.

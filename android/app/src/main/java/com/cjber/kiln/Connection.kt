@@ -178,6 +178,25 @@ class Connection(
             )
         }
 
+    fun orchestrator(host: Host, done: (OrchestratorFeed?, String) -> Unit) =
+        call(host, "GET", "/v1/orchestrator", null) { body, problem ->
+            val feed = body?.let { runCatching { parseOrchestratorFeed(it) }.getOrNull() }
+            done(
+                feed,
+                if (body != null && feed == null) "Invalid orchestrator response" else problem,
+            )
+        }
+
+    fun sendOrchestrator(host: Host, text: String, done: (String) -> Unit) =
+        call(
+            host,
+            "POST",
+            "/v1/orchestrator/messages",
+            JSONObject().put("text", text),
+        ) { _, problem ->
+            done(problem)
+        }
+
     fun connect(
         host: Host,
         snapshot: (Snapshot) -> Unit,

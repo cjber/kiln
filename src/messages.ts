@@ -50,6 +50,10 @@ export function kilnNotice(text: string): boolean {
 export const phoneSender = (device: string) => `phone:${device}`;
 const fromPhone = (from: string) => from.startsWith(phoneSender(""));
 
+/** The name a human prompt typed in kiln's orchestrator view carries; delivered unframed as the person's own words. */
+export const orchestratorSender = "kiln-orchestrator";
+const fromHuman = (from: string) => fromPhone(from) || from === orchestratorSender;
+
 /** Each agent puts its own session id in the environment of the commands it runs. */
 const sessionVariables: Record<Agent, string> = {
   claude: "CLAUDE_CODE_SESSION_ID",
@@ -201,9 +205,9 @@ export function route(session: Session, inboxExists: (pid: number) => boolean = 
           ? { wait: "Codex is waiting" }
           : { push: "codex" };
     case "claude":
-      // Claude frames whatever its inbox takes as another session's message, so the person's own words from a phone are
-      // typed at the prompt of a terminal kiln started, where Claude reads them as theirs.
-      if (from !== undefined && fromPhone(from) && session.place.kind === "kiln") return busy() ?? { push: "tmux" };
+      // Claude frames whatever its inbox takes as another session's message, so the person's own words from a phone or
+      // the orchestrator are typed at the prompt of a terminal kiln started, where Claude reads them as theirs.
+      if (from !== undefined && fromHuman(from) && session.place.kind === "kiln") return busy() ?? { push: "tmux" };
       // Claude's inbox queues a message while a turn runs, as Codex's daemon does; a question waits for its answer.
       if (session.claudeInbox)
         return session.activity === "waiting" && !session.turnEnded
@@ -316,15 +320,15 @@ export function frame(message: Message, sender: Session | undefined, command = r
     message.from === terminal ||
     message.from === autopilotSender ||
     message.from.startsWith(spawnSender) ||
-    fromPhone(message.from)
+    fromHuman(message.from)
       ? ""
       : `\n\n[Reply with: ${quoted} msg send ${message.from} "<your reply>"]`;
   return `[kiln message from ${message.from}${where}]\n\n${message.body}${reply}`;
 }
 
-/** What a transport puts in front of the recipient: the person's own phone words as they wrote them, typed as theirs. */
+/** What a transport puts in front of the recipient: the person's own phone or orchestrator words as they wrote them. */
 export function typedText(message: Message, sender: Session | undefined): string {
-  return fromPhone(message.from) ? message.body : frame(message, sender);
+  return fromHuman(message.from) ? message.body : frame(message, sender);
 }
 
 /** A transport throws this when it refused before sending anything, so the message can simply wait. */
@@ -469,52 +473,68 @@ export async function flush(
     queue.push(message);
     queues.set(message.to, queue);
   }
+  const recipientLocks = new Map<string, Promise<void>>();
+
+  /** Serialize delivery per recipient in-process so concurrent flushes cannot interleave tmux pastes or turns. */
+  async function serializeRecipient(recipient: string, run: () => Promise<void>): Promise<void> {
+    const previous = recipientLocks.get(recipient) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(run);
+    recipientLocks.set(recipient, current);
+    try {
+      await current;
+    } finally {
+      if (recipientLocks.get(recipient) === current) recipientLocks.delete(recipient);
+    }
+  }
+
   const outcomes = new Map<string, Outcome>();
   await Promise.all(
-    [...queues.values()].map(async (queue) => {
-      // The route depends on the sender, so a message held for typing must also hold the ones queued behind it, or a
-      // later message reaches the agent first.
-      let held: string | undefined;
-      for (const message of queue) {
-        const session = byName.get(message.to);
-        if (!session) {
-          outcomes.set(message.id, { message, delivered: false, reason: "it is not running; it can read it later" });
-          continue;
+    [...queues.entries()].map(([recipient, queue]) =>
+      serializeRecipient(recipient, async () => {
+        // The route depends on the sender, so a message held for typing must also hold the ones queued behind it, or a
+        // later message reaches the agent first.
+        let held: string | undefined;
+        for (const message of queue) {
+          const session = byName.get(message.to);
+          if (!session) {
+            outcomes.set(message.id, { message, delivered: false, reason: "it is not running; it can read it later" });
+            continue;
+          }
+          if (held) {
+            outcomes.set(message.id, { message, delivered: false, reason: held });
+            continue;
+          }
+          const way = route(session, options.inboxExists, message.from);
+          if (!("push" in way)) {
+            if ("wait" in way) held = way.wait;
+            outcomes.set(message.id, { message, delivered: false, reason: routeReason(way) });
+            continue;
+          }
+          if (!claim(message.id, path)) continue;
+          try {
+            const text =
+              way.push === "tmux" || message.from === orchestratorSender
+                ? typedText(message, byName.get(message.from))
+                : frame(message, byName.get(message.from));
+            const reason = await (options.send ?? transports)[way.push](session, text, message);
+            outcomes.set(message.id, reason ? { message, delivered: false, reason } : { message, delivered: true });
+          } catch (error) {
+            const refused = error instanceof NotNow;
+            release(message.id, !refused, path);
+            const reason = error instanceof Error ? error.message : String(error);
+            if (refused) held = reason;
+            outcomes.set(message.id, {
+              message,
+              delivered: false,
+              reason:
+                refused || error instanceof HeldForApproval
+                  ? reason
+                  : `${reason}; it may have arrived, so it is left for kiln msg inbox`,
+            });
+          }
         }
-        if (held) {
-          outcomes.set(message.id, { message, delivered: false, reason: held });
-          continue;
-        }
-        const way = route(session, options.inboxExists, message.from);
-        if (!("push" in way)) {
-          if ("wait" in way) held = way.wait;
-          outcomes.set(message.id, { message, delivered: false, reason: routeReason(way) });
-          continue;
-        }
-        if (!claim(message.id, path)) continue;
-        try {
-          const text =
-            way.push === "tmux"
-              ? typedText(message, byName.get(message.from))
-              : frame(message, byName.get(message.from));
-          const reason = await (options.send ?? transports)[way.push](session, text, message);
-          outcomes.set(message.id, reason ? { message, delivered: false, reason } : { message, delivered: true });
-        } catch (error) {
-          const refused = error instanceof NotNow;
-          release(message.id, !refused, path);
-          const reason = error instanceof Error ? error.message : String(error);
-          if (refused) held = reason;
-          outcomes.set(message.id, {
-            message,
-            delivered: false,
-            reason:
-              refused || error instanceof HeldForApproval
-                ? reason
-                : `${reason}; it may have arrived, so it is left for kiln msg inbox`,
-          });
-        }
-      }
-    }),
+      }),
+    ),
   );
   return messages.flatMap((message) => {
     const outcome = outcomes.get(message.id);
