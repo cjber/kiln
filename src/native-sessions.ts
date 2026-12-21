@@ -940,8 +940,9 @@ export async function listNativeSessions({
     })),
   );
   // A headless process keeps the ancestry of the agent whose Bash call started it, when kiln did not start it.
-  const nested = headless.map((session) => {
-    if (session.pid === undefined) return session;
+  const nested = headless.map((row) => {
+    if (row.pid === undefined) return row;
+    const session = stamped({ ...row, pid: row.pid });
     const lineage: number[] = [];
     for (let pid: number | undefined = session.pid; pid; pid = parentPid(pid)) lineage.push(pid);
     const { ancestorSessionPid } = sessionLocation(lineage, places, runningPids);

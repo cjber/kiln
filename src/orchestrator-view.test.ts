@@ -368,3 +368,26 @@ test("confirmation requires a fresh read and cannot repeat while it is pending",
   expect(closed).toHaveLength(0);
   expect(app.screen().join("\n")).toContain("Discovery unavailable");
 });
+
+test("confirmation does not follow a conversation into another pane or turn", () => {
+  const row = makeSession("same", { activity: "waiting", pid: 123 });
+  const thread = makeSession("same", {
+    agent: "codex",
+    activity: "waiting",
+    place: { kind: "thread", id: "same", attach: [] },
+  });
+  for (const [before, after] of [
+    [row, { ...row, pid: 456 }],
+    [row, { ...row, place: { kind: "kiln", name: "replacement" } }],
+    [thread, { ...thread, lastActiveAt: 1_800_000_000_000 }],
+  ] as const) {
+    const sessions: Session[] = [before];
+    const { app, closed } = closeFixture(sessions);
+    app.press("tab");
+    app.press("x");
+    expect(app.screen().join("\n")).toContain("y to confirm");
+    sessions[0] = after;
+    app.press("y");
+    expect(closed).toHaveLength(0);
+  }
+});

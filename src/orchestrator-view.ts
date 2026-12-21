@@ -250,6 +250,8 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
     if (
       !live ||
       live.pid !== original.pid ||
+      live.processStart !== original.processStart ||
+      (original.place.kind === "thread" && live.lastActiveAt !== original.lastActiveAt) ||
       live.startedAt !== original.startedAt ||
       (original.place.kind === "kiln" && (live.place.kind !== "kiln" || live.place.name !== original.place.name))
     ) {

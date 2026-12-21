@@ -26,7 +26,7 @@ import {
 } from "./routing";
 import { forget, restoreRow, savedRow } from "./saved-sessions";
 import { sessionTitle } from "./session-list";
-import { type Agent, agentName, listSessions, type Session } from "./sessions";
+import { type Agent, agentName, listSessions, processStartTicks, type Session } from "./sessions";
 import { loadSettings, type Settings } from "./settings";
 import { closedHook, headlessSpawn, resumeOnAnyAccount } from "./spawn";
 import { awaitStart, endedPane, exists, kill, reapEnded, respawn, start, survives, tmuxFailure } from "./tmux";
@@ -670,7 +670,13 @@ export async function closeSession(session: Session): Promise<true | string> {
         return place satisfies never;
     }
     // A private OpenCode run can keep holding the archived conversation outside the shared service.
-    if (session.agent === "opencode" && session.pid !== undefined && processRunning(session.pid)) {
+    if (
+      session.agent === "opencode" &&
+      (place.kind === "thread" || (place.kind === "kiln" && session.id)) &&
+      session.pid !== undefined &&
+      processRunning(session.pid) &&
+      (session.processStart === undefined || session.processStart === processStartTicks(session.pid))
+    ) {
       return `OpenCode process ${session.pid} is still running after the archive request`;
     }
     // A session closed on purpose is not one for a restart to bring back.
