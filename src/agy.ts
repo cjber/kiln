@@ -85,7 +85,7 @@ const emptySummaryFlags: AgySummaryFlags = {
 };
 
 /** Walk a protobuf wire-format buffer; returns false on any malformed tag, wire type, varint, or truncated field. */
-function scanProtobuf(
+export function scanProtobuf(
   raw: Uint8Array,
   onField?: (field: number, wire: number, value: bigint | Uint8Array) => boolean,
 ): boolean {

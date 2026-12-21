@@ -81,12 +81,11 @@ merge and commit there. Git in the main checkout itself stays read-only.
 
 Reach for a Muse child (`kiln msg spawn muse`) when a slice or a review wants the Muse model:
 a second implementation opinion beside your own, or the reviewer a Claude or Codex coordinator
-is not. It runs one headless turn and shows as `working` like a Codex child. Kiln cannot read a
-Muse transcript, so a Muse child's brief always ends by having it message its answer back with
-`kiln msg send`; its exit report is the fallback, not the answer.
+is not. It runs one headless turn and shows as `working` like a Codex child.
 
-An Antigravity child (`kiln msg spawn agy`) is the same shape: one headless `agy -p` turn, no readable
-transcript, so end its brief with a `kiln msg send` back.
+An Antigravity child (`kiln msg spawn agy`) runs one headless `agy -p` turn.
+For Muse and Antigravity, end the brief with a `kiln msg send` back to the parent.
+Use `kiln msg view` to read user messages and assistant replies.
 
 `--resume <id>` (Claude only) carries on a child's conversation after it has exited, by the id spawn
 printed: `kiln msg spawn claude --resume claude:<id> -- "carry on from where you stopped"`. It runs

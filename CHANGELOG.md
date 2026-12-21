@@ -9,6 +9,7 @@ verbatim.
 
 ## [Unreleased]
 
+- **Read Muse and Antigravity conversations on the phone.** The phone, browser and `kiln msg view` show prompts and replies from both providers.
 - **Idle Antigravity sessions keep their status.** Kiln follows the session's presence lock when its database closes or it opens a child conversation.
 - **Codex handoffs keep their acknowledgment.** When discovery sees the new thread before its launch record arrives, Kiln combines the two records and keeps the parent and receipt.
 - **Codex can acknowledge a handoff from a clean shell.** The command in the brief sends the outstanding work and next action through the current run’s outbox, even when the shell drops inherited variables.

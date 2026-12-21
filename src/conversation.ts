@@ -3,7 +3,9 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { agyConversationReader } from "./agy-conversation";
 import { claudeConfigDir, claudeTranscript } from "./claude-inbox";
+import { museConversationReader } from "./muse-conversation";
 import { present, type SharedFile, sentFiles, textFiles } from "./session-files";
 import { type Agent, agents, type Session } from "./sessions";
 
@@ -32,7 +34,7 @@ const stepBytes = 4 * 1024 * 1024;
 const textLimit = 4_000;
 const resultLines = 6;
 
-const clip = (text: string, limit = textLimit) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
+export const clip = (text: string, limit = textLimit) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
 
 /** The one field that says what a tool call does: a command, a path, a pattern or a question. */
 function summary(input: Record<string, unknown>): string {
@@ -141,7 +143,7 @@ function parseCursor(cursor: string | undefined): { inode: number; offset: numbe
 }
 
 /**
- * Read a Claude transcript as phone items. With no cursor, or one for another file or past its end, it returns the
+ * Read a JSONL transcript as phone items. With no cursor, or one for another file or past its end, it returns the
  * last `limit` items of the transcript's tail as a reset; with a cursor, only the complete lines appended since.
  */
 export function readConversation(
@@ -149,6 +151,7 @@ export function readConversation(
   cursor?: string,
   limit = 200,
   toItems: (record: Record<string, unknown>) => Item[] = recordItems,
+  appendLimit = Infinity,
 ): Page {
   const info = statSync(path);
   const from = parseCursor(cursor);
@@ -178,10 +181,14 @@ export function readConversation(
   const last = body.lastIndexOf(10);
   const complete = last === -1 ? body.subarray(0, 0) : body.subarray(0, last + 1);
   const items: Item[] = [];
+  let consumed = 0;
   for (const line of complete.toString("utf8").split("\n")) {
+    if (resume && Number.isFinite(appendLimit)) consumed += Buffer.byteLength(line) + 1;
     if (!line) continue;
     try {
       items.push(...toItems(JSON.parse(line)));
+      if (resume && items.length >= appendLimit)
+        return { items, cursor: `${info.ino}:${start + consumed}`, reset: false };
     } catch {
       // A malformed line holds nothing to show.
     }
@@ -543,6 +550,9 @@ function shown(page: Page): Page {
 
 /** How to read a session's conversation from what its agent writes to disk, or undefined when kiln cannot. */
 export function conversationReader(session: Session): ((cursor?: string) => Page) | undefined {
+  if (session.remote || session.place.kind === "cloud" || !session.id) return undefined;
+  if (session.agent === "agy") return agyConversationReader(session.id);
+  if (session.agent === "muse") return museConversationReader(session.id);
   const source = conversationSource(session);
   return source && ((cursor) => shown(source.read(cursor)));
 }
@@ -608,16 +618,9 @@ export function endedConversationReader(name: string): ((cursor?: string) => Pag
       return (cursor) => readOpencodeConversation(path, id, cursor);
     }
     case "codex":
-    case "pi": {
-      // Both find a transcript by its id alone.
-      const session: Session = { agent, id, cwd: "", startedAt: 0, place: { kind: "saved" } };
-      return transcriptFile(session) ? conversationReader(session) : undefined;
-    }
+    case "pi":
     case "agy":
-      // Antigravity keeps steps as protobuf blobs in a private database; kiln has no schema to page them with.
-      return undefined;
     case "muse":
-      // Muse keeps trajectory records, not messages kiln can page through.
-      return undefined;
+      return conversationReader({ agent, id, cwd: "", startedAt: 0, place: { kind: "saved" } });
   }
 }
