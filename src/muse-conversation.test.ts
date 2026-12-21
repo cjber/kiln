@@ -117,6 +117,7 @@ test("only actual user and visible assistant text becomes items", () => {
         {
           content: [
             { kind: "text", text: "  first prompt  " },
+            { kind: "text", text: "more" },
             { kind: "image", text: "ignored image" },
           ],
         },
@@ -177,7 +178,7 @@ test("only actual user and visible assistant text becomes items", () => {
   expect(page.reset).toBe(true);
   expect(page.cursor).toMatch(/^\d+:\d+$/);
   expect(page.items).toEqual([
-    { id: "intent-4", at: baseTime + 4, kind: "you", text: "first prompt" },
+    { id: "intent-4", at: baseTime + 4, kind: "you", text: "first prompt\nmore" },
     { id: "message-7", at: baseTime + 7, kind: "agent", text: "visible commentary" },
     { id: "message-10", at: baseTime + 10, kind: "agent", text: "final reply" },
   ]);
@@ -239,6 +240,7 @@ test("pages at 200 items and keeps the latest items on reset", () => {
   expect(first.reset).toBe(true);
   expect(first.items).toHaveLength(200);
   expect(first.items[0]?.text).toBe("item-5");
+  expect(read("0").items[0]?.text).toBe("item-0");
   expect(first.items.at(-1)?.text).toBe("item-204");
   expect(read(first.cursor)).toEqual({ items: [], cursor: first.cursor, reset: false });
 

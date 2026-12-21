@@ -154,7 +154,7 @@ export function readConversation(
   appendLimit = Infinity,
 ): Page {
   const info = statSync(path);
-  const from = parseCursor(cursor);
+  const from = cursor === "0" ? { inode: info.ino, offset: 0 } : parseCursor(cursor);
   const resume = from && from.inode === info.ino && from.offset <= info.size;
   let start = resume ? from.offset : Math.max(0, info.size - tailBytes);
   const end = Math.min(info.size, start + stepBytes);

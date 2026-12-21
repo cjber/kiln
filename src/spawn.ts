@@ -1590,7 +1590,7 @@ function handoffBrief(
       : `${sourceTitle ? `"${sourceTitle}"` : `The ${source} session`} reached its usage limit. Continue all unfinished work from the existing state.`,
     !transcript &&
       ["muse", "agy", "opencode"].includes(sourceAgent) &&
-      `Read the original conversation with \`kiln msg view ${sourceAgent}:${id} --json\`. Follow the cursor until you have read all messages.`,
+      `Read the original conversation with \`kiln msg view ${sourceAgent}:${id} --json --cursor 0\`. Repeat with the returned cursor until it stops advancing.`,
     transcript &&
       `Read the full ${source} transcript in sections, including later user instructions and child reports: ${transcript}`,
     "Reconstruct the outstanding scope, including child work, current blockers, and next checks. Restore the persistent goal if the harness supports it.",

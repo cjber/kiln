@@ -34,15 +34,11 @@ function userItems(record: Record<string, unknown>, payload: Record<string, unkn
       if (isRecord(part) && part.kind === "text" && typeof part.text === "string") texts.push(part.text);
     }
   }
-  const shown = texts.map((text) => text.trim()).filter(Boolean);
-  if (!shown.length) return [];
-  const id = baseId(record, payload.intent_id);
-  return shown.map((text, index) => ({
-    id: shown.length === 1 ? id : `${id}:${index}`,
-    at,
-    kind: "you" as const,
-    text: clip(text),
-  }));
+  const text = texts
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("\n");
+  return text ? [{ id: baseId(record, payload.intent_id), at, kind: "you", text: clip(text) }] : [];
 }
 
 /** The items one Muse session log record holds: only user intent text and committed assistant text. */
