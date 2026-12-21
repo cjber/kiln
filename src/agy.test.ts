@@ -1,9 +1,17 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agyActivity, agyRawSummaryFlags, agyTime, buildAgyProcesses, classifyAgy, readAgySummaries } from "./agy";
+import {
+  agyActivity,
+  agyConversationId,
+  agyRawSummaryFlags,
+  agyTime,
+  buildAgyProcesses,
+  classifyAgy,
+  readAgySummaries,
+} from "./agy";
 
 const id = "671610db-7d53-4eca-933c-eb227c076904";
 const parent = "5daba879-99a5-4048-a2be-30a71c9a8942";
@@ -232,12 +240,15 @@ test("summaries with raw_summary mark waiting runs and nested in-process subagen
 
 test("interactive rows take their status from the summary, headless runs are working, helpers are skipped", () => {
   const base = { cwd: "/repo", startedAt: 1, terminal: true };
-  const summaries = new Map([[id, { title: "Fix", activity: "idle" as const, lastActiveAt: 5 }]]);
+  const summaries = new Map([
+    [id, { title: "Fix", activity: "idle" as const, lastActiveAt: 5 }],
+    [parent, { activity: "idle" as const }],
+  ]);
   const rows = buildAgyProcesses(
     [
-      { ...base, pid: 1, args: ["agy"], openId: id },
+      { ...base, pid: 1, args: ["agy"], openIds: [id] },
       { ...base, pid: 2, args: ["agy"] },
-      { ...base, pid: 3, args: ["agy", "-p", "work"], terminal: false, openId: parent },
+      { ...base, pid: 3, args: ["agy", "-p", "work"], terminal: false, openIds: [parent] },
       { ...base, pid: 4, args: ["agy"], terminal: false },
       { ...base, pid: 5, args: ["agy", "acp"] },
       { ...base, pid: 6, args: ["agy", "--conversation", parent] },
@@ -250,4 +261,37 @@ test("interactive rows take their status from the summary, headless runs are wor
   expect(rows[1]).toMatchObject({ id: undefined, activity: undefined });
   expect(rows[2]).toMatchObject({ id: parent, activity: "working", agyExec: true });
   expect(rows[3]).toMatchObject({ id: parent });
+});
+
+test("a conflicting resume argument leaves the session unnamed", () => {
+  const [row] = buildAgyProcesses(
+    [{ pid: 1, cwd: "/repo", startedAt: 1, terminal: true, args: ["agy", "--conversation", parent], openIds: [id] }],
+    new Map(),
+  );
+  expect(row?.id).toBeUndefined();
+});
+
+test("an idle Agy keeps its identity after closing its database, unless descriptors conflict", () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-agy-fd-"));
+  const home = join(root, "antigravity-cli");
+  const fds: number[] = [];
+  try {
+    mkdirSync(join(home, "conversations"), { recursive: true });
+    mkdirSync(join(home, "presence"));
+    fds.push(openSync(join(home, "presence", `${id}.lock`), "w"));
+    const db = openSync(join(home, "conversations", `${id}.db`), "w");
+    try {
+      expect(agyConversationId(process.pid)).toBe(id);
+    } finally {
+      closeSync(db);
+    }
+    expect(agyConversationId(process.pid)).toBe(id);
+    fds.push(openSync(join(home, "conversations", `${child}.db`), "w"));
+    expect(agyConversationId(process.pid)).toBe(id);
+    fds.push(openSync(join(home, "presence", `${parent}.lock`), "w"));
+    expect(agyConversationId(process.pid)).toBeUndefined();
+  } finally {
+    for (const fd of fds) closeSync(fd);
+    rmSync(root, { recursive: true, force: true });
+  }
 });

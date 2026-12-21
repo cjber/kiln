@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Idle Antigravity sessions keep their status.** Kiln follows the session's presence lock when its database closes or it opens a child conversation.
+- **Codex handoffs keep their acknowledgment.** When discovery sees the new thread before its launch record arrives, Kiln combines the two records and keeps the parent and receipt.
 - **Codex can acknowledge a handoff from a clean shell.** The command in the brief sends the outstanding work and next action through the current run’s outbox, even when the shell drops inherited variables.
 - **No overlap notice between a session and the agent it started.** A coordinator that hands files to an OpenCode arm, or any agent it spawned, is no longer warned that the arm is editing them.
 - **The phone says when a Claude session cannot take its reply as approval.** A message to a Claude session kiln did not start reaches it as another agent's, so Claude declines to treat "yes" as approval. The app now says so after sending, and suggests resuming the session through kiln.
