@@ -90,19 +90,23 @@ beforeEach(() => {
               ],
             };
             break;
-          case "thread/list":
+          case "thread/list": {
+            const visible = [...archived]
+              .filter((id) => id !== "active" || request.params.sourceKinds.includes("subAgentThreadSpawn"))
+              .map((id) => ({ id }));
             expect(request.params.archived).toBe(true);
             if (archivePages) {
               const page = Number(request.params.cursor ?? 0);
               result = {
-                data: page === archivePages - 1 ? [...archived].map((id) => ({ id })) : [],
+                data: page === archivePages - 1 ? visible : [],
                 nextCursor: page === archivePages - 1 ? null : String(page + 1),
               };
             } else
               result = request.params.cursor
-                ? { data: [...archived].map((id) => ({ id })), nextCursor: null }
+                ? { data: visible, nextCursor: null }
                 : { data: [], nextCursor: "second-page" };
             break;
+          }
           case "turn/steer":
             if (holdSteer) return;
             if (rejectSteer) {
@@ -332,8 +336,10 @@ describe("Codex archive", () => {
     expect(listed()).toBe(25);
   });
 
-  test("archiving retains history and hides a thread on the next discovery", async () => {
+  test("archiving a loaded subagent keeps its history and hides it across refreshes", async () => {
+    expect((await codexThreads())[0]?.parentThreadId).toBe("parent");
     await archiveCodexThread("active");
+    expect(await codexThreads()).toEqual([]);
     expect(await codexThreads()).toEqual([]);
     expect(requests.filter((request) => request.method === "thread/archive").map((request) => request.params)).toEqual([
       { threadId: "active" },

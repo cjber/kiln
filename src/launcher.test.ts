@@ -157,6 +157,10 @@ test("an OpenCode thread is archived, and resuming passes its id through any wra
     expect(await closeSession(session)).toBe(true);
     const calls = spawn.mock.calls.map(([command]) => (command as unknown as string[]).slice(0, 3).join(" "));
     expect(calls).toEqual(["opencode api session.interrupt", "opencode api session.update"]);
+    // A private run can outlive the shared service's successful archive.
+    const child = { ...session, pid: process.pid, parentSessionId: "parent" };
+    expect(await closeSession(child)).toContain("still running");
+    expect(await closeSession({ ...child, processStart: -1 })).toBe(true);
   } finally {
     spawn.mockRestore();
   }

@@ -161,7 +161,9 @@ test("freezes numbered blocker mapping while drafting so background updates do n
   const app = createTestApp({ view: view.view, keys: view.keys, columns: 117, rows: 36 });
   app.press("1");
   // While drafting, first resolves and disappears from liveSessions.
-  liveSessions = [second];
+  liveSessions = [second, makeSession("third", { activity: "waiting" })];
+  app.frame.redraw();
+  expect(app.screen().join("\n")).toContain("2 need you");
   for (const ch of " ok") app.press(ch);
   app.press("enter");
 
@@ -278,4 +280,114 @@ test("Shift+O opens orchestrator from main app list and q returns to the list; s
   sSetup.press("q");
   expect(standaloneQuit).toBe(1);
   standalone.stop();
+});
+
+function closeFixture(
+  sessions: Session[],
+  pulls = new Map<string, PullRequest[]>(),
+  loadBeforeClose?: () => Promise<Session[]>,
+) {
+  const closed: Session[] = [];
+  const { controller, sent } = fakeOrchestrator();
+  const view = createOrchestratorView({
+    orchestrator: controller,
+    getSessions: () => sessions,
+    getPulls: () => pulls,
+    getQuota: () => [],
+    getNow: () => 1_800_000_000_000,
+    getProblem: () => "",
+    onBack: () => {},
+    onQuit: () => {},
+    onAttach: () => {},
+    onAttachPane: () => {},
+    loadBeforeClose,
+    onClose: (session) => {
+      closed.push(session);
+    },
+    onRefresh: () => {},
+    redraw: () => app.frame.redraw(),
+  });
+  const app = createTestApp({ ...view, columns: 117, rows: 36 });
+  return { app, closed, sent };
+}
+
+test("x types in chat and closes only the waiting child after confirmation in status", () => {
+  const parent = makeSession("parent");
+  const child = makeSession("child", { activity: "waiting", spawnParent: sessionIdentity(parent) });
+  const { app, closed, sent } = closeFixture([parent, child]);
+  app.press("x");
+  app.press("enter");
+  expect(sent[0]?.text).toBe("x");
+  app.press("tab");
+  app.press("x");
+  app.press("n");
+  app.press("y");
+  expect(closed).toHaveLength(0);
+  app.press("x");
+  expect(closed).toHaveLength(0);
+  app.press("y");
+  expect(closed).toEqual([child]);
+});
+
+test("a failing PR cannot authorize closing a working session, even if it was waiting at x", () => {
+  const session = makeSession("build", { activity: "waiting" });
+  const sessions = [session];
+  const failing = makePr(42, { checks: { passed: 0, failed: 1, running: 0 } });
+  const { app, closed } = closeFixture(sessions, new Map([[sessionIdentity(session), [failing]]]));
+  app.press("tab");
+  app.press("x");
+  sessions[0] = { ...session, activity: "working" };
+  app.frame.redraw();
+  app.press("y");
+  expect(app.screen().join("\n")).toContain("PR #42 failing");
+  app.press("x");
+  app.press("y");
+  expect(closed).toHaveLength(0);
+});
+
+test("confirmation cannot close the replacement row after the selected session disappears", () => {
+  const sessions = [makeSession("old", { activity: "waiting" })];
+  const { app, closed } = closeFixture(sessions);
+  app.press("tab");
+  app.press("x");
+  sessions[0] = makeSession("new", { activity: "waiting" });
+  app.frame.redraw();
+  app.press("y");
+  expect(closed).toHaveLength(0);
+});
+
+test("confirmation requires a fresh read and cannot repeat while it is pending", async () => {
+  let reads = 0;
+  const { app, closed } = closeFixture([makeSession("child", { activity: "waiting" })], undefined, async () => {
+    reads++;
+    throw new Error("Discovery unavailable");
+  });
+  for (const key of ["tab", "x", "y", "x", "y"]) app.press(key);
+  await Bun.sleep(0);
+  expect(reads).toBe(1);
+  expect(closed).toHaveLength(0);
+  expect(app.screen().join("\n")).toContain("Discovery unavailable");
+});
+
+test("confirmation does not follow a conversation into another pane or turn", () => {
+  const row = makeSession("same", { activity: "waiting", pid: 123 });
+  const thread = makeSession("same", {
+    agent: "codex",
+    activity: "waiting",
+    place: { kind: "thread", id: "same", attach: [] },
+  });
+  for (const [before, after] of [
+    [row, { ...row, pid: 456 }],
+    [row, { ...row, place: { kind: "kiln", name: "replacement" } }],
+    [thread, { ...thread, lastActiveAt: 1_800_000_000_000 }],
+  ] as const) {
+    const sessions: Session[] = [before];
+    const { app, closed } = closeFixture(sessions);
+    app.press("tab");
+    app.press("x");
+    expect(app.screen().join("\n")).toContain("y to confirm");
+    sessions[0] = after;
+    app.press("y");
+    expect(closed).toHaveLength(0);
+  }
 });
