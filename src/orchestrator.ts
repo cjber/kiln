@@ -123,14 +123,25 @@ function orchestratorSettings(settings: Settings): Settings {
   return { ...settings, agents: { ...settings.agents, codex: [...command, "--remote", "unix://"] } };
 }
 
+function archivedPane(text: string | undefined): boolean {
+  const lines = text?.split("\n").map((line) => line.trim());
+  return (
+    lines?.some(
+      (line, index) =>
+        line.startsWith("This thread was archived") &&
+        lines[index + 1] === "Press U to unarchive this thread and continue here.",
+    ) ?? false
+  );
+}
+
 function detectStartupBlocker(
   pane: string,
+  agent: Agent | undefined,
   readScreen: (pane: string) => { text: string; width: number } | undefined,
 ): string | undefined {
   const text = readScreen(pane)?.text;
   if (!text) return undefined;
-  if (text.includes("This thread was archived") && text.includes("Press U to unarchive this thread and continue here."))
-    return archived;
+  if (agent === "codex" && archivedPane(text)) return archived;
   const codex = codexStartupBlocker(text);
   if (codex) return codex.reason;
   if (text.includes("Do you trust the contents of this project?") && text.includes("Yes, I trust this folder")) {
@@ -184,6 +195,7 @@ function findBoundSession(
           session.agent === "codex" &&
           session.place.kind === "thread" &&
           !session.parentSessionId &&
+          !session.forkedFromId &&
           !session.remote &&
           reachable(session) &&
           session.cwd === workspaceDir,
@@ -369,7 +381,7 @@ export function createOrchestrator({
   }
 
   function checkStartup(pane?: string) {
-    error = pane ? detectStartupBlocker(pane, readScreen) : undefined;
+    error = pane ? detectStartupBlocker(pane, currentSession?.agent ?? currentBinding?.agent, readScreen) : undefined;
     state = error ? "error" : "starting";
   }
 
@@ -441,6 +453,11 @@ export function createOrchestrator({
             onChange();
             return;
           }
+        } else if (found.agent === "codex" && pane && archivedPane(readScreen(pane)?.text)) {
+          error = archived;
+          state = "error";
+          onChange();
+          return;
         }
         failedResumeId = undefined;
         state = "ready";

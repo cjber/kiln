@@ -484,3 +484,25 @@ test("an archived Codex pane cannot strand a draft, and its replacement uses the
   await controller.send("hello", [], []);
   expect(controller.snapshot()).toMatchObject({ pane: "codex-replacement", state: "starting", queued: 1 });
 });
+
+test("only an archived Codex pane replaces a ready session", () => {
+  for (const agent of ["codex", "muse"] as const) {
+    const session = makeSession("old", { agent, place: { kind: "kiln", name: "old" } });
+    let text = "";
+    const controller = createOrchestrator({
+      settings: () => defaults,
+      deps: {
+        loadBinding: () => ({ pane: "old", agent, identity: sessionIdentity(session), startedAt: 1 }),
+        readScreen: () => ({ text, width: 80 }),
+        readConversation: () => undefined,
+        pendingCount: () => 0,
+      },
+    });
+    controller.sync([session]);
+    expect(controller.snapshot().state).toBe("ready");
+    text =
+      "This thread was archived                  u to unarchive\n  Press U to unarchive this thread and continue here.";
+    controller.sync([session]);
+    expect(controller.snapshot().state).toBe(agent === "codex" ? "error" : "ready");
+  }
+});

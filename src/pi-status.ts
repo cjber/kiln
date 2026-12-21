@@ -71,6 +71,6 @@ export function piParents<T extends PiStatus>(rows: T[]) {
   const ids = new Map(rows.filter((row) => row.sessionFile && row.id).map((row) => [row.sessionFile, row.id]));
   return rows.map(({ sessionFile, parentFile, ...row }) => ({
     ...row,
-    parentSessionId: parentFile && parentFile !== sessionFile ? ids.get(parentFile) : undefined,
+    forkedFromId: parentFile && parentFile !== sessionFile ? ids.get(parentFile) : undefined,
   }));
 }

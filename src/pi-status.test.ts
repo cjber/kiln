@@ -54,8 +54,8 @@ test("the extension hands each message kiln leaves to Pi once, as a follow-up, a
     // The record names this process by the start time kiln itself reads for it.
     const fork = piStatus(process.pid, processStartedAt(process.pid) ?? 0);
     expect(fork.id).toBe("s1");
-    expect(piParents([fork, { id: "source", sessionFile: "parent.jsonl" }])[0]?.parentSessionId).toBe("source");
-    expect(piParents([fork])[0]?.parentSessionId).toBeUndefined();
+    expect(piParents([fork, { id: "source", sessionFile: "parent.jsonl" }])[0]?.forkedFromId).toBe("source");
+    expect(piParents([fork])[0]?.forkedFromId).toBeUndefined();
     writeFileSync(join(inbox, "2.tmp"), JSON.stringify({ text: "half written" }));
     writeFileSync(join(inbox, "3.json"), JSON.stringify({ text: "after start" }));
     for (let tries = 0; sent.length < 2 && tries < 50; tries++) await Bun.sleep(20);

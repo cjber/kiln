@@ -235,12 +235,12 @@ export function finishedClaudeJobs(listed: readonly ClaudeAgent[]): Session[] {
     )
       return [];
     const transcript = claudeTranscript(item.cwd, item.sessionId);
-    const { title, parentSessionId, workdir } = transcript ? readTranscript(transcript) : {};
+    const { title, forkedFromId, workdir } = transcript ? readTranscript(transcript) : {};
     return [
       {
         agent: "claude" as const,
         id: item.sessionId,
-        parentSessionId,
+        forkedFromId,
         title: title ?? item.name,
         cwd: item.cwd,
         workdir,
@@ -311,7 +311,7 @@ async function claudeSessions(
     )
     .flatMap((item) => {
       const transcript = claudeTranscript(item.cwd, item.sessionId);
-      const { title, parentSessionId, workdir, turnEnded, limited } = transcript ? readTranscript(transcript) : {};
+      const { title, forkedFromId, workdir, turnEnded, limited } = transcript ? readTranscript(transcript) : {};
       const status = claudeStatus(
         item.status,
         claudeRecord(item.pid),
@@ -328,7 +328,7 @@ async function claudeSessions(
         pid: item.pid,
         processStart: item.processStart,
         id: item.sessionId,
-        parentSessionId,
+        forkedFromId,
         title: title ?? item.name,
         agent: "claude" as const,
         cwd: processCwd(item.pid) ?? item.cwd,
@@ -433,12 +433,11 @@ async function codexExecProcesses(): Promise<AgentProcess[]> {
  */
 export function codexExecProcess(pid: number, cwd: string, started: number, files: readonly string[]): AgentProcess {
   const thread = codexExecThread(files);
-  const parentSessionId = thread === undefined ? undefined : rolloutParent(thread);
   return {
     pid,
     agent: "codex",
     id: thread?.id,
-    ...(parentSessionId === undefined ? {} : { parentSessionId, parentSessionAgent: "codex" as const }),
+    forkedFromId: thread?.forkedFrom,
     cwd,
     startedAt: started,
     activity: "working",
@@ -522,21 +521,16 @@ function rolloutThread(path: string): RolloutThread | undefined {
   return thread;
 }
 
-/** A subagent keeps its spawn parent; a fork of a conversation names the thread it was forked from. */
-function rolloutParent(thread: RolloutThread): string | undefined {
-  return thread.parent ?? thread.forkedFrom;
-}
-
 /** The thread a rollout file names, when the process holds several. */
-export function codexRolloutParent(
+export function codexRollout(
   files: readonly string[],
   threadId: string,
   read: (path: string) => RolloutThread | undefined = rolloutThread,
-): string | undefined {
+): RolloutThread | undefined {
   for (const path of files) {
     if (!rolloutPath.test(path)) continue;
     const thread = read(path);
-    if (thread?.id === threadId) return rolloutParent(thread);
+    if (thread?.id === threadId) return thread;
   }
   return undefined;
 }
@@ -740,6 +734,7 @@ export function withCodexThreads(
         cwd: thread?.cwd ?? process.cwd,
         activity: thread?.activity,
         lastActiveAt: thread?.updatedAt,
+        forkedFromId: thread?.forkedFromId ?? process.forkedFromId,
         parentSessionId: thread?.parentThreadId ?? process.parentSessionId,
       },
     ];
@@ -751,6 +746,7 @@ export function withCodexThreads(
       agent: "codex" as const,
       id: thread.id,
       parentSessionId: thread.parentThreadId,
+      forkedFromId: thread.forkedFromId,
       title: thread.title,
       cwd: thread.cwd,
       startedAt: thread.createdAt,
@@ -871,11 +867,12 @@ export async function listNativeSessions({
     const processes = (await codexProcesses()).map(stamped).map((process) => {
       const files = openFiles(process.pid);
       const threadId = codexThreadIdFrom(process.pid, files);
-      const parentSessionId = threadId ? codexRolloutParent(files, threadId) : undefined;
+      const rollout = threadId ? codexRollout(files, threadId) : undefined;
       return {
         ...process,
         threadId,
-        ...(parentSessionId === undefined ? {} : { parentSessionId, parentSessionAgent: "codex" as const }),
+        parentSessionId: rollout?.parent,
+        forkedFromId: rollout?.forkedFrom,
       };
     });
     const threads = await codexThreads(processes.flatMap((process) => (process.threadId ? [process.threadId] : [])));

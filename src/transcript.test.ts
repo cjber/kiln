@@ -206,9 +206,9 @@ test("a Claude fork keeps the source session across subsequent messages", () => 
   const path = join(root, "session.jsonl");
   try {
     writeFileSync(path, record({ type: "system", forkedFrom: { sessionId: "parent", messageUuid: "message" } }));
-    expect(readTranscript(path).parentSessionId).toBe("parent");
+    expect(readTranscript(path).forkedFromId).toBe("parent");
     appendFileSync(path, record({ type: "user", parentUuid: "other" }));
-    expect(readTranscript(path).parentSessionId).toBe("parent");
+    expect(readTranscript(path).forkedFromId).toBe("parent");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

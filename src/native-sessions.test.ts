@@ -10,7 +10,7 @@ import {
   claudeTurnShown,
   codexExecProcess,
   codexExecThread,
-  codexRolloutParent,
+  codexRollout,
   deduplicateSessions,
   environParent,
   finishedClaudeJobs,
@@ -140,14 +140,13 @@ describe("Codex thread matching", () => {
       [
         {
           ...process(1, "fork"),
-          parentSessionId: "source",
-          parentSessionAgent: "codex" as const,
+          forkedFromId: "source",
         },
       ],
       [],
     );
-    expect(result.processes[0]?.parentSessionId).toBe("source");
-    expect(result.processes[0]?.parentSessionAgent).toBe("codex");
+    expect(result.processes[0]?.forkedFromId).toBe("source");
+    expect(result.processes[0]?.parentSessionId).toBeUndefined();
   });
 });
 
@@ -624,18 +623,17 @@ test("a Codex fork rollout points to its source, preserves the root original, an
     expect(codexExecThread([subagent])).toBeUndefined();
     expect(codexExecProcess(41, "/work", 9, [fork])).toMatchObject({
       id: "fork",
-      parentSessionId: "original",
-      parentSessionAgent: "codex",
+      forkedFromId: "original",
       activity: "working",
       codexExec: true,
     });
     expect(codexExecProcess(41, "/work", 9, [original, fork])).toMatchObject({ id: "original" });
     expect(codexExecProcess(41, "/work", 9, [original]).parentSessionId).toBeUndefined();
     // A local CLI process finds its explicit fork source among its open rollouts.
-    expect(codexRolloutParent([original, subagent, fork], "fork")).toBe("original");
-    expect(codexRolloutParent([original, subagent, fork], "original")).toBeUndefined();
-    expect(codexRolloutParent([subagent], "subagent")).toBe("fork");
-    expect(codexRolloutParent([legacySubagent], "legacy-subagent")).toBe("spawn-parent");
+    expect(codexRollout([original, subagent, fork], "fork")?.forkedFrom).toBe("original");
+    expect(codexRollout([original, subagent, fork], "original")?.forkedFrom).toBeUndefined();
+    expect(codexRollout([subagent], "subagent")?.parent).toBe("fork");
+    expect(codexRollout([legacySubagent], "legacy-subagent")?.parent).toBe("spawn-parent");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

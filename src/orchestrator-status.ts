@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { type PullRequest, stageOf } from "./dashboard";
 import { sessionAction } from "./launcher";
 import { sessionStatus, sessionTitle } from "./session-list";
-import { answersTo, nestSessions, type Session, sessionIdentity, sessionParents, sessionRepository } from "./sessions";
+import { answersTo, nestSessions, type Session, sessionIdentity, sessionRepository, treeParents } from "./sessions";
 
 export type BlockerTone = "attention" | "danger" | "ready" | "done";
 export type ActiveTone = "active" | "ready" | "attention" | "muted";
@@ -115,7 +115,7 @@ function sanitizeMetadata(value: string): string {
 function nested<T extends { session: Session }>(items: T[]): T[] {
   const bySession = new Map(items.map((item) => [item.session, item]));
   const sessions = [...bySession.keys()];
-  const parents = sessionParents(sessions);
+  const parents = treeParents(sessions);
   const depths = new Map<Session, number>();
   return nestSessions(sessions, parents).map((session) => {
     const parent = parents.get(session);

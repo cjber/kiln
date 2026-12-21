@@ -361,7 +361,8 @@ test("daemon forks report their source while subagent parent metadata stays expl
   const forkRows = await codexThreads();
   expect(forkRows.map((row) => row.id)).toEqual(["active", "forked"]);
   expect(forkRows.find((row) => row.id === "forked")).toMatchObject({
-    parentThreadId: "source",
+    parentThreadId: undefined,
+    forkedFromId: "source",
   });
   expect(forkRows.find((row) => row.id === "active")).toMatchObject({
     parentThreadId: "parent",

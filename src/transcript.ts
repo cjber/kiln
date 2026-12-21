@@ -8,7 +8,7 @@ import { checkout, toolPath } from "./workdir";
 /** What the records read so far say; the later records only ever replace a field. */
 type Facts = {
   title?: string;
-  parentSessionId?: string;
+  forkedFromId?: string;
   generated?: string;
   workdir?: string;
   codeMode?: boolean;
@@ -86,7 +86,7 @@ function restore(path: string): Progress | undefined {
 
 /** Saves progress at a line boundary; a row another process carried further on the same file is kept. */
 function persist(path: string, saved: Progress, size: number) {
-  const { title, parentSessionId, generated, workdir, codeMode, turnEnded, limited, wrappedUp } = saved;
+  const { title, forkedFromId, generated, workdir, codeMode, turnEnded, limited, wrappedUp } = saved;
   store()
     .query(
       "INSERT INTO transcripts (path, inode, offset, modified, facts, used) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET inode = excluded.inode, offset = excluded.offset, modified = excluded.modified, facts = excluded.facts, used = excluded.used WHERE NOT (excluded.inode = transcripts.inode AND transcripts.offset > excluded.offset AND transcripts.offset <= ?)",
@@ -97,7 +97,7 @@ function persist(path: string, saved: Progress, size: number) {
       saved.lineEnd,
       // Only progress that reached the end of the file can vouch for its modification time.
       saved.lineEnd === size ? saved.modified : 0,
-      JSON.stringify({ title, parentSessionId, generated, workdir, codeMode, turnEnded, limited, wrappedUp }),
+      JSON.stringify({ title, forkedFromId, generated, workdir, codeMode, turnEnded, limited, wrappedUp }),
       Date.now(),
       size,
     );
@@ -144,7 +144,7 @@ export function limitRecord(record: {
  */
 export type TranscriptDetails = {
   title?: string;
-  parentSessionId?: string;
+  forkedFromId?: string;
   workdir?: string;
   codeMode?: boolean;
   turnEnded?: boolean;
@@ -204,7 +204,7 @@ export function readTranscript(path: string): TranscriptDetails {
           try {
             const record = JSON.parse(line);
             if (typeof record.forkedFrom?.sessionId === "string" && record.forkedFrom.sessionId)
-              saved.parentSessionId = record.forkedFrom.sessionId;
+              saved.forkedFromId = record.forkedFrom.sessionId;
             if (record.type === "custom-title" && typeof record.customTitle === "string")
               saved.title = record.customTitle.trim() || undefined;
             else if (record.type === "ai-title" && typeof record.aiTitle === "string")
@@ -280,7 +280,7 @@ function shared<Args extends unknown[], Result>(use: (...args: Args) => Result, 
 
 function details(saved: Facts): TranscriptDetails {
   return {
-    parentSessionId: saved.parentSessionId,
+    forkedFromId: saved.forkedFromId,
     title: saved.title ?? saved.generated,
     workdir: saved.workdir,
     codeMode: saved.codeMode,
