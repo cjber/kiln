@@ -922,7 +922,16 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
       ].filter((hint): hint is string => Boolean(hint));
       return fitHints(
         shown,
-        ["q quit", "enter open", "e edits", toggle, "esc clear", "/ filter", "n new", "j/k move", close ?? ""],
+        [
+          "q quit",
+          "enter open",
+          ...(expanded ? [toggle, "e edits"] : ["e edits", toggle]),
+          "esc clear",
+          "/ filter",
+          "n new",
+          "j/k move",
+          close ?? "",
+        ],
         width,
       );
     }
@@ -938,7 +947,8 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           "h/l or j/k pick agent · enter to pick a directory in fzf · esc cancel",
           "h/l pick · enter pick directory · esc cancel",
           "h/l pick · enter dir · esc cancel",
-          "enter dir · esc cancel",
+          "h/l pick · enter dir · esc",
+          "h/l · enter dir · esc",
         ],
         width,
       );

@@ -156,6 +156,8 @@ test("a narrow terminal keeps the waiting count, the typed query and the way out
   expect(await frameAfter([waitingSession], size, [], "need input")).toContain("1 need input");
   expect(await frameAfter([waitingSession], size, ["/", "a", "t", "l"], "/atl")).toContain("esc clear");
   expect(await frameAfter([waitingSession], size, ["n"], "esc cancel")).toContain("enter dir");
+  expect(await frameAfter([waitingSession], size, ["space"], "space collapse")).toContain("enter open");
+  expect(await frameAfter([waitingSession], { width: 24, height: 8 }, ["n"], "h/l")).toContain("esc");
   expect(await frameAfter([waitingSession], size, ["x"], "y confirms")).toContain("else cancels");
 });
 
