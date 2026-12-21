@@ -48,12 +48,13 @@ test("singleton sqlite binding claims atomically and rebinds on failover", () =>
   const dbPath = join(dir, "sessions.sqlite");
   try {
     expect(orchestratorBinding(dbPath)).toBeUndefined();
-    expect(claimOrchestratorBinding({ startedAt: 1000 }, undefined, dbPath)).toBe(true);
-    // A second concurrent process with no prior knowledge cannot overwrite the active claim.
-    expect(claimOrchestratorBinding({ startedAt: 2000 }, undefined, dbPath)).toBe(false);
+    expect(claimOrchestratorBinding({ startedAt: 1000 }, undefined, 0, dbPath)).toBe(true);
+    // A second concurrent process cannot steal a fresh unresolved claim even if it read startedAt = 1000.
+    expect(claimOrchestratorBinding({ startedAt: 2000 }, 1000, 500, dbPath)).toBe(false);
 
     saveOrchestratorBinding(
       { identity: "claude:old", pane: "claude-1", agent: "claude", account: "work", startedAt: 1000 },
+      1000,
       dbPath,
     );
     expect(orchestratorBinding(dbPath)).toMatchObject({ identity: "claude:old", pane: "claude-1", account: "work" });
@@ -61,7 +62,7 @@ test("singleton sqlite binding claims atomically and rebinds on failover", () =>
     expect(
       rebindOrchestrator(
         { identity: "claude:old", pane: "claude-1" },
-        { identity: "codex:new", pane: undefined, agent: "codex", account: "default", startedAt: 3000 },
+        { identity: "codex:new", pane: null, agent: "codex", account: "default", startedAt: 3000 },
         dbPath,
       ),
     ).toBe(true);
@@ -71,6 +72,7 @@ test("singleton sqlite binding claims atomically and rebinds on failover", () =>
       account: "default",
       startedAt: 3000,
     });
+    expect(orchestratorBinding(dbPath)?.pane).toBeUndefined();
 
     clearOrchestratorBinding(9999, dbPath);
     expect(orchestratorBinding(dbPath)?.identity).toBe("codex:new");
@@ -94,6 +96,7 @@ test("ensure launches once via auto, resolves delayed identity, and flushes queu
       loadBinding: () => stored,
       saveBinding: (binding) => {
         stored = binding;
+        return true;
       },
       claimBinding: (next, prev) => {
         if (stored && stored.startedAt !== prev) return false;
@@ -109,9 +112,13 @@ test("ensure launches once via auto, resolves delayed identity, and flushes queu
         return { kind: "attach", name: "agy-orch-pane" };
       },
       readConversation: () => undefined,
-      postMessage: (to, body) => posted.push({ to, body }),
+      postMessage: (to, body, id) => {
+        posted.push({ to, body });
+        return { id: id ?? "m1" };
+      },
       flushMessages: async () => {
         flushed++;
+        return [];
       },
       pendingCount: () => 0,
       now: () => 5000,
@@ -187,6 +194,7 @@ test("sync reads incremental transcript pages, skips bootstrap prompt, handles r
     },
   ];
   let pageIndex = 0;
+  let echoed = false;
 
   const controller = createOrchestrator({
     settings: () => defaults,
@@ -194,10 +202,15 @@ test("sync reads incremental transcript pages, skips bootstrap prompt, handles r
       loadBinding: () => stored,
       saveBinding: (binding) => {
         stored = binding;
+        return true;
       },
-      readConversation: () => () => pages[Math.min(pageIndex++, pages.length - 1)] as Page,
-      postMessage: () => {},
-      flushMessages: async () => {},
+      readConversation: () => () => {
+        if (pageIndex === 0) return pages[pageIndex++] as Page;
+        if (!echoed) return { cursor: "c1", reset: false, items: [] };
+        return pages[Math.min(pageIndex++, pages.length - 1)] as Page;
+      },
+      postMessage: (_to, _body, id) => ({ id: id ?? "m" }),
+      flushMessages: async () => [],
       pendingCount: () => 0,
     },
   });
@@ -209,6 +222,7 @@ test("sync reads incremental transcript pages, skips bootstrap prompt, handles r
   expect(controller.snapshot().messages.at(-1)).toMatchObject({ kind: "you", text: "approve 1", pending: true });
 
   // Second sync brings echoed user message + tool + reply and clears optimistic duplicate.
+  echoed = true;
   controller.sync([orch]);
   expect(controller.snapshot().messages.map((m) => [m.kind, m.text])).toEqual([
     ["agent", "Ready to orchestrate."],
@@ -234,14 +248,15 @@ test("resumes a stopped bound orchestrator session instead of launching a duplic
       loadBinding: () => stored,
       saveBinding: (binding) => {
         stored = binding;
+        return true;
       },
       startAuto: async () => {
         started++;
         return { kind: "attach", name: "new-pane" };
       },
-      resumeSession: async () => {
+      resumeStopped: async () => {
         resumed++;
-        return { kind: "done" };
+        return { name: "agy-resumed" };
       },
       readConversation: () => undefined,
       pendingCount: () => 0,
@@ -252,4 +267,37 @@ test("resumes a stopped bound orchestrator session instead of launching a duplic
   expect(resumed).toBe(1);
   expect(started).toBe(0);
   expect(controller.snapshot().state).toBe("starting");
+});
+
+test("preserves FIFO outbox when mailbox posting fails instead of dropping prompts", async () => {
+  const orch = makeSession("orch-rl");
+  const stored: OrchestratorBinding = { identity: sessionIdentity(orch), pane: "agy-orch-rl", startedAt: 100 };
+  let shouldFail = true;
+  const posted: string[] = [];
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: () => true,
+      readConversation: () => undefined,
+      postMessage: (_to, body, id) => {
+        if (shouldFail) throw new Error("20 messages in ten minutes");
+        posted.push(body);
+        return { id: id ?? "id" };
+      },
+      flushMessages: async () => [],
+      pendingCount: () => 0,
+    },
+  });
+
+  await controller.send("first prompt", [], [orch]);
+  await controller.send("second prompt", [], [orch]);
+  expect(controller.snapshot().queued).toBe(2);
+  expect(controller.snapshot().error).toContain("20 messages");
+
+  shouldFail = false;
+  controller.sync([orch]);
+  expect(posted).toEqual(["first prompt", "second prompt"]);
+  expect(controller.snapshot().queued).toBe(0);
 });

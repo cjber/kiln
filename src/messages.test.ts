@@ -169,6 +169,21 @@ test("the person's own phone message is typed into a kiln Claude as their prompt
   );
 });
 
+test("flush delivers orchestrator prompts unframed across non-tmux providers", async () => {
+  const path = mailbox();
+  const codex = session({ agent: "codex", id: "cx1", activity: "idle" });
+  post(orchestratorSender, "codex:cx1", "1 approved", path);
+  const sent: string[] = [];
+  const fakeSend = {
+    codex: async (_session: Session, text: string) => {
+      sent.push(text);
+    },
+  } as unknown as Transports;
+  const results = await flush([codex], { path, send: fakeSend });
+  expect(results[0]?.delivered).toBe(true);
+  expect(sent).toEqual(["1 approved"]);
+});
+
 test("typing waits for an idle session; an agent's own queue takes a message at once", () => {
   expect(route(session({}))).toEqual({ push: "tmux" });
   // A stopped process reads nothing, its own queue included, so nothing is delivered to it (#280).

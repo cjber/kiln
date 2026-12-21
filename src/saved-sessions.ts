@@ -706,38 +706,60 @@ export function orchestratorBinding(path = statePath()): OrchestratorBinding | u
   }
 }
 
-export function saveOrchestratorBinding(binding: OrchestratorBinding, path = statePath()): void {
+export function saveOrchestratorBinding(
+  binding: OrchestratorBinding,
+  expectedStartedAt?: number,
+  path = statePath(),
+): boolean {
   try {
-    open(path)
-      .query(
+    const db = open(path);
+    const tx = db.transaction(() => {
+      if (expectedStartedAt !== undefined) {
+        const current = db.query<{ startedAt: number }, []>("SELECT startedAt FROM orchestrator WHERE slot = 1").get();
+        if (!current || current.startedAt !== expectedStartedAt) return false;
+      }
+      db.query(
         "INSERT OR REPLACE INTO orchestrator (slot, identity, pane, agent, account, startedAt) VALUES (1, ?, ?, ?, ?, ?)",
-      )
-      .run(
+      ).run(
         binding.identity ?? null,
         binding.pane ?? null,
         binding.agent ?? null,
         binding.account ?? null,
         binding.startedAt,
       );
+      return true;
+    });
+    return tx.immediate();
   } catch {
-    // A busy state file costs only persistence across restarts.
+    return false;
   }
 }
 
 /**
  * Atomically claim the orchestrator singleton slot before spawning so two concurrent opens never launch duplicates.
- * Returns `true` when this caller claimed the slot (because none existed or `previousStartedAt` matched the stale row).
+ * Rejects claiming when an active unresolved claim is still fresher than `staleBefore`, or when another owner changed
+ * `startedAt` since the caller read `previousStartedAt`.
  */
 export function claimOrchestratorBinding(
   next: OrchestratorBinding,
   previousStartedAt?: number,
+  staleBefore = 0,
   path = statePath(),
 ): boolean {
   try {
     const db = open(path);
     const tx = db.transaction(() => {
-      const existing = db.query<{ startedAt: number }, []>("SELECT startedAt FROM orchestrator WHERE slot = 1").get();
-      if (existing && existing.startedAt !== previousStartedAt) return false;
+      const existing = db
+        .query<{ identity: string | null; pane: string | null; startedAt: number }, []>(
+          "SELECT identity, pane, startedAt FROM orchestrator WHERE slot = 1",
+        )
+        .get();
+      if (existing) {
+        const freshUnresolvedClaim =
+          existing.identity === null && existing.pane === null && existing.startedAt > staleBefore;
+        if (freshUnresolvedClaim) return false;
+        if (existing.startedAt !== previousStartedAt) return false;
+      }
       db.query(
         "INSERT OR REPLACE INTO orchestrator (slot, identity, pane, agent, account, startedAt) VALUES (1, ?, ?, ?, ?, ?)",
       ).run(next.identity ?? null, next.pane ?? null, next.agent ?? null, next.account ?? null, next.startedAt);
@@ -760,10 +782,19 @@ export function clearOrchestratorBinding(expectedStartedAt?: number, path = stat
   }
 }
 
-/** Update the orchestrator binding when quota failover moves its pane or replaces its provider session. */
+/**
+ * Update the orchestrator binding when quota failover moves its pane or replaces its provider session.
+ * Pass `null` for `pane` (or `identity`/`account`) to clear the stored column explicitly.
+ */
 export function rebindOrchestrator(
   match: { identity?: string; pane?: string },
-  next: { identity?: string; pane?: string; agent?: Agent; account?: string; startedAt?: number },
+  next: {
+    identity?: string | null;
+    pane?: string | null;
+    agent?: Agent | null;
+    account?: string | null;
+    startedAt?: number;
+  },
   path = statePath(),
 ): boolean {
   try {
@@ -780,10 +811,10 @@ export function rebindOrchestrator(
       db.query(
         "INSERT OR REPLACE INTO orchestrator (slot, identity, pane, agent, account, startedAt) VALUES (1, ?, ?, ?, ?, ?)",
       ).run(
-        next.identity !== undefined ? next.identity : row.identity,
-        next.pane !== undefined ? next.pane : row.pane,
-        next.agent !== undefined ? next.agent : row.agent,
-        next.account !== undefined ? next.account : row.account,
+        next.identity === undefined ? row.identity : next.identity,
+        next.pane === undefined ? row.pane : next.pane,
+        next.agent === undefined ? row.agent : next.agent,
+        next.account === undefined ? row.account : next.account,
         next.startedAt ?? row.startedAt,
       );
       return true;

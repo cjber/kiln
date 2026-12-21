@@ -333,22 +333,23 @@ export async function failOverLimited(
         continue;
       }
       const moved = outcome.value;
+      const finalTo = next.route.name ?? defaultAccount;
       if (typeof moved === "object" && moved !== null) {
         const handoff = moved as { child: string; receipt?: string };
         rebindOrchestrator(
           { identity: sessionIdentity(session), pane: place.name },
-          { identity: handoff.child, pane: undefined, agent: next.agent, account: to, startedAt: now },
+          { identity: handoff.child, pane: null, agent: next.agent, account: finalTo, startedAt: now },
         );
         events.push({
           kind: "handoff-started",
           agent: next.agent,
           session,
-          to,
+          to: finalTo,
           ...handoff,
         });
       } else if (moved === true) {
-        rebindOrchestrator({ identity: sessionIdentity(session), pane: place.name }, { account: to });
-        events.push({ kind: "moved", session, to });
+        rebindOrchestrator({ identity: sessionIdentity(session), pane: place.name }, { account: finalTo });
+        events.push({ kind: "moved", session, to: finalTo });
       } else reportFailed();
     }
   } finally {

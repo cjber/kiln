@@ -58,7 +58,6 @@ function fakeOrchestrator(initial: Partial<OrchestratorSnapshot> = {}): {
         snap.messages = [...snap.messages, { id: `u${sent.length}`, kind: "you", text }];
       },
       snapshot: () => snap,
-      binding: () => ({ identity: snap.identity, pane: snap.pane, agent: snap.agent, startedAt: 1 }),
     },
   };
 }
@@ -78,6 +77,7 @@ test("renders vertical-by-default layout at 117x54, navigates panels with h/l, a
     getNow: () => 1_800_000_000_000,
     getProblem: () => "",
     onBack: () => {},
+    onQuit: () => {},
     onAttach: (session) => attached.push(session),
     onAttachPane: () => {},
     onRefresh: () => {},
@@ -130,6 +130,7 @@ test("freezes numbered blocker mapping while drafting so background updates do n
     getNow: () => 1_800_000_000_000,
     getProblem: () => "",
     onBack: () => {},
+    onQuit: () => {},
     onAttach: () => {},
     onAttachPane: () => {},
     onRefresh: () => {},
@@ -145,6 +146,39 @@ test("freezes numbered blocker mapping while drafting so background updates do n
 
   expect(sent).toHaveLength(1);
   expect(sent[0]?.blockers.map((b) => b.identity)).toEqual([sessionIdentity(first), sessionIdentity(second)]);
+});
+
+test("short terminal keeps input box visible and Ctrl+C triggers onQuit", () => {
+  const s1 = makeSession("s1", { activity: "waiting", title: "Wait" });
+  const { controller } = fakeOrchestrator();
+  let quits = 0;
+  let backs = 0;
+
+  const view = createOrchestratorView({
+    orchestrator: controller,
+    getSessions: () => [s1],
+    getPulls: () => new Map(),
+    getQuota: () => [],
+    getNow: () => 1_800_000_000_000,
+    getProblem: () => "",
+    onBack: () => {
+      backs++;
+    },
+    onQuit: () => {
+      quits++;
+    },
+    onAttach: () => {},
+    onAttachPane: () => {},
+    onRefresh: () => {},
+    redraw: () => {},
+  });
+
+  const app = createTestApp({ view: view.view, keys: view.keys, columns: 80, rows: 14 });
+  for (const ch of "hi") app.press(ch);
+  expect(app.screen().join("\n")).toContain("› hi▌");
+  app.press("ctrl+c");
+  expect(quits).toBe(1);
+  expect(backs).toBe(0);
 });
 
 test("Shift+O opens orchestrator from main app list and q returns to the list; standalone q quits", async () => {

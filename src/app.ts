@@ -213,6 +213,8 @@ export function createApp({
   let reviewing: { session: Session; view: ReturnType<typeof createEditsView> } | undefined;
   let orchestrating: ReturnType<typeof createOrchestratorView> | undefined;
   let orchestratorController: OrchestratorController | undefined = givenOrchestrator;
+  let discovered = false;
+  let orchestratorEnsured = false;
   let invalidate = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;
   let clock: ReturnType<typeof setInterval> | undefined;
@@ -341,7 +343,14 @@ export function createApp({
     }
     // Re-anchor the cursor so it rests beside its session if that session later goes away.
     selection = resolveSelection(visible(), selection);
-    if (orchestrating && orchestratorController) orchestratorController.sync(found.sessions);
+    discovered = true;
+    if (orchestratorController) {
+      orchestratorController.sync(found.sessions);
+      if (orchestrating && !orchestratorEnsured && (!loadSessions || givenOrchestrator)) {
+        orchestratorEnsured = true;
+        runAction(orchestratorController.ensure(found.sessions));
+      }
+    }
     invalidate();
   }
 
@@ -379,17 +388,25 @@ export function createApp({
       getQuota: () => quota,
       getNow: () => now,
       getProblem: () => problem,
+      getNotice: () => notice,
+      clearNotice: () => {
+        notice = "";
+      },
       standalone,
       onBack: () => {
         if (standalone) onQuit();
         else orchestrating = undefined;
       },
+      onQuit,
       onAttach: (session) => runAction(openSession(session, settings).then(follow)),
       onAttachPane: (pane) => runAction(handOver(pane)),
       onRefresh: () => runAction(refresh()),
       redraw: () => invalidate(),
     });
-    if (!loadSessions || givenOrchestrator) runAction(controller.ensure(sessions));
+    if (discovered && !orchestratorEnsured && (!loadSessions || givenOrchestrator)) {
+      orchestratorEnsured = true;
+      runAction(controller.ensure(sessions));
+    }
   }
 
   function start(redraw: () => void) {

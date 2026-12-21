@@ -174,6 +174,10 @@ class MainActivity : ComponentActivity() {
         // The tmux name of the session this phone just started, until it is listed.
         var started by remember { mutableStateOf<String?>(null) }
         var scrollTo by remember { mutableStateOf<String?>(null) }
+        var activeScope by rememberSaveable { mutableStateOf(SessionScope.LIVE) }
+        var orchestratorFeed by remember { mutableStateOf<OrchestratorFeed?>(null) }
+        var orchestratorSending by remember { mutableStateOf(false) }
+        var orchestratorError by remember { mutableStateOf("") }
         val connection = remember {
             Connection(
                 unreachable = {
@@ -185,6 +189,23 @@ class MainActivity : ComponentActivity() {
         }
         val screenState = rememberSaveableStateHolder()
         val host = hosts.find { it.origin == selected }
+        LaunchedEffect(host?.origin, activeScope, foreground) {
+            val currentHost = host ?: return@LaunchedEffect
+            if (activeScope != SessionScope.ORCHESTRATOR || !foreground) return@LaunchedEffect
+            while (true) {
+                connection.orchestrator(currentHost) { feed, problem ->
+                    runOnUiThread {
+                        if (feed != null) {
+                            orchestratorFeed = feed
+                            orchestratorError = ""
+                        } else if (problem.isNotEmpty() && orchestratorFeed == null) {
+                            orchestratorError = problem
+                        }
+                    }
+                }
+                delay(2_000)
+            }
+        }
         var notify by
             remember(host?.origin) {
                 mutableStateOf(host != null && notifyEnabled(this@MainActivity, host.origin))
@@ -652,6 +673,28 @@ class MainActivity : ComponentActivity() {
                         toggle = { row ->
                             expanded =
                                 if (row.id in expanded) expanded - row.id else expanded + row.id
+                        },
+                        orchestratorFeed = orchestratorFeed,
+                        orchestratorCanWrite = snapshot?.write == true,
+                        orchestratorSending = orchestratorSending,
+                        orchestratorError = orchestratorError,
+                        onScopeChanged = { activeScope = it },
+                        onSendOrchestrator = { text ->
+                            val currentHost = host ?: return@SessionScreen
+                            orchestratorSending = true
+                            orchestratorError = ""
+                            connection.sendOrchestrator(currentHost, text) { problem ->
+                                runOnUiThread {
+                                    orchestratorSending = false
+                                    if (problem.isNotEmpty()) orchestratorError = problem
+                                    else
+                                        connection.orchestrator(currentHost) { feed, _ ->
+                                            runOnUiThread {
+                                                if (feed != null) orchestratorFeed = feed
+                                            }
+                                        }
+                                }
+                            }
                         },
                     )
                 }

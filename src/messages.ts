@@ -473,52 +473,68 @@ export async function flush(
     queue.push(message);
     queues.set(message.to, queue);
   }
+  const recipientLocks = new Map<string, Promise<void>>();
+
+  /** Serialize delivery per recipient in-process so concurrent flushes cannot interleave tmux pastes or turns. */
+  async function serializeRecipient(recipient: string, run: () => Promise<void>): Promise<void> {
+    const previous = recipientLocks.get(recipient) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(run);
+    recipientLocks.set(recipient, current);
+    try {
+      await current;
+    } finally {
+      if (recipientLocks.get(recipient) === current) recipientLocks.delete(recipient);
+    }
+  }
+
   const outcomes = new Map<string, Outcome>();
   await Promise.all(
-    [...queues.values()].map(async (queue) => {
-      // The route depends on the sender, so a message held for typing must also hold the ones queued behind it, or a
-      // later message reaches the agent first.
-      let held: string | undefined;
-      for (const message of queue) {
-        const session = byName.get(message.to);
-        if (!session) {
-          outcomes.set(message.id, { message, delivered: false, reason: "it is not running; it can read it later" });
-          continue;
+    [...queues.entries()].map(([recipient, queue]) =>
+      serializeRecipient(recipient, async () => {
+        // The route depends on the sender, so a message held for typing must also hold the ones queued behind it, or a
+        // later message reaches the agent first.
+        let held: string | undefined;
+        for (const message of queue) {
+          const session = byName.get(message.to);
+          if (!session) {
+            outcomes.set(message.id, { message, delivered: false, reason: "it is not running; it can read it later" });
+            continue;
+          }
+          if (held) {
+            outcomes.set(message.id, { message, delivered: false, reason: held });
+            continue;
+          }
+          const way = route(session, options.inboxExists, message.from);
+          if (!("push" in way)) {
+            if ("wait" in way) held = way.wait;
+            outcomes.set(message.id, { message, delivered: false, reason: routeReason(way) });
+            continue;
+          }
+          if (!claim(message.id, path)) continue;
+          try {
+            const text =
+              way.push === "tmux" || message.from === orchestratorSender
+                ? typedText(message, byName.get(message.from))
+                : frame(message, byName.get(message.from));
+            const reason = await (options.send ?? transports)[way.push](session, text, message);
+            outcomes.set(message.id, reason ? { message, delivered: false, reason } : { message, delivered: true });
+          } catch (error) {
+            const refused = error instanceof NotNow;
+            release(message.id, !refused, path);
+            const reason = error instanceof Error ? error.message : String(error);
+            if (refused) held = reason;
+            outcomes.set(message.id, {
+              message,
+              delivered: false,
+              reason:
+                refused || error instanceof HeldForApproval
+                  ? reason
+                  : `${reason}; it may have arrived, so it is left for kiln msg inbox`,
+            });
+          }
         }
-        if (held) {
-          outcomes.set(message.id, { message, delivered: false, reason: held });
-          continue;
-        }
-        const way = route(session, options.inboxExists, message.from);
-        if (!("push" in way)) {
-          if ("wait" in way) held = way.wait;
-          outcomes.set(message.id, { message, delivered: false, reason: routeReason(way) });
-          continue;
-        }
-        if (!claim(message.id, path)) continue;
-        try {
-          const text =
-            way.push === "tmux"
-              ? typedText(message, byName.get(message.from))
-              : frame(message, byName.get(message.from));
-          const reason = await (options.send ?? transports)[way.push](session, text, message);
-          outcomes.set(message.id, reason ? { message, delivered: false, reason } : { message, delivered: true });
-        } catch (error) {
-          const refused = error instanceof NotNow;
-          release(message.id, !refused, path);
-          const reason = error instanceof Error ? error.message : String(error);
-          if (refused) held = reason;
-          outcomes.set(message.id, {
-            message,
-            delivered: false,
-            reason:
-              refused || error instanceof HeldForApproval
-                ? reason
-                : `${reason}; it may have arrived, so it is left for kiln msg inbox`,
-          });
-        }
-      }
-    }),
+      }),
+    ),
   );
   return messages.flatMap((message) => {
     const outcome = outcomes.get(message.id);

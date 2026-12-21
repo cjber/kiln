@@ -19,7 +19,7 @@ export type OrchestratorBlocker = {
   pr?: PullRequest;
 };
 
-export type OrchestratorActive = {
+type OrchestratorActive = {
   session: Session;
   identity: string;
   title: string;
@@ -29,7 +29,7 @@ export type OrchestratorActive = {
   pr?: PullRequest;
 };
 
-export type OrchestratorDone = {
+type OrchestratorDone = {
   session: Session;
   identity: string;
   summary: string;
@@ -51,7 +51,6 @@ export type OrchestratorRow =
 export type ClassifyOptions = {
   excludeIdentity?: string;
   excludePane?: string;
-  lastAgentText?: ReadonlyMap<string, string>;
 };
 
 const newest = (prs: readonly PullRequest[]): PullRequest | undefined =>
@@ -60,16 +59,13 @@ const newest = (prs: readonly PullRequest[]): PullRequest | undefined =>
 function prState(pr: PullRequest): string {
   if (pr.state === "MERGED") return `PR #${pr.number} merged`;
   if (pr.state === "CLOSED") return `PR #${pr.number} closed`;
-  if (pr.draft) return `PR #${pr.number} draft`;
   if (pr.checks.failed > 0) return `PR #${pr.number} failing (${pr.checks.failed} failed)`;
+  if (pr.mergeable === "CONFLICTING") return `PR #${pr.number} conflicts`;
   if (pr.checks.running > 0) return `PR #${pr.number} checks (${pr.checks.running} running)`;
   if (pr.queued) return `PR #${pr.number} queued`;
-  if (pr.mergeable === "CONFLICTING") return `PR #${pr.number} conflicts`;
+  if (pr.draft) return `PR #${pr.number} draft`;
+  if (pr.mergeable === "UNKNOWN" || pr.checks.passed === 0) return `PR #${pr.number} checks pending`;
   return `PR #${pr.number} green`;
-}
-
-function oneLine(text: string | undefined): string {
-  return text?.replace(/\s+/g, " ").trim() ?? "";
 }
 
 function fallbackContext(session: Session, pr: PullRequest | undefined): string {
@@ -90,6 +86,28 @@ function activeTone(session: Session, openPr: PullRequest | undefined): ActiveTo
   }
 }
 
+function isMergeReadyPr(pr: PullRequest): boolean {
+  return (
+    pr.state === "OPEN" &&
+    !pr.draft &&
+    !pr.queued &&
+    pr.mergeable !== "CONFLICTING" &&
+    pr.mergeable !== "UNKNOWN" &&
+    pr.checks.passed > 0 &&
+    stageOf(pr) === "green"
+  );
+}
+
+/** Sanitize untrusted metadata (session titles, repo names) before embedding in status context blocks. */
+function sanitizeMetadata(value: string): string {
+  return value
+    .replaceAll("\r", " ")
+    .replaceAll("\n", " ")
+    .replaceAll("</kiln-status>", "<\\/kiln-status>")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function classifySessions(
   sessions: readonly Session[],
   pulls: ReadonlyMap<string, PullRequest[]>,
@@ -99,8 +117,12 @@ export function classifySessions(
   const active: OrchestratorActive[] = [];
   const done: OrchestratorDone[] = [];
   const seen = new Set<string>();
+  const claimedPrUrls = new Set<string>();
 
-  for (const session of sessions) {
+  // Process most recently active sessions first so PR-level blocker deduplication awards the PR to the freshest owner.
+  const ordered = [...sessions].sort((left, right) => (right.lastActiveAt ?? 0) - (left.lastActiveAt ?? 0));
+
+  for (const session of ordered) {
     if (options.excludeIdentity && answersTo(session, options.excludeIdentity)) continue;
     if (options.excludePane && session.place.kind === "kiln" && session.place.name === options.excludePane) continue;
     const identity = sessionIdentity(session);
@@ -110,30 +132,41 @@ export function classifySessions(
     const prs = pulls.get(identity) ?? [];
     const openPrs = prs.filter((pr) => pr.state === "OPEN").sort((left, right) => right.number - left.number);
     const openPr = openPrs[0];
-    const failingPr = openPrs.find((pr) => pr.checks.failed > 0 || pr.mergeable === "CONFLICTING");
-    const greenPr = openPrs.find(
-      (pr) => !pr.draft && !pr.queued && pr.mergeable !== "CONFLICTING" && stageOf(pr) === "green",
+    const failingPr = openPrs.find(
+      (pr) => (pr.checks.failed > 0 || pr.mergeable === "CONFLICTING") && !claimedPrUrls.has(pr.url),
     );
+    const greenPr = openPrs.find((pr) => isMergeReadyPr(pr) && !claimedPrUrls.has(pr.url));
     const mergedPr = openPr ? undefined : newest(prs.filter((pr) => pr.state === "MERGED"));
 
     const repository = sessionRepository(session);
     const repo = session.place.kind === "cloud" ? session.place.title : basename(repository) || repository;
-    const contextFor = (pr: PullRequest | undefined) => {
-      const text = oneLine(options.lastAgentText?.get(identity));
-      return text || fallbackContext(session, pr);
-    };
+    const title = sessionTitle(session);
+
+    // Stopped sessions are always resumable in `active`, never shadowed by PR blockers or marked `done`.
+    if (session.lifecycle === "stopped") {
+      active.push({
+        session,
+        identity,
+        title,
+        state: "stopped · Enter resumes",
+        tone: "muted",
+        context: fallbackContext(session, openPr),
+        ...(openPr ? { pr: openPr } : {}),
+      });
+      continue;
+    }
 
     const waiting = session.lifecycle === undefined && session.activity === "waiting";
     const completed = session.lifecycle === "completed";
     const idle = session.lifecycle === undefined && session.activity === "idle";
     const closeable = "verb" in sessionAction(session);
-    const title = sessionTitle(session);
 
     let blocker: { tier: number; detail: string; tone: BlockerTone; pr?: PullRequest } | undefined;
     if (waiting) {
       const pr = failingPr ?? openPr;
       blocker = { tier: 0, detail: "needs input", tone: "attention", pr };
     } else if (failingPr) {
+      claimedPrUrls.add(failingPr.url);
       blocker = {
         tier: 1,
         detail:
@@ -144,6 +177,7 @@ export function classifySessions(
         pr: failingPr,
       };
     } else if (idle && greenPr) {
+      claimedPrUrls.add(greenPr.url);
       blocker = {
         tier: 2,
         detail: `PR #${greenPr.number} green · ready to merge`,
@@ -170,7 +204,7 @@ export function classifySessions(
           detail: blocker.detail,
           repo,
           tone: blocker.tone,
-          context: contextFor(blocker.pr),
+          context: fallbackContext(session, blocker.pr),
           ...(blocker.pr ? { pr: blocker.pr } : {}),
         },
       });
@@ -182,25 +216,20 @@ export function classifySessions(
         session,
         identity,
         summary: mergedPr ? `PR #${mergedPr.number} merged · ${title}` : title,
-        context: contextFor(mergedPr),
+        context: fallbackContext(session, mergedPr),
         ...(mergedPr ? { pr: mergedPr } : {}),
       });
       continue;
     }
 
-    const state =
-      session.lifecycle === "stopped"
-        ? "stopped · Enter resumes"
-        : openPr
-          ? prState(openPr)
-          : sessionStatus(session).label;
+    const state = openPr ? prState(openPr) : sessionStatus(session).label;
     active.push({
       session,
       identity,
       title,
       state,
       tone: activeTone(session, openPr),
-      context: contextFor(openPr),
+      context: fallbackContext(session, openPr),
       ...(openPr ? { pr: openPr } : {}),
     });
   }
@@ -225,6 +254,9 @@ export function statusRows(status: OrchestratorStatus): OrchestratorRow[] {
 export function formatBlockerContext(needsYou: readonly OrchestratorBlocker[]): string {
   if (!needsYou.length) return "";
   return needsYou
-    .map((item) => `${item.number}. [${item.identity}] (${item.repo}) ${item.title} - ${item.detail}`)
+    .map(
+      (item) =>
+        `${item.number}. [${sanitizeMetadata(item.identity)}] (${sanitizeMetadata(item.repo)}) ${sanitizeMetadata(item.title)} - ${sanitizeMetadata(item.detail)}`,
+    )
     .join("\n");
 }
