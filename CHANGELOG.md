@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.46.4] - 2026-12-21
+
 - **Close a session from Needs you.** Press `Tab` in the terminal orchestrator, select a row, press `x` and confirm with `y`. Kiln checks the session again before closing it.
 - **Keep archived Codex children out of the list.** Kiln checks subagent archives and tells you when an OpenCode process is still running after an archive request.
 
