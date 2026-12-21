@@ -4,15 +4,16 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
 import { startFromPhone } from "./launcher";
+import { handoffReceipt } from "./mailbox";
 import type { QuotaAccount } from "./quota";
 import * as quota from "./quota";
 import { ProviderStartFailed } from "./routing";
 import * as savedSessions from "./saved-sessions";
 import { agentName, type Session } from "./sessions";
 import { defaults, type Settings } from "./settings";
-import { moveClaude, moveToProvider } from "./spawn";
+import { moveClaude, moveToProvider, watchSpawnExit } from "./spawn";
 import { spentUntil } from "./spent";
-import { exists, kill, respawn, start } from "./tmux";
+import { exists, kill, respawn, shellCommand, start } from "./tmux";
 import { killServer } from "./tmux-server";
 
 // A private tmux server, so these tests never touch the real sessions.
@@ -635,23 +636,31 @@ test.each([
     return { env: {} };
   };
   expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
-  const check = () =>
-    failOverLimited([session], settings, now, join(root, "handoff-claims"), route, undefined, () => now);
-  if (codex === "exited during discovery") {
-    expect((await check()).map((event) => event.kind)).toEqual(["unconfirmed"]);
-    expect(await check()).toEqual([]);
-    expect(readFileSync(actions, "utf8")).toBe("action\n");
-    expect(existsSync(received)).toBe(false);
-    return;
-  }
-  expect((await check()).map(failoverNotice)).toEqual([
-    `task reached its usage limit. ${agentName(provider)} handoff started on account default as ${provider}:${successor}. Continuation unconfirmed.`,
+  // Exercise Codex first regardless of the machine's current Muse and Codex quotas.
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([
+    { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
   ]);
-  expect(await check()).toEqual([]);
-  const prompt = readFileSync(received, "utf8");
-  expect(prompt).toStartWith(provider === "muse" ? "--\n" : "--prompt-interactive=");
-  expect(prompt).toContain(transcript);
-  expect(prompt).not.toContain("@handoff:");
+  try {
+    const check = () =>
+      failOverLimited([session], settings, now, join(root, "handoff-claims"), route, undefined, () => now);
+    if (codex === "exited during discovery") {
+      expect((await check()).map((event) => event.kind)).toEqual(["unconfirmed"]);
+      expect(await check()).toEqual([]);
+      expect(readFileSync(actions, "utf8")).toBe("action\n");
+      expect(existsSync(received)).toBe(false);
+      return;
+    }
+    expect((await check()).map(failoverNotice)).toEqual([
+      `task reached its usage limit. ${agentName(provider)} handoff started on account default as ${provider}:${successor}. Continuation unconfirmed.`,
+    ]);
+    expect(await check()).toEqual([]);
+    const prompt = readFileSync(received, "utf8");
+    expect(prompt).toStartWith(provider === "muse" ? "--\n" : "--prompt-interactive=");
+    expect(prompt).toContain(transcript);
+    expect(prompt).not.toContain("@handoff:");
+  } finally {
+    usage.mockRestore();
+  }
 });
 
 test("an active scheduled Claude coordinator emits a quota error and creates one Codex successor for lease takeover", async () => {
@@ -753,7 +762,33 @@ test("an active scheduled Claude coordinator emits a quota error and creates one
     expect(record?.brief).toContain(transcript);
     expect(exists(successorPane)).toBe(true);
     expect(savedSessions.codexReplacedSessions(thread, capability as string)).toEqual([`claude:${id}`]);
-    expect(readFileSync(received, "utf8")).toContain("Acknowledge the outstanding scope");
+    const prompt = readFileSync(received, "utf8");
+    const command = prompt.match(/`(env [^`]+ kiln msg send [^`]+ -)`/)?.[1];
+    expect(command).toBeDefined();
+    const receipt = record?.handoffReceipt as string;
+    expect(handoffReceipt(receipt)).toBeUndefined();
+    // Execute the brief's command with no inherited Kiln variables, as in a scrubbed Codex shell.
+    const body = "Resume the mods sweep. First check the lease.";
+    writeFileSync(
+      join(root, "kiln"),
+      `#!/bin/sh\nexec ${shellCommand([process.execPath, join(import.meta.dir, "index.ts")])} "$@"\n`,
+      { mode: 0o755 },
+    );
+    const sent = Bun.spawnSync(["sh", "-c", command as string], {
+      env: { PATH: `${root}:/usr/bin:/bin`, HOME: root, XDG_CONFIG_HOME: root },
+      stdin: Buffer.from(body),
+    });
+    expect(sent.stderr.toString()).toBe("");
+    expect(sent.exitCode).toBe(0);
+    const watcher = watchSpawnExit(successorPane, "", "", "", 20);
+    try {
+      await until(() => !!handoffReceipt(receipt));
+      expect(handoffReceipt(receipt)).toMatchObject({ from: `codex:${thread}`, to: receipt, body });
+    } finally {
+      kill(successorPane);
+      await watcher;
+      successorPane = undefined;
+    }
   } finally {
     read.mockRestore();
     if (successorPane) kill(successorPane);

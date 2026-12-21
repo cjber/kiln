@@ -152,10 +152,26 @@ test("with nothing to select the hints drop row keys, and a kept filter offers e
 });
 
 test("a narrow terminal keeps the waiting count, the typed query and the way out of each prompt", async () => {
+  const small = await frameAfter([waitingSession], { width: 16, height: 8 }, [], "harness");
+  expect(
+    small
+      .split("\n")
+      .find((line) => line.includes("harness"))
+      ?.trim(),
+  ).toBe("harness");
+  const tiny = { width: 20, height: 8 };
+  expect(await frameAfter([], tiny, [], "no agents")).toContain("n new");
+  expect(await frameAfter([waitingSession], tiny, ["/", ..."wrongvalue"], "no sessions")).toContain("value");
+  expect(await frameAfter([], { width: 16, height: 8 }, ["n", "j", "j", "j"], "OpenCode")).toContain("h/l enter esc");
+  const waiting = Array.from({ length: 15 }, (_, i) => ({ ...waitingSession, id: String(i) }));
+  expect(await frameAfter(waiting, tiny, [], "15 waiting")).not.toContain("need inpu");
+  expect(await frameAfter(waiting, tiny, ["/", "a", "t", "l"], "/atl")).toContain("15!");
   const size = { width: 40, height: 10 };
   expect(await frameAfter([waitingSession], size, [], "need input")).toContain("1 need input");
   expect(await frameAfter([waitingSession], size, ["/", "a", "t", "l"], "/atl")).toContain("esc clear");
   expect(await frameAfter([waitingSession], size, ["n"], "esc cancel")).toContain("enter dir");
+  expect(await frameAfter([waitingSession], size, ["space"], "space collapse")).toContain("enter open");
+  expect(await frameAfter([waitingSession], { width: 24, height: 8 }, ["n"], "h/l")).toContain("esc");
   expect(await frameAfter([waitingSession], size, ["x"], "y confirms")).toContain("else cancels");
 });
 
@@ -203,11 +219,21 @@ test("Space expands children, turns the cursor into the open mark and gives both
     expect(frame.split("\n").find((line) => line.includes("Review changes"))).toContain("⌄");
     // Only the expanded row shows its detail line; its collapsed child does not.
     expect(frame).toContain("    atlas · /tmp/atlas · no PR yet");
+    expect(frame).toContain("space collapse");
     expect(frame).not.toContain("      atlas · /tmp/atlas · no PR yet");
 
     setup.press("space");
     await waitForFrame(setup, (frame) => !frame.includes("Check tests"));
     expect(screen(setup)).not.toContain("⌄");
+    for (const clear of [["escape"], ["/", "backspace", "backspace", "backspace", "enter"]]) {
+      for (const key of ["/", "c", "h", "e", "enter", "j"]) setup.press(key);
+      await waitForFrame(setup, (frame) => /›.*Check tests/.test(frame) && frame.includes("/che"));
+      for (const key of clear) setup.press(key);
+      await waitForFrame(setup, (frame) => /›.*Check tests/.test(frame) && !frame.includes("/che"));
+      setup.press("k");
+      setup.press("space");
+      await waitForFrame(setup, (frame) => !frame.includes("Check tests"));
+    }
   } finally {
     setup.stop();
   }
@@ -349,6 +375,27 @@ test("a short stale session list keeps the selected row and footer visible", asy
     const frame = screen(setup);
     expect(frame).toContain("visible session");
     expect(frame).toContain("q quit");
+  } finally {
+    setup.stop();
+  }
+});
+
+test("the narrow picker shows the selected agent", async () => {
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => [{ agent: "agy", cwd: "/tmp", startedAt: 1, place: { kind: "kiln", name: "agy" } }],
+      loadQuota: async () => [],
+    },
+    { width: 32, height: 10 },
+  );
+  try {
+    await waitForFrame(setup, (frame) => frame.includes("harness"));
+    expect(screen(setup)).not.toContain("taskstatus");
+    setup.press("n");
+    setup.press("h");
+    await waitForFrame(setup, (frame) => frame.includes("[Agy]"));
   } finally {
     setup.stop();
   }

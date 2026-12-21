@@ -23,7 +23,16 @@ import {
   visibleSessions,
 } from "./session-list";
 import { sessionSorts } from "./session-sort";
-import { agentName, agents, discovery, keepLast, type Session, sessionDirectory, sessionIdentity } from "./sessions";
+import {
+  agentName,
+  agents,
+  discovery,
+  keepLast,
+  type Session,
+  sessionDirectory,
+  sessionIdentity,
+  sessionParents,
+} from "./sessions";
 import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
 import { reapUnclaimed } from "./spawn";
@@ -463,13 +472,27 @@ export function createApp({
       selection = selectionAt(list, at + delta);
     };
 
+    const shortenFilter = (nextFilter: string) => {
+      if (filter.trim() && !nextFilter.trim() && current) {
+        selection = selectionAt(list, at);
+        // Filtering reveals descendants even when their ancestors are collapsed.
+        const parents = sessionParents(sessions);
+        const next = new Set(expanded);
+        for (let parent = parents.get(current); parent; parent = parents.get(parent)) {
+          next.add(sessionIdentity(parent));
+        }
+        expanded = next;
+      }
+      filter = nextFilter;
+    };
+
     switch (mode) {
       case "filter": {
         if (name === "escape") {
-          filter = "";
+          shortenFilter("");
           mode = "normal";
         } else if (name === "enter") mode = "normal";
-        else if (name === "backspace") filter = filter.slice(0, -1);
+        else if (name === "backspace") shortenFilter(filter.slice(0, -1));
         else {
           const input = typed(key);
           if (input) {
@@ -506,7 +529,7 @@ export function createApp({
     }
     switch (name) {
       case "escape":
-        filter = "";
+        shortenFilter("");
         break;
       case "q":
         onQuit();
@@ -644,7 +667,6 @@ export function createApp({
     const shown = viewport(rows, Math.max(0, selectedRow), pageSize);
     // Drop the updated and status columns before the title on narrow terminals, so the columns never collide.
     const showUpdated = width >= 48;
-    const showStatus = width >= 30;
     // The pull request column only appears once something has one, and only where the title keeps its room.
     const showPr = width >= 72 && pulls.size > 0;
     // The account column appears once a session runs on a named account, where the title keeps its room.
@@ -654,10 +676,9 @@ export function createApp({
     );
     const anyAccount = sessions.some((session) => session.account !== undefined);
     const showAccount = width >= 60 && anyAccount;
-    const titleWidth = Math.max(
-      1,
-      width - 38 + (showUpdated ? 0 : 8) + (showStatus ? 0 : 12) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0),
-    );
+    const titleWithStatus = width - 38 + (showUpdated ? 0 : 8) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0);
+    const showStatus = titleWithStatus + 2 > "task".length;
+    const titleWidth = Math.max(1, titleWithStatus + (showStatus ? 0 : 12));
     const currentPr = current && pulls.get(sessionIdentity(current));
     const needsInput = sessions.filter((session) => session.activity === "waiting").length;
     const header = headerLine(width - 2, sessions.length, order, needsInput, filter);
@@ -701,8 +722,10 @@ export function createApp({
     }
 
     if (visible.length) {
+      const prefix = `  ${"harness".padEnd(9)}${showAccount ? "account".padEnd(accountWidth) : ""}`;
+      const task = prefix.length + "task".length <= area.columns ? "task" : "";
       write(
-        `  ${"harness".padEnd(9)}${showAccount ? "account".padEnd(accountWidth) : ""}${"task".padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(12) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
+        `${prefix}${task.padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(12) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
         color.comment,
       );
       nextLine();
@@ -768,10 +791,15 @@ export function createApp({
     y = height - footer.length - (current ? 2 : 1) - (mode === "agent" ? 1 : 0);
     x = area.x;
     if (mode === "agent") {
-      write("new ", color.fgDim);
-      for (const [index, agent] of startChoices(settings).entries()) {
+      const choices = startChoices(settings);
+      const names = choices.map((agent) => (agent === "auto" ? "Auto" : agentName(agent)));
+      const compact = names.reduce((total, name) => total + displayWidth(name) + 3, 4) > width - 2;
+      if (!compact || 10 + displayWidth(names[agentIndex] ?? "") <= width - 2) write("new ", color.fgDim);
+      if (compact) write("‹ ", color.comment);
+      for (const [index, agent] of choices.entries()) {
         const selected = index === agentIndex;
-        const name = agent === "auto" ? "Auto" : agentName(agent);
+        if (compact && !selected) continue;
+        const name = names[index];
         write(
           selected ? `[${name}] ` : ` ${name}  `,
           selected ? (agent === "auto" ? color.tealBright : agentColor[agent]) : color.comment,
@@ -779,6 +807,7 @@ export function createApp({
           selected,
         );
       }
+      if (compact) write("›", color.comment);
       nextLine();
     }
     for (const line of footer) {
@@ -801,7 +830,7 @@ export function createApp({
         ? hints(mode, pendingSession, width - 2, filter)
         : notice
           ? fit(notice, width - 2, "end")
-          : hints(mode, current, width - 2, filter),
+          : hints(mode, current, width - 2, filter, current && expanded.has(sessionIdentity(current))),
       notice ? color.peach : color.comment,
     );
   }
@@ -866,25 +895,32 @@ function headerLine(
 ): { summary: string; waiting: string; query: string } {
   const sort = order === "project" ? "repository / task" : order.replaceAll("_", " ");
   // No count at zero: the list already shows whether anything waits.
-  const waitingText = waiting ? ` · ${waiting} need input` : "";
-  // Columns left after the summary for ` /query`, keeping at least one character of the query.
-  const room = (summary: string) => width - displayWidth(`kiln${summary}${waitingText}`) - (filter ? 3 : 0);
-  const summary = [` ${tasks} tasks · ${sort}`, ` ${tasks} tasks`, ""].find((option) => room(option) >= 0) ?? "";
-  const query = filter && room(summary) >= 0 ? ` /${fit(filter, room(summary) + 1, "start")}` : "";
+  const waitingText = waiting
+    ? firstFit(
+        [` · ${waiting} need input`, ` ${waiting} waiting`, ` ${waiting}!`],
+        Math.max(displayWidth(` ${waiting}!`), width - 4 - (filter ? 2 + displayWidth(filter) : 0)),
+      )
+    : "";
+  // Drop optional counts before truncating the text being typed.
+  const room = width - displayWidth(`kiln${waitingText}`);
+  const query = filter && room > 2 ? ` /${fit(filter, room - 2, "start")}` : "";
+  const summary =
+    [` ${tasks} tasks · ${sort}`, ` ${tasks} tasks`].find((option) => displayWidth(option + query) <= room) ?? "";
   return { summary, waiting: waitingText, query };
 }
 
-function hints(mode: Mode, current: Session | undefined, width: number, filter: string): string {
+function hints(mode: Mode, current: Session | undefined, width: number, filter: string, expanded = false): string {
   const action = current ? sessionAction(current) : undefined;
   switch (mode) {
     case "normal": {
       const close = action && "verb" in action ? `x ${action.verb}` : undefined;
       // The same test the `e` key makes: only a local session with a transcript has edits to read.
       const edits = current?.id && !current.remote && current.place.kind !== "cloud" ? "e edits" : undefined;
+      const toggle = expanded ? "space collapse" : "space expand";
       const shown = [
         current && "j/k move",
         current && "enter open",
-        current && "space expand",
+        current && toggle,
         edits,
         filter && "esc clear",
         "n new",
@@ -894,7 +930,16 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
       ].filter((hint): hint is string => Boolean(hint));
       return fitHints(
         shown,
-        ["q quit", "enter open", "e edits", "space expand", "esc clear", "/ filter", "n new", "j/k move", close ?? ""],
+        [
+          "q quit",
+          "enter open",
+          ...(expanded ? [toggle, "e edits"] : ["e edits", toggle]),
+          "esc clear",
+          "n new",
+          "/ filter",
+          "j/k move",
+          close ?? "",
+        ],
         width,
       );
     }
@@ -910,7 +955,10 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           "h/l or j/k pick agent · enter to pick a directory in fzf · esc cancel",
           "h/l pick · enter pick directory · esc cancel",
           "h/l pick · enter dir · esc cancel",
-          "enter dir · esc cancel",
+          "h/l pick · enter dir · esc",
+          "h/l · enter dir · esc",
+          "h/l pick enter esc",
+          "h/l enter esc",
         ],
         width,
       );
@@ -924,6 +972,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           `${question}? y to confirm, anything else cancels`,
           `${question}? y confirms, else cancels`,
           `${question}? y confirms`,
+          `${question}? y/n`,
         ],
         width,
       );

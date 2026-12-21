@@ -211,15 +211,20 @@ export function reconcile(
   const previous = new Map(saved.map((item) => [key(item), item]));
   for (const session of sessions.filter(resumable)) {
     // A spawned Codex run is recorded by its process until its thread id is known; its row moves to that id here.
-    const recordedByProcess = previous.get(processIdentity(session));
-    const recorded = previous.get(key(session)) ?? recordedByProcess;
-    const continuation = [recorded, recordedByProcess].find(
-      (item) =>
-        item?.boot === boot &&
-        item.pid === session.pid &&
-        item.startedAt === session.startedAt &&
-        item.replacedSessions,
-    );
+    const thread = previous.get(key(session));
+    const processRow = previous.get(processIdentity(session));
+    // Discovery can save a bare thread before its spawn saves the process row. Only the matching
+    // launch may supply the receipt and parent, even when both rows exist.
+    const sameRun = (item: Saved) =>
+      item.boot === boot && item.pid === session.pid && item.startedAt === session.startedAt;
+    const launch =
+      processRow &&
+      sameRun(processRow) &&
+      (!thread || (session.place.kind === "kiln" && processRow.pane === session.place.name))
+        ? processRow
+        : undefined;
+    const recorded = launch ?? thread;
+    const continuation = recorded && sameRun(recorded) ? recorded : undefined;
     // A listing is taken before it is written, and a resumed agent can quit in between, after its failed resume put the
     // earlier boot's row back, and its pid can go to another process. Only the process listed, still running, takes that
     // row over.

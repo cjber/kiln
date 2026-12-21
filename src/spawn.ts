@@ -1122,25 +1122,31 @@ async function startSpawn(
     // The exit hook names the pane; the record made below supplies the id once the thread exists.
     const hook = exitHook(exitReporter("exit", name, "", parent ?? ""));
     const interactive = options.interactive;
+    // Codex can strip inherited variables from tool shells. Bind the acknowledgment to this launch
+    // after saving the reusable brief, so a retry cannot write to the previous pane's outbox.
+    let prompt = options.prompt;
+    if (agent === "codex" && options.handoffReceipt) {
+      const send = shellCommand([
+        "env",
+        `KILN_OUTBOX=${env.KILN_OUTBOX}`,
+        `KILN_HANDOFF_RECEIPT=${options.handoffReceipt}`,
+        "kiln",
+        "msg",
+        "send",
+        options.handoffReceipt,
+        "-",
+      ]);
+      prompt += `\n\nAcknowledge the outstanding scope in your first progress update. Pass the full outstanding scope and your first concrete next action on stdin to \`${send}\`, then continue the work.`;
+    }
     const argv = interactive
       ? [
           ...command,
           ...(agent === "codex" ? writable.flatMap((directory) => ["--add-dir", directory]) : []),
           ...(options.model ? ["--model", options.model] : []),
           ...effortFlags(agent, options.effort),
-          ...promptArguments(agent, options.prompt),
+          ...promptArguments(agent, prompt),
         ]
-      : headlessCommand(
-          command,
-          agent,
-          "",
-          options.prompt,
-          undefined,
-          options.model,
-          undefined,
-          writable,
-          options.effort,
-        );
+      : headlessCommand(command, agent, "", prompt, undefined, options.model, undefined, writable, options.effort);
     if (
       !start(name, options.dir, argv, title, false, hook, env, undefined, {
         privateEnv: { KILN_CONTINUATION: capability },
@@ -1582,12 +1588,13 @@ function handoffBrief(
     sourceAgent === "claude"
       ? "The Claude session reached its usage limit. Continue all unfinished work from the existing state."
       : `${sourceTitle ? `"${sourceTitle}"` : `The ${source} session`} reached its usage limit. Continue all unfinished work from the existing state.`,
+    !transcript &&
+      ["muse", "agy", "opencode"].includes(sourceAgent) &&
+      `Read the original conversation with \`kiln msg view ${sourceAgent}:${id} --json --cursor 0\`. Repeat with the returned cursor until it stops advancing.`,
     transcript &&
       `Read the full ${source} transcript in sections, including later user instructions and child reports: ${transcript}`,
     "Reconstruct the outstanding scope, including child work, current blockers, and next checks. Restore the persistent goal if the harness supports it.",
-    receipt
-      ? `Acknowledge the outstanding scope in your first progress update. Pass the full outstanding scope and your first concrete next action on stdin to \`kiln msg send ${receipt} -\`, then continue the work.`
-      : "State the outstanding scope and your first concrete next action, then continue the work.",
+    !receipt && "State the outstanding scope and your first concrete next action, then continue the work.",
   ]
     .filter(Boolean)
     .join("\n\n");
