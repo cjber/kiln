@@ -438,7 +438,23 @@ test("phone drafts can still address a worker numbered by Android", () => {
   const root = makeSession("root");
   const worker = makeSession("child", { parentSessionId: "root", activity: "idle" });
   const rows = [root, worker];
-  const phone = classifySessions(rows, new Map(), { includeWorkers: true });
+  const phone = classifySessions(rows, new Map(), { phoneDraft: true });
   expect(phoneBlockers(phone.needsYou, [sessionIdentity(worker)])?.[0]?.session).toBe(worker);
   expect(classifySessions(rows, new Map()).needsYou).toEqual([]);
+});
+
+test("phone drafts preserve both numbered IDs when workers share a failing PR", () => {
+  const root = makeSession("root");
+  const worker = makeSession("worker", { parentSessionId: "root" });
+  const pr = makePr(1, { checks: { failed: 1, running: 0, passed: 0 } });
+  const status = classifySessions(
+    [root, worker],
+    pullsFor([
+      [root, [pr]],
+      [worker, [pr]],
+    ]),
+    { phoneDraft: true },
+  );
+  const ids = [sessionIdentity(worker), sessionIdentity(root)];
+  expect(phoneBlockers(status.needsYou, ids)?.map((item) => item.identity)).toEqual(ids);
 });
