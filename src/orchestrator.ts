@@ -1,10 +1,19 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { codexStartupBlocker } from "./codex-startup";
 import { conversationReader, type Item, type Page } from "./conversation";
 import { type Outcome, resumeStopped, startSession } from "./launcher";
 import { pending, post } from "./mailbox";
-import { type Outcome as DeliveryOutcome, flush, orchestratorSender, reachable, replyCommand } from "./messages";
+import {
+  type Outcome as DeliveryOutcome,
+  flush,
+  heldBecause,
+  orchestratorSender,
+  reachable,
+  replyCommand,
+  route,
+} from "./messages";
 import { formatBlockerContext, type OrchestratorBlocker } from "./orchestrator-status";
 import {
   claimOrchestratorBinding,
@@ -15,7 +24,7 @@ import {
 } from "./saved-sessions";
 import { type Agent, answersTo, type Session, sessionIdentity } from "./sessions";
 import type { Settings } from "./settings";
-import { exists as paneExists } from "./tmux";
+import { exists as paneExists, screen as paneScreen } from "./tmux";
 
 export const ORCHESTRATOR_CONTEXT_START = "\n\n<kiln-status>\n";
 export const ORCHESTRATOR_CONTEXT_END = "\n</kiln-status>";
@@ -50,6 +59,7 @@ export type OrchestratorDeps = {
   claimBinding?: (next: OrchestratorBinding, previousStartedAt?: number, staleBefore?: number) => boolean;
   clearBinding?: (expectedStartedAt?: number) => void;
   paneAlive?: (pane: string) => boolean;
+  readScreen?: (pane: string) => { text: string; width: number } | undefined;
   startAuto?: (cwd: string, settings: Settings, prompt: string) => Promise<Outcome>;
   resumeStopped?: (session: Session, settings: Settings) => Promise<{ name: string } | { problem: string }>;
   readConversation?: (session: Session) => ((cursor?: string) => Page) | undefined;
@@ -60,8 +70,12 @@ export type OrchestratorDeps = {
   kilnCommand?: string;
 };
 
+function defaultWorkspacePath(): string {
+  return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "orchestrator");
+}
+
 function defaultWorkspaceDir(): string {
-  const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "orchestrator");
+  const dir = defaultWorkspacePath();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
@@ -80,10 +94,10 @@ export function isBootstrapPrompt(text: string): boolean {
 }
 
 /** Opening prompt that establishes the persistent orchestrator role and initializes providers that need a first turn. */
-export function orchestratorBootstrapPrompt(command = replyCommand()): string {
+export function orchestratorBootstrapPrompt(command = replyCommand(), startedAt?: number): string {
   const quoted = /^[\w./-]+$/.test(command) ? command : `'${command.replaceAll("'", "'\\''")}'`;
   return [
-    BOOTSTRAP_MARKER,
+    startedAt === undefined ? BOOTSTRAP_MARKER : launchMarker(startedAt),
     "You are the user's single Kiln orchestrator managing all coding-agent sessions on this machine.",
     "Use these commands to inspect, steer, start and close sessions:",
     `- ${quoted} msg list`,
@@ -99,7 +113,46 @@ export function orchestratorBootstrapPrompt(command = replyCommand()): string {
   ].join("\n");
 }
 
-function findBoundSession(sessions: readonly Session[], binding: OrchestratorBinding | undefined): Session | undefined {
+function detectStartupBlocker(
+  pane: string,
+  readScreen: (pane: string) => { text: string; width: number } | undefined,
+): string | undefined {
+  const text = readScreen(pane)?.text;
+  if (!text) return undefined;
+  const codex = codexStartupBlocker(text);
+  if (codex) return codex.reason;
+  if (text.includes("Do you trust the contents of this project?") && text.includes("Yes, I trust this folder")) {
+    return "Agy is waiting at its workspace trust prompt; press Esc then a to attach";
+  }
+  if (
+    text.includes("Yes, I trust this folder") &&
+    (text.includes("Quick safety check") || text.includes("Do you trust the files in this folder"))
+  ) {
+    return "Claude is waiting at its workspace trust prompt; press Esc then a to attach";
+  }
+  return undefined;
+}
+
+function isTransientWait(session: Session, reason: string): boolean {
+  return session.activity === "working" && reason === heldBecause(session, undefined, orchestratorSender);
+}
+
+function launchMarker(startedAt: number): string {
+  return `${BOOTSTRAP_MARKER} launch=${startedAt}`;
+}
+
+function canReceive(session: Session): boolean {
+  if (!reachable(session)) return false;
+  const way = route(session, undefined, orchestratorSender);
+  return "push" in way || "wait" in way;
+}
+
+function findBoundSession(
+  sessions: readonly Session[],
+  binding: OrchestratorBinding | undefined,
+  workspaceDir: string,
+  read: typeof conversationReader,
+): Session | undefined {
   if (!binding) return undefined;
   if (binding.identity) {
     const byId = sessions.find((session) => answersTo(session, binding.identity as string));
@@ -109,6 +162,30 @@ function findBoundSession(sessions: readonly Session[], binding: OrchestratorBin
     const byPane = sessions.find((session) => session.place.kind === "kiln" && session.place.name === binding.pane);
     // Once a binding records a provider agent, never fall back to a pane belonging to a different provider (e.g. mid-handoff).
     if (byPane && (binding.agent === undefined || byPane.agent === binding.agent)) return byPane;
+  }
+  // The daemon can own the thread independently of tmux. Verify the launch in its first user turn.
+  if (!binding.identity && binding.pane && binding.agent === "codex" && workspaceDir) {
+    const marker = launchMarker(binding.startedAt);
+    const candidates = sessions
+      .filter(
+        (session) =>
+          session.agent === "codex" &&
+          session.place.kind === "thread" &&
+          !session.parentSessionId &&
+          !session.remote &&
+          reachable(session) &&
+          session.cwd === workspaceDir,
+      )
+      .filter((session) => {
+        try {
+          return read(session)?.("0")
+            .items.find((item) => item.kind === "you")
+            ?.text.startsWith(`${marker}\n`);
+        } catch {
+          return false;
+        }
+      });
+    if (candidates.length === 1) return candidates[0];
   }
   return undefined;
 }
@@ -168,9 +245,15 @@ export function createOrchestrator({
     deps.claimBinding ?? ((next, prev, staleBefore) => claimOrchestratorBinding(next, prev, staleBefore));
   const clearBinding = deps.clearBinding ?? ((expected) => clearOrchestratorBinding(expected));
   const paneAlive = deps.paneAlive ?? paneExists;
+  const readScreen = deps.readScreen ?? paneScreen;
   const startAuto =
-    deps.startAuto ?? ((dir, currentSettings, prompt) => startSession("auto", dir, currentSettings, { prompt }, true));
-  const resumeBound = deps.resumeStopped ?? resumeStopped;
+    deps.startAuto ??
+    ((dir, currentSettings, prompt) =>
+      startSession("auto", dir, currentSettings, { prompt, trustWorkspace: dir === defaultWorkspacePath() }, true));
+  const resumeBound =
+    deps.resumeStopped ??
+    ((session, currentSettings) =>
+      resumeStopped(session, currentSettings, undefined, { trustWorkspace: session.cwd === defaultWorkspacePath() }));
   const readConversation = deps.readConversation ?? conversationReader;
   const postMessage =
     deps.postMessage ?? ((to, body, id) => post(orchestratorSender, to, body, undefined, undefined, id));
@@ -187,6 +270,7 @@ export function createOrchestrator({
     });
   const now = deps.now ?? (() => Date.now());
 
+  const workspacePath = cwd ?? defaultWorkspacePath();
   let state: OrchestratorSnapshot["state"] = "idle";
   let currentSession: Session | undefined;
   let currentBinding: OrchestratorBinding | undefined = loadBinding();
@@ -243,7 +327,7 @@ export function createOrchestrator({
   }
 
   function flushLocalOutbox(session: Session, sessions: readonly Session[]) {
-    if (!outbox.length || !reachable(session)) return;
+    if (!outbox.length) return;
     const to = sessionIdentity(session);
     let postedAny = false;
     // Preserve FIFO order: remove each item only after its durable mailbox post succeeds.
@@ -263,7 +347,7 @@ export function createOrchestrator({
       void flushMessages(sessions, new Set([to]))
         .then((outcomes) => {
           const undelivered = outcomes.find((o) => !o.delivered);
-          if (undelivered?.reason) {
+          if (undelivered?.reason && !isTransientWait(session, undelivered.reason)) {
             error = undelivered.reason;
             onChange();
           }
@@ -272,9 +356,14 @@ export function createOrchestrator({
     }
   }
 
+  function checkStartup(pane?: string) {
+    error = pane ? detectStartupBlocker(pane, readScreen) : undefined;
+    state = error ? "error" : "starting";
+  }
+
   function sync(sessions: readonly Session[]) {
     if (!starting) currentBinding = loadBinding();
-    const found = findBoundSession(sessions, currentBinding);
+    const found = findBoundSession(sessions, currentBinding, workspacePath, readConversation);
     currentSession = found;
     if (found) {
       const identity = found.id ? sessionIdentity(found) : undefined;
@@ -330,6 +419,13 @@ export function createOrchestrator({
           }
         }
       } else {
+        if (state !== "ready" || !canReceive(found)) {
+          checkStartup(pane);
+          if (error || !canReceive(found)) {
+            onChange();
+            return;
+          }
+        }
         failedResumeId = undefined;
         state = "ready";
         if (!outbox.length) error = undefined;
@@ -339,7 +435,7 @@ export function createOrchestrator({
     } else if (starting) {
       state = "starting";
     } else if (currentBinding?.pane && paneAlive(currentBinding.pane)) {
-      state = "starting";
+      checkStartup(currentBinding.pane);
     } else if (currentBinding && now() - currentBinding.startedAt < CLAIM_TTL_MS && !currentBinding.pane) {
       state = "starting";
     } else if (state !== "error") {
@@ -372,7 +468,7 @@ export function createOrchestrator({
         onChange();
 
         const workspace = cwd ?? defaultWorkspaceDir();
-        const prompt = orchestratorBootstrapPrompt(deps.kilnCommand);
+        const prompt = orchestratorBootstrapPrompt(deps.kilnCommand, startedAt);
         const outcome = await startAuto(workspace, settings(), prompt);
         if (outcome.kind === "attach") {
           const agentPrefix = outcome.name.split("-")[0] as Agent | undefined;
@@ -427,13 +523,16 @@ export function createOrchestrator({
     // Always revalidate binding against latest sessions before dispatching.
     sync(sessions);
     if (!currentSession) await ensure(sessions);
-    if (currentSession && reachable(currentSession) && outbox.length === 0) {
-      const to = sessionIdentity(currentSession);
+    const recipient = currentSession;
+    if (recipient && state === "ready" && outbox.length === 0) {
+      const to = sessionIdentity(recipient);
       try {
         postMessage(to, body, messageId);
         const outcomes = await flushMessages(sessions, new Set([to]));
         const mine = outcomes.find((item) => item.message.id === messageId);
-        if (mine && !mine.delivered && mine.reason) error = mine.reason;
+        if (mine && !mine.delivered && mine.reason && !isTransientWait(recipient, mine.reason)) {
+          error = mine.reason;
+        }
       } catch (err) {
         outbox.push({ id: messageId, body });
         error = err instanceof Error ? err.message : String(err);

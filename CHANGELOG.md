@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-21
+
+- **See which sessions need you.** The terminal and Android highlight ready sessions in bright green and list them under `needs you`. The orchestrator connects to Codex daemon threads, keeps chat visible when startup stalls, and shows workspace prompts that need your attention.
+
 ## [0.46.0] - 2026-12-21
 
 - **Single orchestrator view on terminal and Android.** Run `kiln orchestrator` (or press `O` in the session list, or open the Orchestrator tab on Android) to see what needs you, what is active and what finished in a calm vertical split above one persistent `auto`-routed orchestrator chat that relays decisions, starts new sessions and closes finished ones. Use `h`/`l` or `Tab` to switch panels and `v` to toggle side-by-side layout.

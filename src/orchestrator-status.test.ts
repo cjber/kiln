@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import type { PullRequest } from "./dashboard";
-import { classifySessions, formatBlockerContext, type OrchestratorStatus, statusRows } from "./orchestrator-status";
+import {
+  classifySessions,
+  formatBlockerContext,
+  type OrchestratorStatus,
+  phoneBlockers,
+  statusRows,
+} from "./orchestrator-status";
 import { type Session, sessionIdentity } from "./sessions";
 
 const makeSession = (id: string, overrides: Partial<Session> = {}): Session => ({
@@ -110,27 +116,32 @@ test("failing checks and conflicting PRs are danger blockers", () => {
   expect(status.done).toHaveLength(0);
 });
 
-test("draft and queued PRs are not green merge-ready", () => {
+test("idle sessions surface as ready in needsYou while queued or running CI stays active", () => {
+  const ready = makeSession("ready", { activity: "idle" });
   const draft = makeSession("draft", { activity: "idle" });
   const queued = makeSession("queued", { activity: "idle" });
+  const running = makeSession("running", { activity: "idle" });
   const status = classifySessions(
-    [draft, queued],
+    [ready, draft, queued, running],
     pullsFor([
       [draft, [makePr(3, { draft: true })]],
       [queued, [makePr(4, { queued: true })]],
+      [running, [makePr(5, { checks: { passed: 1, failed: 0, running: 2 } })]],
     ]),
   );
 
-  expect(status.needsYou).toHaveLength(0);
-  expect(status.active.find((item) => item.identity === sessionIdentity(draft))).toMatchObject({
-    state: "PR #3 draft",
-    tone: "ready",
-    pr: { number: 3 },
-  });
+  expect(status.needsYou.map((item) => item.identity)).toEqual([sessionIdentity(ready), sessionIdentity(draft)]);
+  expect(status.needsYou[0]).toMatchObject({ detail: "ready for input", tone: "ready" });
+  expect(status.needsYou[1]).toMatchObject({ detail: "ready · PR #3 draft", tone: "ready", pr: { number: 3 } });
   expect(status.active.find((item) => item.identity === sessionIdentity(queued))).toMatchObject({
     state: "PR #4 queued",
     tone: "ready",
     pr: { number: 4 },
+  });
+  expect(status.active.find((item) => item.identity === sessionIdentity(running))).toMatchObject({
+    state: "PR #5 checks (2 running)",
+    tone: "attention",
+    pr: { number: 5 },
   });
 });
 
@@ -325,7 +336,14 @@ test("unknown mergeability or zero checks is not merge-ready, duplicate PRs dedu
     ]),
   );
 
-  expect(status.needsYou.map((item) => item.identity)).toEqual([sessionIdentity(injected), sessionIdentity(owner)]);
+  expect(status.needsYou.map((item) => item.identity)).toEqual([
+    sessionIdentity(injected),
+    sessionIdentity(owner),
+    sessionIdentity(noChecks),
+    sessionIdentity(unknownMerge),
+  ]);
+  expect(status.needsYou[2]).toMatchObject({ detail: "ready · PR #40 checks pending", tone: "ready" });
+  expect(status.needsYou[3]).toMatchObject({ detail: "ready · PR #41 checks pending", tone: "ready" });
   expect(status.active.find((item) => item.identity === sessionIdentity(stoppedConflict))?.state).toBe(
     "stopped · Enter resumes",
   );
@@ -340,4 +358,22 @@ test("cloud sessions use their cloud title as the repository", () => {
   const status = classifySessions([cloud], new Map());
 
   expect(status.needsYou[0]).toMatchObject({ identity: "codex:cloud-1", repo: "Cloud Task" });
+});
+
+test("phone decisions follow visible draft order and reject stale recipients", () => {
+  const rows = ["hidden", "b", "a"].map((id) => makeSession(id, { activity: "idle" }));
+  const current = classifySessions(rows, new Map()).needsYou;
+  expect(phoneBlockers(current, ["codex:a", "codex:b"])?.map(({ number, identity }) => [number, identity])).toEqual([
+    [1, "codex:a"],
+    [2, "codex:b"],
+  ]);
+  expect(phoneBlockers(current, ["codex:gone"])).toBeUndefined();
+  expect(phoneBlockers(current, ["codex:a", "codex:a"])).toBeUndefined();
+  expect(phoneBlockers(current, undefined)).toBe(current);
+});
+
+test("a newer draft cannot hide running checks on another PR", () => {
+  const session = makeSession("multi", { activity: "idle" });
+  const prs = [makePr(11, { draft: true }), makePr(10, { queued: true })];
+  expect(classifySessions([session], pullsFor([[session, prs]])).needsYou).toHaveLength(0);
 });

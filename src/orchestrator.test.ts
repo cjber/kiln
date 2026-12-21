@@ -84,7 +84,7 @@ test("singleton sqlite binding claims atomically and rebinds on failover", () =>
 });
 
 test("ensure launches once via auto, resolves delayed identity, and flushes queued messages", async () => {
-  let stored: OrchestratorBinding | undefined;
+  let stored: OrchestratorBinding | undefined = { pane: "closed-trust-prompt", startedAt: 100 };
   let starts = 0;
   const posted: { to: string; body: string }[] = [];
   let flushed = 0;
@@ -106,7 +106,7 @@ test("ensure launches once via auto, resolves delayed identity, and flushes queu
       clearBinding: () => {
         stored = undefined;
       },
-      paneAlive: () => true,
+      paneAlive: (pane) => pane !== "closed-trust-prompt",
       startAuto: async () => {
         starts++;
         return { kind: "attach", name: "agy-orch-pane" };
@@ -300,4 +300,157 @@ test("preserves FIFO outbox when mailbox posting fails instead of dropping promp
   controller.sync([orch]);
   expect(posted).toEqual(["first prompt", "second prompt"]);
   expect(controller.snapshot().queued).toBe(0);
+});
+
+test("unreachable pane stays starting, surfaces workspace trust prompts, and recovers once reachable", async () => {
+  const pane = "agy-boot";
+  const stored: OrchestratorBinding = { pane, agent: "agy", startedAt: 100 };
+  let screenText = "Loading Antigravity CLI...";
+  const booting: Session = {
+    agent: "agy",
+    cwd: "/home/test/.local/state/kiln/orchestrator",
+    startedAt: 100,
+    place: { kind: "kiln", name: pane },
+  };
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: () => true,
+      readScreen: () => ({ text: screenText, width: 100 }),
+      postMessage: () => ({ id: "queued" }),
+      flushMessages: async () => [],
+      readConversation: () => undefined,
+      pendingCount: () => 0,
+    },
+  });
+
+  // No conversation id yet: must stay starting rather than claiming ready.
+  controller.sync([booting]);
+  expect(controller.snapshot().state).toBe("starting");
+  expect(controller.snapshot().error).toBeUndefined();
+
+  // If the pane sits at Agy's trust dialog, surface it immediately as an actionable error.
+  screenText = "Do you trust the contents of this project?\n> Yes, I trust this folder";
+  controller.sync([booting]);
+  expect(controller.snapshot().state).toBe("error");
+  expect(controller.snapshot().error).toContain("workspace trust prompt");
+
+  // An id can appear before the provider has accepted the workspace.
+  await controller.send("hello", [], [{ ...booting, id: "conv-1", activity: "idle" }]);
+  expect(controller.snapshot()).toMatchObject({ state: "error", queued: 1 });
+
+  // Once the trust dialog clears and a conversation id appears, transition cleanly to ready.
+  screenText = "Ready";
+  controller.sync([{ ...booting, id: "conv-1", activity: "idle" }]);
+  expect(controller.snapshot().state).toBe("ready");
+  expect(controller.snapshot().error).toBeUndefined();
+});
+
+test("sending while the orchestrator is busy queues without surfacing a transient wait as an error", async () => {
+  const busyOrch = makeSession("orch-busy", { activity: "working" });
+  const stored: OrchestratorBinding = {
+    identity: sessionIdentity(busyOrch),
+    pane: "agy-orch-busy",
+    startedAt: 100,
+  };
+  let queuedCount = 0;
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: () => true,
+      readConversation: () => undefined,
+      postMessage: (_to, _body, id) => {
+        queuedCount++;
+        return { id: id ?? "m1" };
+      },
+      flushMessages: async () => [
+        {
+          message: { id: "m1", from: "kiln-orchestrator", to: "agy:orch-busy", body: "hi", createdAt: 1 },
+          delivered: false,
+          reason: "Agy is working",
+        },
+      ],
+      pendingCount: () => queuedCount,
+    },
+  });
+
+  await controller.send("1 approved", [], [busyOrch]);
+  expect(controller.snapshot().error).toBeUndefined();
+  expect(controller.snapshot().queued).toBe(1);
+});
+
+test("binds daemon-owned orchestrator threads (place.kind === 'thread') by dedicated workspace", () => {
+  const workspace = "/home/test/.local/state/kiln/orchestrator";
+  let stored: OrchestratorBinding | undefined = { pane: "codex-pane", agent: "codex", startedAt: 1000 };
+  const thread: Session = {
+    agent: "codex",
+    id: "thread-99",
+    title: "Manage Kiln sessions",
+    cwd: workspace,
+    startedAt: 1050,
+    lastActiveAt: 1100,
+    activity: "idle",
+    place: { kind: "thread", id: "thread-99", attach: ["codex", "resume", "thread-99"] },
+  };
+  const unrelated: Session = makeSession("other", { agent: "codex", cwd: "/home/test/repo", startedAt: 1060 });
+
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    cwd: workspace,
+    deps: {
+      loadBinding: () => stored,
+      saveBinding: (binding) => {
+        stored = binding;
+        return true;
+      },
+      readConversation: (session) => () => ({
+        items: [
+          {
+            id: "1",
+            kind: "you",
+            text: session.id === "other" ? "unrelated" : orchestratorBootstrapPrompt("kiln", 1000),
+          },
+        ],
+        cursor: "1",
+        reset: false,
+      }),
+      pendingCount: () => 0,
+    },
+  });
+
+  const other = { ...thread, id: "other", startedAt: 1100 };
+  controller.sync([other]);
+  expect(stored?.identity).toBeUndefined();
+  controller.sync([unrelated, thread, { ...thread, id: "child", parentSessionId: "thread-99" }, other]);
+  expect(controller.snapshot().state).toBe("ready");
+  expect(controller.snapshot().identity).toBe("codex:thread-99");
+  expect(stored?.identity).toBe("codex:thread-99");
+});
+
+test("a resumed Codex id does not clear a startup prompt or receive a message prematurely", async () => {
+  const session = makeSession("resume", {
+    agent: "codex",
+    activity: undefined,
+    place: { kind: "kiln", name: "codex-boot" },
+  });
+  let posts = 0;
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => ({ pane: "codex-boot", agent: "codex", identity: "codex:resume", startedAt: 1 }),
+      readScreen: () => ({
+        text: "Trust this folder? Codex can read, edit, and run files here. Trust and continue",
+        width: 100,
+      }),
+      postMessage: () => ({ id: String(++posts) }),
+      pendingCount: () => 0,
+    },
+  });
+  await controller.send("hello", [], [session]);
+  expect(controller.snapshot().error).toContain("workspace trust");
+  expect(posts).toBe(0);
 });

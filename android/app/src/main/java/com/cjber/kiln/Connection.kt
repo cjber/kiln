@@ -10,6 +10,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONArray
 import org.json.JSONObject
 
 class Connection(
@@ -187,12 +188,17 @@ class Connection(
             )
         }
 
-    fun sendOrchestrator(host: Host, text: String, done: (String) -> Unit) =
+    fun sendOrchestrator(
+        host: Host,
+        text: String,
+        blockerIds: List<String>,
+        done: (String) -> Unit,
+    ) =
         call(
             host,
             "POST",
             "/v1/orchestrator/messages",
-            JSONObject().put("text", text),
+            JSONObject().put("text", text).put("blockerIds", JSONArray(blockerIds)),
         ) { _, problem ->
             done(problem)
         }

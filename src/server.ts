@@ -27,7 +27,7 @@ import {
 import { nativeNotifications } from "./notifications";
 import { opencodeLinks, opencodeToken, servedOpencodeOrigin } from "./opencode-web";
 import { createOrchestrator } from "./orchestrator";
-import { classifySessions } from "./orchestrator-status";
+import { classifySessions, phoneBlockers } from "./orchestrator-status";
 import { orphanedChildren } from "./orphans";
 import type { Pairing } from "./pairing";
 import { phoneHandoff } from "./phone-links";
@@ -681,7 +681,9 @@ export function startServer({
             excludeIdentity: snap.identity,
             excludePane: snap.pane,
           });
-          await orchestrator.send(text, status.needsYou, listed);
+          const blockers = phoneBlockers(status.needsYou, body.blockerIds);
+          if (!blockers) throw new Refusal(409, "The session list changed. Check the numbers and send again.");
+          await orchestrator.send(text, blockers, listed);
           void refresh();
           const next = orchestrator.snapshot();
           return response({ ok: true, state: next.state, queued: next.queued });

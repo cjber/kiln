@@ -117,6 +117,7 @@ private fun pullStateLabel(pr: PullInfo): String =
         pr.running > 0 -> "PR #${pr.number} checks (${pr.running} running)"
         pr.queued -> "PR #${pr.number} queued"
         pr.draft -> "PR #${pr.number} draft"
+        pr.passed == 0 -> "PR #${pr.number} checks pending"
         else -> "PR #${pr.number} green"
     }
 
@@ -141,12 +142,15 @@ fun classifyMobileSessions(
         val openPrs = row.pulls.filter { it.state == "OPEN" }.sortedByDescending { it.number }
         val openPr = openPrs.firstOrNull()
         val failingPr = openPrs.firstOrNull { it.failed > 0 }
-        val greenPr = openPrs.firstOrNull { !it.draft && !it.queued && it.stage == Stage.GREEN }
+        val greenPr = openPrs.firstOrNull {
+            !it.draft && !it.queued && it.passed > 0 && it.stage == Stage.GREEN
+        }
         val mergedPr =
             if (openPr == null) row.pulls.filter { it.state == "MERGED" }.maxByOrNull { it.number }
             else null
         val repo = repoName(row)
         val closeable = row.where == Place.KILN || row.where == Place.BACKGROUND
+        val waitingOnCi = openPrs.any { it.running > 0 || it.queued }
 
         when {
             row.activity == Activity.WAITING ->
@@ -179,10 +183,24 @@ fun classifyMobileSessions(
                             repo,
                             OrchestratorTone.READY,
                         )
+            row.activity == Activity.IDLE &&
+                row.where != Place.CLOUD &&
+                mergedPr == null &&
+                !waitingOnCi ->
+                blockers +=
+                    3 to
+                        OrchestratorBlockerRow(
+                            0,
+                            row,
+                            if (openPr != null) "ready · ${pullStateLabel(openPr)}"
+                            else "ready for input",
+                            repo,
+                            OrchestratorTone.READY,
+                        )
             (row.activity == Activity.COMPLETED ||
                 (row.activity == Activity.IDLE && mergedPr != null)) && closeable ->
                 blockers +=
-                    3 to
+                    4 to
                         OrchestratorBlockerRow(
                             0,
                             row,
@@ -236,11 +254,28 @@ private fun toneColor(tone: OrchestratorTone): Color =
     when (tone) {
         OrchestratorTone.ATTENTION -> Tui.yellow
         OrchestratorTone.DANGER -> Tui.red
-        OrchestratorTone.READY -> Tui.green
+        OrchestratorTone.READY -> Tui.ready
         OrchestratorTone.ACTIVE -> Tui.tealBright
         OrchestratorTone.DONE -> Tui.tealBright
         OrchestratorTone.MUTED -> Tui.comment
     }
+
+private fun toneBadgeBg(tone: OrchestratorTone): Color? =
+    when (tone) {
+        OrchestratorTone.READY -> Tui.readyBg
+        OrchestratorTone.ATTENTION -> Tui.yellowBg
+        OrchestratorTone.DANGER -> Tui.redBg
+        else -> null
+    }
+
+internal fun draftRows(
+    current: List<OrchestratorBlockerRow>,
+    ids: List<String>?,
+): List<OrchestratorBlockerRow> {
+    if (ids == null) return current
+    val byId = current.associateBy { it.row.id }
+    return ids.mapIndexedNotNull { index, id -> byId[id]?.copy(number = index + 1) }
+}
 
 @Composable
 fun OrchestratorPanel(
@@ -251,7 +286,7 @@ fun OrchestratorPanel(
     canWrite: Boolean,
     sending: Boolean,
     sendError: String,
-    onSend: (String) -> Unit,
+    onSend: (String, List<String>) -> Unit,
     onOpenRow: (Row) -> Unit,
     header: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -261,6 +296,8 @@ fun OrchestratorPanel(
             classifyMobileSessions(rows, feed?.identity, hiddenIds, now)
         }
     var draft by rememberSaveable { mutableStateOf("") }
+    var draftIds by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    val needsYou = draftRows(status.needsYou, draftIds)
     val chatState = rememberLazyListState()
     val messages = feed?.messages.orEmpty()
 
@@ -280,12 +317,11 @@ fun OrchestratorPanel(
             item(key = "hdr-needs") {
                 SectionBandHeading(
                     label = "needs you",
-                    suffix =
-                        if (status.needsYou.isEmpty()) " · zero" else " · ${status.needsYou.size}",
-                    color = if (status.needsYou.isEmpty()) Tui.green else Tui.yellow,
+                    suffix = if (needsYou.isEmpty()) " · zero" else " · ${needsYou.size}",
+                    color = if (needsYou.isEmpty()) Tui.green else Tui.yellow,
                 )
             }
-            if (status.needsYou.isEmpty()) {
+            if (needsYou.isEmpty()) {
                 item(key = "empty-needs") {
                     Text(
                         "Nothing waiting on you.",
@@ -295,7 +331,7 @@ fun OrchestratorPanel(
                     )
                 }
             } else {
-                items(status.needsYou, key = { "need:${it.row.id}" }) { item ->
+                items(needsYou, key = { "need:${it.row.id}" }) { item ->
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable { onOpenRow(item.row) }
@@ -309,23 +345,54 @@ fun OrchestratorPanel(
                             color = Tui.yellow,
                             fontWeight = FontWeight.Bold,
                         )
-                        Column(Modifier.weight(1f)) {
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 item.row.title,
                                 style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = Tui.fgBright,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                "${item.detail} · ${item.repo}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Tui.fgDim,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val accent = toneColor(item.tone)
+                                val pillBg = toneBadgeBg(item.tone)
+                                if (pillBg != null) {
+                                    Text(
+                                        "● ${item.detail}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier =
+                                            Modifier.background(pillBg, RoundedCornerShape(4.dp))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        item.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    item.repo,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Tui.orange,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        StatusDot(toneColor(item.tone))
                     }
                 }
             }
@@ -508,7 +575,12 @@ fun OrchestratorPanel(
                 ) {
                     OutlinedTextField(
                         value = draft,
-                        onValueChange = { draft = it },
+                        onValueChange = { next ->
+                            if (next.isBlank()) draftIds = null
+                            else if (draft.isBlank())
+                                draftIds = status.needsYou.mapTo(arrayListOf()) { it.row.id }
+                            draft = next
+                        },
                         modifier = Modifier.weight(1f),
                         placeholder = {
                             Text(
@@ -526,8 +598,10 @@ fun OrchestratorPanel(
                         onClick = {
                             val text = draft.trim()
                             if (text.isNotEmpty()) {
+                                val blockerIds = draftIds.orEmpty()
                                 draft = ""
-                                onSend(text)
+                                draftIds = null
+                                onSend(text, blockerIds)
                             }
                         },
                     ) {

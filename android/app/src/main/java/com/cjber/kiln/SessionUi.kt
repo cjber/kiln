@@ -87,7 +87,7 @@ fun SessionScreen(
     orchestratorCanWrite: Boolean = false,
     orchestratorSending: Boolean = false,
     orchestratorError: String = "",
-    onSendOrchestrator: (String) -> Unit = {},
+    onSendOrchestrator: (String, List<String>) -> Unit = { _, _ -> },
     onScopeChanged: (SessionScope) -> Unit = {},
 ) {
     var machinesPage by rememberSaveable { mutableStateOf(false) }
@@ -107,6 +107,7 @@ fun SessionScreen(
             else -> "Offline"
         }
     val needsInput = rows.count { it.activity == Activity.WAITING && it.id !in hiddenIds }
+    val readyCount = rows.count { it.activity == Activity.IDLE && it.id !in hiddenIds }
     val snackbar = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val progress = scope == SessionScope.PROGRESS
@@ -200,10 +201,31 @@ fun SessionScreen(
                         withStyle(SpanStyle(color = Tui.fgBright, fontWeight = FontWeight.Bold)) {
                             append("kiln")
                         }
-                        if (needsInput > 0)
-                            withStyle(SpanStyle(color = Tui.yellow)) {
+                        if (needsInput > 0 && readyCount > 0) {
+                            withStyle(
+                                SpanStyle(color = Tui.yellow, fontWeight = FontWeight.SemiBold)
+                            ) {
+                                append("  $needsInput wait")
+                            }
+                            withStyle(SpanStyle(color = Tui.comment)) { append(" · ") }
+                            withStyle(
+                                SpanStyle(color = Tui.ready, fontWeight = FontWeight.SemiBold)
+                            ) {
+                                append("$readyCount ready")
+                            }
+                        } else if (needsInput > 0) {
+                            withStyle(
+                                SpanStyle(color = Tui.yellow, fontWeight = FontWeight.SemiBold)
+                            ) {
                                 append("  $needsInput need input")
                             }
+                        } else if (readyCount > 0) {
+                            withStyle(
+                                SpanStyle(color = Tui.ready, fontWeight = FontWeight.SemiBold)
+                            ) {
+                                append("  $readyCount ready")
+                            }
+                        }
                     },
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,

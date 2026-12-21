@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { defaultAccount, pinFor } from "./accounts";
 import { claudeTranscript, findClaudeTranscript } from "./claude-inbox";
+import { claudeConfig, trustClaudeWorkspace } from "./claude-trust";
 import { archiveCodexThread, CodexArchiveUnconfirmed } from "./codex";
 import { focus } from "./kitty";
 import { afterMuseWord } from "./muse";
@@ -216,6 +217,7 @@ export function agentCommand(
   resume?: string,
   prompt?: string,
   codeMode = false,
+  trustCwd?: string,
 ): string[] {
   const command = settings.agents[agent];
   const first = promptArguments(agent, prompt);
@@ -245,8 +247,11 @@ export function agentCommand(
       const at = afterMuseWord(command);
       return [...command.slice(0, at), "resume", resume, ...command.slice(at)];
     }
-    case "agy":
-      return [...command, ...(resume ? ["--conversation", resume] : []), ...first];
+    case "agy": {
+      const hasSettings = command.some((word) => word === "--settings" || word.startsWith("--settings="));
+      const trust = trustCwd && !hasSettings ? ["--settings", JSON.stringify({ trustedWorkspaces: [trustCwd] })] : [];
+      return [...command, ...trust, ...(resume ? ["--conversation", resume] : []), ...first];
+    }
   }
 }
 
@@ -265,7 +270,11 @@ async function launch(
   prompt?: string,
   keep = false,
   route: Pick<Route, "env" | "unset"> = { env: {} },
-  { accountPinned, fallback }: { accountPinned?: boolean; fallback?: boolean } = {},
+  {
+    accountPinned,
+    fallback,
+    trustWorkspace,
+  }: { accountPinned?: boolean; fallback?: boolean; trustWorkspace?: boolean } = {},
 ): Promise<Outcome> {
   const name = sessionName(agent, resume);
   if (resume && exists(name)) {
@@ -287,7 +296,15 @@ async function launch(
       ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}),
       ...(agent === "claude" && resume ? resumeOnAnyAccount : {}),
     };
-    const argv = routed(agentCommand(agent, settings, resume, prompt, codeMode), route);
+    if (trustWorkspace && agent === "claude") {
+      const launchEnv: Record<string, string | undefined> = { ...process.env, ...env };
+      if (route.unset) delete launchEnv[route.unset];
+      await trustClaudeWorkspace(cwd, claudeConfig(launchEnv).json);
+    }
+    const argv = routed(
+      agentCommand(agent, settings, resume, prompt, codeMode, trustWorkspace ? cwd : undefined),
+      route,
+    );
     // A tmux setup command can fail after its new-session command has already launched the provider.
     attempted = true;
     if (!start(name, cwd, argv, title, keep, undefined, env, closedHook(), { accountPinned }))
@@ -324,7 +341,12 @@ async function runsIn(session: Session, name: string): Promise<boolean> {
 }
 
 /** How a resume tells that its agent started: `started` defaults to discovery listing it in its pane. */
-export type StartWatch = { started?: (name: string) => Promise<boolean>; timeoutMs?: number; pollMs?: number };
+export type StartWatch = {
+  started?: (name: string) => Promise<boolean>;
+  timeoutMs?: number;
+  pollMs?: number;
+  trustWorkspace?: boolean;
+};
 
 export function isStopped(session: Session): boolean {
   return session.place.kind === "saved" || (session.remote !== undefined && session.lifecycle === "stopped");
@@ -341,7 +363,12 @@ export async function resumeStopped(
   session: Session,
   settings: Settings,
   prompt?: string,
-  { started = (name) => runsIn(session, name), timeoutMs = 120_000, pollMs = 1_000 }: StartWatch = {},
+  {
+    started = (name) => runsIn(session, name),
+    timeoutMs = 120_000,
+    pollMs = 1_000,
+    trustWorkspace = false,
+  }: StartWatch = {},
 ): Promise<{ name: string } | { problem: string }> {
   if (session.remote && isStopped(session)) {
     const { device, name } = session.remote;
@@ -387,6 +414,7 @@ export async function resumeStopped(
       prompt,
       true,
       route,
+      { trustWorkspace },
     );
     if (outcome.kind !== "attach") return failed(outcome.kind === "notice" ? outcome.text : "not started");
     const result = await awaitStart(name, () => started(name), timeoutMs, pollMs);
@@ -475,7 +503,12 @@ export async function startSession(
   agent: AgentChoice,
   cwd: string,
   settings: Settings,
-  { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean } = {},
+  {
+    prompt,
+    account,
+    phone,
+    trustWorkspace,
+  }: { prompt?: string; account?: string; phone?: boolean; trustWorkspace?: boolean } = {},
   local = false,
 ): Promise<Outcome> {
   try {
@@ -512,7 +545,11 @@ export async function startSession(
         prompt,
         false,
         selected.route,
-        { accountPinned: account !== undefined, fallback: agent === "auto" || selected.agent !== agent },
+        {
+          accountPinned: account !== undefined,
+          fallback: agent === "auto" || selected.agent !== agent,
+          trustWorkspace,
+        },
       );
     return next.agent === agent
       ? await startSelected(next)

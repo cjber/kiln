@@ -162,6 +162,7 @@ export function classifySessions(
     const closeable = "verb" in sessionAction(session);
 
     let blocker: { tier: number; detail: string; tone: BlockerTone; pr?: PullRequest } | undefined;
+    const waitingOnCi = openPrs.some((pr) => pr.checks.running > 0 || pr.queued);
     if (waiting) {
       const pr = failingPr ?? openPr;
       blocker = { tier: 0, detail: "needs input", tone: "attention", pr };
@@ -184,9 +185,22 @@ export function classifySessions(
         tone: "ready",
         pr: greenPr,
       };
-    } else if ((completed || (idle && mergedPr)) && closeable) {
+    } else if (
+      idle &&
+      session.place.kind !== "cloud" &&
+      !mergedPr &&
+      !waitingOnCi &&
+      (!openPr || !claimedPrUrls.has(openPr.url))
+    ) {
       blocker = {
         tier: 3,
+        detail: openPr ? `ready · ${prState(openPr)}` : "ready for input",
+        tone: "ready",
+        pr: openPr,
+      };
+    } else if ((completed || (idle && mergedPr)) && closeable) {
+      blocker = {
+        tier: 4,
         detail: mergedPr ? `PR #${mergedPr.number} merged · ready to close` : "completed · ready to close",
         tone: "done",
         pr: mergedPr,
@@ -259,4 +273,18 @@ export function formatBlockerContext(needsYou: readonly OrchestratorBlocker[]): 
         `${item.number}. [${sanitizeMetadata(item.identity)}] (${sanitizeMetadata(item.repo)}) ${sanitizeMetadata(item.title)} - ${sanitizeMetadata(item.detail)}`,
     )
     .join("\n");
+}
+
+/** A phone can hide rows and freeze numbering while typing. Never substitute a newly numbered session. */
+export function phoneBlockers(current: readonly OrchestratorBlocker[], ids: unknown) {
+  if (ids === undefined) return current;
+  if (!Array.isArray(ids) || new Set(ids).size !== ids.length) return undefined;
+  const byId = new Map(current.map((item) => [item.identity, item]));
+  const ordered: OrchestratorBlocker[] = [];
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (!item) return undefined;
+    ordered.push({ ...item, number: ordered.length + 1 });
+  }
+  return ordered;
 }

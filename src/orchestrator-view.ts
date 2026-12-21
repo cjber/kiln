@@ -37,13 +37,13 @@ type Panel = "status" | "orchestrator";
 const blockerToneColor: Record<BlockerTone, Color> = {
   attention: color.yellow,
   danger: color.red,
-  ready: color.green,
+  ready: color.ready,
   done: color.tealBright,
 };
 
 const activeToneColor: Record<ActiveTone, Color> = {
   active: color.green,
-  ready: color.tealBright,
+  ready: color.ready,
   attention: color.yellow,
   muted: color.comment,
 };
@@ -246,6 +246,9 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
         panel = "status";
       } else if (name === "enter") {
         submitDraft();
+      } else if (name === "newline") {
+        input += "\n";
+        ensureDraftFreeze(status.needsYou);
       } else if (name === "backspace") {
         input = dropLastGrapheme(input);
         ensureDraftFreeze(status.needsYou);
@@ -464,7 +467,14 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
               );
               if (detailBudget >= 8 && item.detail) {
                 x = writePanel(x, rowY, "  ", color.comment, bg);
-                writePanel(x, rowY, fitEnd(item.detail, detailBudget), stale ? color.comment : color.fgDim, bg);
+                writePanel(
+                  x,
+                  rowY,
+                  fitEnd(item.detail, detailBudget),
+                  stale ? color.comment : blockerToneColor[item.tone],
+                  bg,
+                  !stale && item.tone !== "done",
+                );
               }
               if (showRight) {
                 const rx = px + pw - rightWidth;
@@ -634,10 +644,10 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
 
       if (chatHeight > 0) {
         let lines: StyledSegment[][];
-        if (snap.error) {
-          lines = [[{ text: fitEnd(`error: ${snap.error}`, textWidth), fg: color.red }]];
-        } else if (snap.messages.length) {
+        if (snap.messages.length) {
           lines = buildChatLines(snap.messages, textWidth);
+        } else if (snap.error) {
+          lines = [];
         } else {
           lines = [
             [
@@ -661,6 +671,12 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
               },
             ],
           ];
+        }
+        if (snap.error) {
+          if (lines.length) lines.push([]);
+          for (const part of wrap(`error: ${snap.error}`, textWidth)) {
+            lines.push([{ text: part, fg: color.red }]);
+          }
         }
 
         const maxScroll = Math.max(0, lines.length - chatHeight);

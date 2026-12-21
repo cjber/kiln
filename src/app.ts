@@ -39,7 +39,7 @@ import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
 import { reapUnclaimed } from "./spawn";
 import { attach } from "./tmux";
-import { color, displayWidth, isTyped, openInEditor, shifted, tilde, typed, untilde } from "./tui";
+import { color, displayWidth, isTyped, openInEditor, padToWidth, shifted, tilde, typed, untilde } from "./tui";
 import { changedFiles, checkout } from "./workdir";
 import { rankedDirectories, suggestedDirectories } from "./zoxide";
 
@@ -89,7 +89,7 @@ function pullRequestLine(pr: PullRequest): string {
 const toneColor: Record<Tone, Color> = {
   active: color.fgDim,
   attention: color.yellow,
-  ready: color.tealBright,
+  ready: color.ready,
   done: color.green,
   muted: color.comment,
 };
@@ -734,9 +734,11 @@ export function createApp({
     );
     const anyAccount = sessions.some((session) => session.account !== undefined);
     const showAccount = width >= 60 && anyAccount;
-    const titleWithStatus = width - 38 + (showUpdated ? 0 : 8) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0);
+    const statusWidth = 14;
+    const titleWithStatus =
+      width - 26 - statusWidth + (showUpdated ? 0 : 8) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0);
     const showStatus = titleWithStatus + 2 > "task".length;
-    const titleWidth = Math.max(1, titleWithStatus + (showStatus ? 0 : 12));
+    const titleWidth = Math.max(1, titleWithStatus + (showStatus ? 0 : statusWidth));
     const currentPr = current && pulls.get(sessionIdentity(current));
     const needsInput = sessions.filter((session) => session.activity === "waiting").length;
     const header = headerLine(width - 2, sessions.length, order, needsInput, filter);
@@ -783,7 +785,7 @@ export function createApp({
       const prefix = `  ${"harness".padEnd(9)}${showAccount ? "account".padEnd(accountWidth) : ""}`;
       const task = prefix.length + "task".length <= area.columns ? "task" : "";
       write(
-        `${prefix}${task.padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(12) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
+        `${prefix}${task.padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(statusWidth) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
         color.comment,
       );
       nextLine();
@@ -811,15 +813,17 @@ export function createApp({
         const fitted = fit(title, titleRoom, "end");
         const padding = " ".repeat(Math.max(0, titleWidth - displayWidth(fitted) - displayWidth(count)));
         const status = sessionStatus(session);
+        const emphasized = status.tone === "ready" || status.tone === "attention";
+        const statusText = emphasized ? `● ${status.label}` : status.label;
 
         write(active ? (open ? "⌄ " : "› ") : "  ", active ? color.peach : color.comment, bg);
         write(agentName(session.agent).padEnd(9), agentColor[session.agent], bg);
         if (showAccount)
           write(fit(session.account ?? "", accountWidth - 1, "end").padEnd(accountWidth), color.fgDim, bg);
-        write(fitted, toneColor[status.tone], bg);
+        write(fitted, toneColor[status.tone], bg, emphasized);
         write(count, color.comment, bg);
         write(`${padding}  `, toneColor[status.tone], bg);
-        if (showStatus) write(status.label.padEnd(12), toneColor[status.tone], bg);
+        if (showStatus) write(padToWidth(statusText, statusWidth), toneColor[status.tone], bg, emphasized);
         if (showPr) {
           const list = pulls.get(row.key);
           const pr = list?.length ? newestFirst(list)[0] : undefined;

@@ -17,6 +17,7 @@ export const color = {
   yellow: "#e5c46b",
   red: "#c75a5a",
   green: "#6a9955",
+  ready: "#7be3a8",
   purple: "#9d7cd8",
 } as const;
 
