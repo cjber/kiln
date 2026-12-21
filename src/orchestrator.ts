@@ -12,6 +12,7 @@ import {
   orchestratorSender,
   reachable,
   replyCommand,
+  route,
 } from "./messages";
 import { formatBlockerContext, type OrchestratorBlocker } from "./orchestrator-status";
 import {
@@ -93,10 +94,10 @@ export function isBootstrapPrompt(text: string): boolean {
 }
 
 /** Opening prompt that establishes the persistent orchestrator role and initializes providers that need a first turn. */
-export function orchestratorBootstrapPrompt(command = replyCommand()): string {
+export function orchestratorBootstrapPrompt(command = replyCommand(), startedAt?: number): string {
   const quoted = /^[\w./-]+$/.test(command) ? command : `'${command.replaceAll("'", "'\\''")}'`;
   return [
-    BOOTSTRAP_MARKER,
+    startedAt === undefined ? BOOTSTRAP_MARKER : launchMarker(startedAt),
     "You are the user's single Kiln orchestrator managing all coding-agent sessions on this machine.",
     "Use these commands to inspect, steer, start and close sessions:",
     `- ${quoted} msg list`,
@@ -121,13 +122,13 @@ function detectStartupBlocker(
   const codex = codexStartupBlocker(text);
   if (codex) return codex.reason;
   if (text.includes("Do you trust the contents of this project?") && text.includes("Yes, I trust this folder")) {
-    return "Agy is waiting at its workspace trust prompt; press a to attach";
+    return "Agy is waiting at its workspace trust prompt; press Esc then a to attach";
   }
   if (
     text.includes("Yes, I trust this folder") &&
     (text.includes("Quick safety check") || text.includes("Do you trust the files in this folder"))
   ) {
-    return "Claude is waiting at its workspace trust prompt; press a to attach";
+    return "Claude is waiting at its workspace trust prompt; press Esc then a to attach";
   }
   return undefined;
 }
@@ -136,10 +137,21 @@ function isTransientWait(session: Session, reason: string): boolean {
   return session.activity === "working" && reason === heldBecause(session, undefined, orchestratorSender);
 }
 
+function launchMarker(startedAt: number): string {
+  return `${BOOTSTRAP_MARKER} launch=${startedAt}`;
+}
+
+function canReceive(session: Session): boolean {
+  if (!reachable(session)) return false;
+  const way = route(session, undefined, orchestratorSender);
+  return "push" in way || "wait" in way;
+}
+
 function findBoundSession(
   sessions: readonly Session[],
   binding: OrchestratorBinding | undefined,
   workspaceDir: string,
+  read: typeof conversationReader,
 ): Session | undefined {
   if (!binding) return undefined;
   if (binding.identity) {
@@ -151,20 +163,28 @@ function findBoundSession(
     // Once a binding records a provider agent, never fall back to a pane belonging to a different provider (e.g. mid-handoff).
     if (byPane && (binding.agent === undefined || byPane.agent === binding.agent)) return byPane;
   }
-  // Codex reports creation in whole seconds. Never route user input to a child or guess between threads.
+  // The daemon can own the thread independently of tmux. Verify the launch in its first user turn.
   if (!binding.identity && binding.pane && binding.agent === "codex" && workspaceDir) {
-    const launchSecond = Math.floor(binding.startedAt / 1000) * 1000;
-    const candidates = sessions.filter(
-      (session) =>
-        session.agent === "codex" &&
-        session.place.kind === "thread" &&
-        !session.parentSessionId &&
-        !session.remote &&
-        reachable(session) &&
-        session.cwd === workspaceDir &&
-        session.startedAt !== undefined &&
-        session.startedAt >= launchSecond,
-    );
+    const marker = launchMarker(binding.startedAt);
+    const candidates = sessions
+      .filter(
+        (session) =>
+          session.agent === "codex" &&
+          session.place.kind === "thread" &&
+          !session.parentSessionId &&
+          !session.remote &&
+          reachable(session) &&
+          session.cwd === workspaceDir,
+      )
+      .filter((session) => {
+        try {
+          return read(session)?.("0")
+            .items.find((item) => item.kind === "you")
+            ?.text.startsWith(`${marker}\n`);
+        } catch {
+          return false;
+        }
+      });
     if (candidates.length === 1) return candidates[0];
   }
   return undefined;
@@ -307,7 +327,7 @@ export function createOrchestrator({
   }
 
   function flushLocalOutbox(session: Session, sessions: readonly Session[]) {
-    if (!outbox.length || !reachable(session)) return;
+    if (!outbox.length) return;
     const to = sessionIdentity(session);
     let postedAny = false;
     // Preserve FIFO order: remove each item only after its durable mailbox post succeeds.
@@ -336,9 +356,14 @@ export function createOrchestrator({
     }
   }
 
+  function checkStartup(pane?: string) {
+    error = pane ? detectStartupBlocker(pane, readScreen) : undefined;
+    state = error ? "error" : "starting";
+  }
+
   function sync(sessions: readonly Session[]) {
     if (!starting) currentBinding = loadBinding();
-    const found = findBoundSession(sessions, currentBinding, workspacePath);
+    const found = findBoundSession(sessions, currentBinding, workspacePath, readConversation);
     currentSession = found;
     if (found) {
       const identity = found.id ? sessionIdentity(found) : undefined;
@@ -393,16 +418,14 @@ export function createOrchestrator({
               });
           }
         }
-      } else if (!reachable(found)) {
-        const blocker = found.place.kind === "kiln" ? detectStartupBlocker(found.place.name, readScreen) : undefined;
-        if (blocker) {
-          state = "error";
-          error = blocker;
-        } else {
-          state = "starting";
-          error = undefined;
-        }
       } else {
+        if (state !== "ready" || !canReceive(found)) {
+          checkStartup(pane);
+          if (error || !canReceive(found)) {
+            onChange();
+            return;
+          }
+        }
         failedResumeId = undefined;
         state = "ready";
         if (!outbox.length) error = undefined;
@@ -412,14 +435,7 @@ export function createOrchestrator({
     } else if (starting) {
       state = "starting";
     } else if (currentBinding?.pane && paneAlive(currentBinding.pane)) {
-      const blocker = detectStartupBlocker(currentBinding.pane, readScreen);
-      if (blocker) {
-        state = "error";
-        error = blocker;
-      } else {
-        state = "starting";
-        error = undefined;
-      }
+      checkStartup(currentBinding.pane);
     } else if (currentBinding && now() - currentBinding.startedAt < CLAIM_TTL_MS && !currentBinding.pane) {
       state = "starting";
     } else if (state !== "error") {
@@ -452,7 +468,7 @@ export function createOrchestrator({
         onChange();
 
         const workspace = cwd ?? defaultWorkspaceDir();
-        const prompt = orchestratorBootstrapPrompt(deps.kilnCommand);
+        const prompt = orchestratorBootstrapPrompt(deps.kilnCommand, startedAt);
         const outcome = await startAuto(workspace, settings(), prompt);
         if (outcome.kind === "attach") {
           const agentPrefix = outcome.name.split("-")[0] as Agent | undefined;
@@ -508,7 +524,7 @@ export function createOrchestrator({
     sync(sessions);
     if (!currentSession) await ensure(sessions);
     const recipient = currentSession;
-    if (recipient && reachable(recipient) && outbox.length === 0) {
+    if (recipient && state === "ready" && outbox.length === 0) {
       const to = sessionIdentity(recipient);
       try {
         postMessage(to, body, messageId);

@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import type { PullRequest } from "./dashboard";
-import { classifySessions, formatBlockerContext, type OrchestratorStatus, statusRows } from "./orchestrator-status";
+import {
+  classifySessions,
+  formatBlockerContext,
+  type OrchestratorStatus,
+  phoneBlockers,
+  statusRows,
+} from "./orchestrator-status";
 import { type Session, sessionIdentity } from "./sessions";
 
 const makeSession = (id: string, overrides: Partial<Session> = {}): Session => ({
@@ -352,4 +358,22 @@ test("cloud sessions use their cloud title as the repository", () => {
   const status = classifySessions([cloud], new Map());
 
   expect(status.needsYou[0]).toMatchObject({ identity: "codex:cloud-1", repo: "Cloud Task" });
+});
+
+test("phone decisions follow visible draft order and reject stale recipients", () => {
+  const rows = ["hidden", "b", "a"].map((id) => makeSession(id, { activity: "idle" }));
+  const current = classifySessions(rows, new Map()).needsYou;
+  expect(phoneBlockers(current, ["codex:a", "codex:b"])?.map(({ number, identity }) => [number, identity])).toEqual([
+    [1, "codex:a"],
+    [2, "codex:b"],
+  ]);
+  expect(phoneBlockers(current, ["codex:gone"])).toBeUndefined();
+  expect(phoneBlockers(current, ["codex:a", "codex:a"])).toBeUndefined();
+  expect(phoneBlockers(current, undefined)).toBe(current);
+});
+
+test("a newer draft cannot hide running checks on another PR", () => {
+  const session = makeSession("multi", { activity: "idle" });
+  const prs = [makePr(11, { draft: true }), makePr(10, { queued: true })];
+  expect(classifySessions([session], pullsFor([[session, prs]])).needsYou).toHaveLength(0);
 });

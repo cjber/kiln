@@ -107,4 +107,12 @@ class OrchestratorTest {
         assertEquals(1, feed.messages.size)
         assertEquals("Ready.", feed.messages.first().text)
     }
+
+    @Test
+    fun `a newer draft does not hide another queued pull request`() {
+        val session =
+            row("codex:multi", activity = Activity.IDLE)
+                .copy(prs = listOf(pr(11, draft = true), pr(10, queued = true)))
+        assertEquals(0, classifyMobileSessions(listOf(session)).needsYou.size)
+    }
 }

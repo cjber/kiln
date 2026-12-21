@@ -302,7 +302,7 @@ test("preserves FIFO outbox when mailbox posting fails instead of dropping promp
   expect(controller.snapshot().queued).toBe(0);
 });
 
-test("unreachable pane stays starting, surfaces workspace trust prompts, and recovers once reachable", () => {
+test("unreachable pane stays starting, surfaces workspace trust prompts, and recovers once reachable", async () => {
   const pane = "agy-boot";
   const stored: OrchestratorBinding = { pane, agent: "agy", startedAt: 100 };
   let screenText = "Loading Antigravity CLI...";
@@ -319,6 +319,8 @@ test("unreachable pane stays starting, surfaces workspace trust prompts, and rec
       loadBinding: () => stored,
       saveBinding: () => true,
       readScreen: () => ({ text: screenText, width: 100 }),
+      postMessage: () => ({ id: "queued" }),
+      flushMessages: async () => [],
       readConversation: () => undefined,
       pendingCount: () => 0,
     },
@@ -334,6 +336,10 @@ test("unreachable pane stays starting, surfaces workspace trust prompts, and rec
   controller.sync([booting]);
   expect(controller.snapshot().state).toBe("error");
   expect(controller.snapshot().error).toContain("workspace trust prompt");
+
+  // An id can appear before the provider has accepted the workspace.
+  await controller.send("hello", [], [{ ...booting, id: "conv-1", activity: "idle" }]);
+  expect(controller.snapshot()).toMatchObject({ state: "error", queued: 1 });
 
   // Once the trust dialog clears and a conversation id appears, transition cleanly to ready.
   screenText = "Ready";
@@ -401,16 +407,50 @@ test("binds daemon-owned orchestrator threads (place.kind === 'thread') by dedic
         stored = binding;
         return true;
       },
-      readConversation: () => undefined,
+      readConversation: (session) => () => ({
+        items: [
+          {
+            id: "1",
+            kind: "you",
+            text: session.id === "other" ? "unrelated" : orchestratorBootstrapPrompt("kiln", 1000),
+          },
+        ],
+        cursor: "1",
+        reset: false,
+      }),
       pendingCount: () => 0,
     },
   });
 
   const other = { ...thread, id: "other", startedAt: 1100 };
-  controller.sync([thread, other]);
+  controller.sync([other]);
   expect(stored?.identity).toBeUndefined();
-  controller.sync([unrelated, thread, { ...other, parentSessionId: "thread-99" }, { ...other, startedAt: 999 }]);
+  controller.sync([unrelated, thread, { ...thread, id: "child", parentSessionId: "thread-99" }, other]);
   expect(controller.snapshot().state).toBe("ready");
   expect(controller.snapshot().identity).toBe("codex:thread-99");
   expect(stored?.identity).toBe("codex:thread-99");
+});
+
+test("a resumed Codex id does not clear a startup prompt or receive a message prematurely", async () => {
+  const session = makeSession("resume", {
+    agent: "codex",
+    activity: undefined,
+    place: { kind: "kiln", name: "codex-boot" },
+  });
+  let posts = 0;
+  const controller = createOrchestrator({
+    settings: () => defaults,
+    deps: {
+      loadBinding: () => ({ pane: "codex-boot", agent: "codex", identity: "codex:resume", startedAt: 1 }),
+      readScreen: () => ({
+        text: "Trust this folder? Codex can read, edit, and run files here. Trust and continue",
+        width: 100,
+      }),
+      postMessage: () => ({ id: String(++posts) }),
+      pendingCount: () => 0,
+    },
+  });
+  await controller.send("hello", [], [session]);
+  expect(controller.snapshot().error).toContain("workspace trust");
+  expect(posts).toBe(0);
 });

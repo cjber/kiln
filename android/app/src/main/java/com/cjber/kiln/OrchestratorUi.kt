@@ -117,6 +117,7 @@ private fun pullStateLabel(pr: PullInfo): String =
         pr.running > 0 -> "PR #${pr.number} checks (${pr.running} running)"
         pr.queued -> "PR #${pr.number} queued"
         pr.draft -> "PR #${pr.number} draft"
+        pr.passed == 0 -> "PR #${pr.number} checks pending"
         else -> "PR #${pr.number} green"
     }
 
@@ -141,13 +142,15 @@ fun classifyMobileSessions(
         val openPrs = row.pulls.filter { it.state == "OPEN" }.sortedByDescending { it.number }
         val openPr = openPrs.firstOrNull()
         val failingPr = openPrs.firstOrNull { it.failed > 0 }
-        val greenPr = openPrs.firstOrNull { !it.draft && !it.queued && it.stage == Stage.GREEN }
+        val greenPr = openPrs.firstOrNull {
+            !it.draft && !it.queued && it.passed > 0 && it.stage == Stage.GREEN
+        }
         val mergedPr =
             if (openPr == null) row.pulls.filter { it.state == "MERGED" }.maxByOrNull { it.number }
             else null
         val repo = repoName(row)
         val closeable = row.where == Place.KILN || row.where == Place.BACKGROUND
-        val waitingOnCi = openPr != null && (openPr.running > 0 || openPr.queued)
+        val waitingOnCi = openPrs.any { it.running > 0 || it.queued }
 
         when {
             row.activity == Activity.WAITING ->
@@ -271,7 +274,7 @@ fun OrchestratorPanel(
     canWrite: Boolean,
     sending: Boolean,
     sendError: String,
-    onSend: (String) -> Unit,
+    onSend: (String, List<String>) -> Unit,
     onOpenRow: (Row) -> Unit,
     header: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -281,6 +284,8 @@ fun OrchestratorPanel(
             classifyMobileSessions(rows, feed?.identity, hiddenIds, now)
         }
     var draft by rememberSaveable { mutableStateOf("") }
+    var draftNeedsYou by remember { mutableStateOf<List<OrchestratorBlockerRow>?>(null) }
+    val needsYou = draftNeedsYou ?: status.needsYou
     val chatState = rememberLazyListState()
     val messages = feed?.messages.orEmpty()
 
@@ -300,12 +305,11 @@ fun OrchestratorPanel(
             item(key = "hdr-needs") {
                 SectionBandHeading(
                     label = "needs you",
-                    suffix =
-                        if (status.needsYou.isEmpty()) " · zero" else " · ${status.needsYou.size}",
-                    color = if (status.needsYou.isEmpty()) Tui.green else Tui.yellow,
+                    suffix = if (needsYou.isEmpty()) " · zero" else " · ${needsYou.size}",
+                    color = if (needsYou.isEmpty()) Tui.green else Tui.yellow,
                 )
             }
-            if (status.needsYou.isEmpty()) {
+            if (needsYou.isEmpty()) {
                 item(key = "empty-needs") {
                     Text(
                         "Nothing waiting on you.",
@@ -315,7 +319,7 @@ fun OrchestratorPanel(
                     )
                 }
             } else {
-                items(status.needsYou, key = { "need:${it.row.id}" }) { item ->
+                items(needsYou, key = { "need:${it.row.id}" }) { item ->
                     Row(
                         Modifier.fillMaxWidth()
                             .clickable { onOpenRow(item.row) }
@@ -559,7 +563,11 @@ fun OrchestratorPanel(
                 ) {
                     OutlinedTextField(
                         value = draft,
-                        onValueChange = { draft = it },
+                        onValueChange = { next ->
+                            if (next.isBlank()) draftNeedsYou = null
+                            else if (draft.isBlank()) draftNeedsYou = status.needsYou
+                            draft = next
+                        },
                         modifier = Modifier.weight(1f),
                         placeholder = {
                             Text(
@@ -577,8 +585,10 @@ fun OrchestratorPanel(
                         onClick = {
                             val text = draft.trim()
                             if (text.isNotEmpty()) {
+                                val blockerIds = needsYou.map { it.row.id }
                                 draft = ""
-                                onSend(text)
+                                draftNeedsYou = null
+                                onSend(text, blockerIds)
                             }
                         },
                     ) {

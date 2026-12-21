@@ -87,7 +87,7 @@ fun SessionScreen(
     orchestratorCanWrite: Boolean = false,
     orchestratorSending: Boolean = false,
     orchestratorError: String = "",
-    onSendOrchestrator: (String) -> Unit = {},
+    onSendOrchestrator: (String, List<String>) -> Unit = { _, _ -> },
     onScopeChanged: (SessionScope) -> Unit = {},
 ) {
     var machinesPage by rememberSaveable { mutableStateOf(false) }

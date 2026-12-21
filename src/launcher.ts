@@ -297,7 +297,9 @@ async function launch(
       ...(agent === "claude" && resume ? resumeOnAnyAccount : {}),
     };
     if (trustWorkspace && agent === "claude") {
-      await trustClaudeWorkspace(cwd, claudeConfig({ ...process.env, ...env }).json);
+      const launchEnv: Record<string, string | undefined> = { ...process.env, ...env };
+      if (route.unset) delete launchEnv[route.unset];
+      await trustClaudeWorkspace(cwd, claudeConfig(launchEnv).json);
     }
     const argv = routed(
       agentCommand(agent, settings, resume, prompt, codeMode, trustWorkspace ? cwd : undefined),

@@ -679,11 +679,11 @@ class MainActivity : ComponentActivity() {
                         orchestratorSending = orchestratorSending,
                         orchestratorError = orchestratorError,
                         onScopeChanged = { activeScope = it },
-                        onSendOrchestrator = { text ->
+                        onSendOrchestrator = { text, blockerIds ->
                             val currentHost = host ?: return@SessionScreen
                             orchestratorSending = true
                             orchestratorError = ""
-                            connection.sendOrchestrator(currentHost, text) { problem ->
+                            connection.sendOrchestrator(currentHost, text, blockerIds) { problem ->
                                 runOnUiThread {
                                     orchestratorSending = false
                                     if (problem.isNotEmpty()) orchestratorError = problem
