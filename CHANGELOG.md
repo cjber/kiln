@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-21
+
 - **See which sessions need you.** The terminal and Android highlight ready sessions in bright green and list them under `needs you`. The orchestrator connects to Codex daemon threads, keeps chat visible when startup stalls, and shows workspace prompts that need your attention.
 
 ## [0.46.0] - 2026-12-21
