@@ -203,11 +203,15 @@ test("Space expands children, turns the cursor into the open mark and gives both
     expect(frame.split("\n").find((line) => line.includes("Review changes"))).toContain("⌄");
     // Only the expanded row shows its detail line; its collapsed child does not.
     expect(frame).toContain("    atlas · /tmp/atlas · no PR yet");
+    expect(frame).toContain("space collapse");
     expect(frame).not.toContain("      atlas · /tmp/atlas · no PR yet");
 
     setup.press("space");
     await waitForFrame(setup, (frame) => !frame.includes("Check tests"));
     expect(screen(setup)).not.toContain("⌄");
+    for (const key of ["/", "c", "h", "e", "enter", "j", "escape"]) setup.press(key);
+    await waitForFrame(setup, (frame) => /›.*Check tests/.test(frame));
+    expect(screen(setup)).not.toContain("esc clear");
   } finally {
     setup.stop();
   }
@@ -349,6 +353,25 @@ test("a short stale session list keeps the selected row and footer visible", asy
     const frame = screen(setup);
     expect(frame).toContain("visible session");
     expect(frame).toContain("q quit");
+  } finally {
+    setup.stop();
+  }
+});
+
+test("the narrow picker shows the selected agent", async () => {
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false },
+      onQuit: () => {},
+      loadSessions: async () => [],
+      loadQuota: async () => [],
+    },
+    { width: 40, height: 10 },
+  );
+  try {
+    setup.press("n");
+    setup.press("h");
+    await waitForFrame(setup, (frame) => frame.includes("[Agy]"));
   } finally {
     setup.stop();
   }

@@ -11,6 +11,7 @@ verbatim.
 
 ## [0.45.0] - 2026-12-21
 
+- **Keep the selection visible.** Narrow terminals show the chosen agent. Clearing a filter keeps the selected child in view, and the Space hint follows the row’s expanded state.
 - **Read Muse and Antigravity conversations on the phone.** The phone, browser and `kiln msg view` show prompts and replies from both providers.
 - **Idle Antigravity sessions keep their status.** Kiln follows the session's presence lock when its database closes or it opens a child conversation.
 - **Codex handoffs keep their acknowledgment.** When discovery sees the new thread before its launch record arrives, Kiln combines the two records and keeps the parent and receipt.

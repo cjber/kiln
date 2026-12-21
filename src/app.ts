@@ -23,7 +23,16 @@ import {
   visibleSessions,
 } from "./session-list";
 import { sessionSorts } from "./session-sort";
-import { agentName, agents, discovery, keepLast, type Session, sessionDirectory, sessionIdentity } from "./sessions";
+import {
+  agentName,
+  agents,
+  discovery,
+  keepLast,
+  type Session,
+  sessionDirectory,
+  sessionIdentity,
+  sessionParents,
+} from "./sessions";
 import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
 import { reapUnclaimed } from "./spawn";
@@ -463,10 +472,24 @@ export function createApp({
       selection = selectionAt(list, at + delta);
     };
 
+    const clearFilter = () => {
+      if (filter && current) {
+        selection = selectionAt(list, at);
+        // Filtering reveals descendants even when their ancestors are collapsed.
+        const parents = sessionParents(sessions);
+        const next = new Set(expanded);
+        for (let parent = parents.get(current); parent; parent = parents.get(parent)) {
+          next.add(sessionIdentity(parent));
+        }
+        expanded = next;
+      }
+      filter = "";
+    };
+
     switch (mode) {
       case "filter": {
         if (name === "escape") {
-          filter = "";
+          clearFilter();
           mode = "normal";
         } else if (name === "enter") mode = "normal";
         else if (name === "backspace") filter = filter.slice(0, -1);
@@ -506,7 +529,7 @@ export function createApp({
     }
     switch (name) {
       case "escape":
-        filter = "";
+        clearFilter();
         break;
       case "q":
         onQuit();
@@ -769,9 +792,14 @@ export function createApp({
     x = area.x;
     if (mode === "agent") {
       write("new ", color.fgDim);
-      for (const [index, agent] of startChoices(settings).entries()) {
+      const choices = startChoices(settings);
+      const names = choices.map((agent) => (agent === "auto" ? "Auto" : agentName(agent)));
+      const compact = names.reduce((total, name) => total + displayWidth(name) + 3, 4) > width - 2;
+      if (compact) write("‹ ", color.comment);
+      for (const [index, agent] of choices.entries()) {
         const selected = index === agentIndex;
-        const name = agent === "auto" ? "Auto" : agentName(agent);
+        if (compact && !selected) continue;
+        const name = names[index];
         write(
           selected ? `[${name}] ` : ` ${name}  `,
           selected ? (agent === "auto" ? color.tealBright : agentColor[agent]) : color.comment,
@@ -779,6 +807,7 @@ export function createApp({
           selected,
         );
       }
+      if (compact) write("›", color.comment);
       nextLine();
     }
     for (const line of footer) {
@@ -801,7 +830,7 @@ export function createApp({
         ? hints(mode, pendingSession, width - 2, filter)
         : notice
           ? fit(notice, width - 2, "end")
-          : hints(mode, current, width - 2, filter),
+          : hints(mode, current, width - 2, filter, current && expanded.has(sessionIdentity(current))),
       notice ? color.peach : color.comment,
     );
   }
@@ -874,17 +903,18 @@ function headerLine(
   return { summary, waiting: waitingText, query };
 }
 
-function hints(mode: Mode, current: Session | undefined, width: number, filter: string): string {
+function hints(mode: Mode, current: Session | undefined, width: number, filter: string, expanded = false): string {
   const action = current ? sessionAction(current) : undefined;
   switch (mode) {
     case "normal": {
       const close = action && "verb" in action ? `x ${action.verb}` : undefined;
       // The same test the `e` key makes: only a local session with a transcript has edits to read.
       const edits = current?.id && !current.remote && current.place.kind !== "cloud" ? "e edits" : undefined;
+      const toggle = expanded ? "space collapse" : "space expand";
       const shown = [
         current && "j/k move",
         current && "enter open",
-        current && "space expand",
+        current && toggle,
         edits,
         filter && "esc clear",
         "n new",
@@ -894,7 +924,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
       ].filter((hint): hint is string => Boolean(hint));
       return fitHints(
         shown,
-        ["q quit", "enter open", "e edits", "space expand", "esc clear", "/ filter", "n new", "j/k move", close ?? ""],
+        ["q quit", "enter open", "e edits", toggle, "esc clear", "/ filter", "n new", "j/k move", close ?? ""],
         width,
       );
     }
