@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.46.3] - 2026-12-21
+
 - **Focus on your sessions.** The orchestrator hides managed workers from its lists and counts unless they need your input. Independent forks stay visible.
 
 ## [0.46.2] - 2026-12-21
