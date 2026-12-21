@@ -161,7 +161,9 @@ test("freezes numbered blocker mapping while drafting so background updates do n
   const app = createTestApp({ view: view.view, keys: view.keys, columns: 117, rows: 36 });
   app.press("1");
   // While drafting, first resolves and disappears from liveSessions.
-  liveSessions = [second];
+  liveSessions = [second, makeSession("third", { activity: "waiting" })];
+  app.frame.redraw();
+  expect(app.screen().join("\n")).toContain("2 need you");
   for (const ch of " ok") app.press(ch);
   app.press("enter");
 
@@ -280,7 +282,11 @@ test("Shift+O opens orchestrator from main app list and q returns to the list; s
   standalone.stop();
 });
 
-function closeFixture(sessions: Session[], pulls = new Map<string, PullRequest[]>()) {
+function closeFixture(
+  sessions: Session[],
+  pulls = new Map<string, PullRequest[]>(),
+  loadBeforeClose?: () => Promise<Session[]>,
+) {
   const closed: Session[] = [];
   const { controller, sent } = fakeOrchestrator();
   const view = createOrchestratorView({
@@ -294,9 +300,12 @@ function closeFixture(sessions: Session[], pulls = new Map<string, PullRequest[]
     onQuit: () => {},
     onAttach: () => {},
     onAttachPane: () => {},
-    onClose: (session) => closed.push(session),
+    loadBeforeClose,
+    onClose: (session) => {
+      closed.push(session);
+    },
     onRefresh: () => {},
-    redraw: () => {},
+    redraw: () => app.frame.redraw(),
   });
   const app = createTestApp({ ...view, columns: 117, rows: 36 });
   return { app, closed, sent };
@@ -345,4 +354,17 @@ test("confirmation cannot close the replacement row after the selected session d
   app.frame.redraw();
   app.press("y");
   expect(closed).toHaveLength(0);
+});
+
+test("confirmation requires a fresh read and cannot repeat while it is pending", async () => {
+  let reads = 0;
+  const { app, closed } = closeFixture([makeSession("child", { activity: "waiting" })], undefined, async () => {
+    reads++;
+    throw new Error("Discovery unavailable");
+  });
+  for (const key of ["tab", "x", "y", "x", "y"]) app.press(key);
+  await Bun.sleep(0);
+  expect(reads).toBe(1);
+  expect(closed).toHaveLength(0);
+  expect(app.screen().join("\n")).toContain("Discovery unavailable");
 });

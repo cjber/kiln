@@ -29,8 +29,8 @@ export type OrchestratorViewProps = {
   onQuit: () => void;
   onAttach: (session: Session) => void;
   onAttachPane: (pane: string) => void;
-  refreshBeforeClose?: () => Promise<void>;
-  onClose?: (session: Session) => void;
+  loadBeforeClose?: (session: Session) => Promise<Session[]>;
+  onClose?: (session: Session) => void | Promise<void>;
   onRefresh: () => void;
   redraw: () => void;
 };
@@ -184,12 +184,13 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
   let blinkStart = props.getNow();
   let frozenBlockers: readonly OrchestratorBlocker[] | undefined;
   let chatScrollFromBottom = 0;
+  let closing = false;
   let pendingClose: PendingClose | undefined;
   let notice = "";
 
-  function liveStatus() {
+  function liveStatus(sessions = props.getSessions()) {
     const snap = props.orchestrator.snapshot();
-    return classifySessions(props.getSessions(), props.getPulls(), {
+    return classifySessions(sessions, props.getPulls(), {
       excludeIdentity: snap.identity,
       excludePane: snap.pane,
     });
@@ -198,7 +199,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
   /** Display and submit the exact same numbered blocker list while drafting so numbers never drift mid-sentence. */
   function displayedStatus() {
     const live = liveStatus();
-    if (!frozenBlockers) return { status: live, staleIds: new Set<string>() };
+    if (!frozenBlockers) return { status: live, outstanding: live.needsYou.length, staleIds: new Set<string>() };
     const liveById = new Map(live.needsYou.map((item) => [item.identity, item]));
     const staleIds = new Set<string>();
     const frozenIds = new Set<string>();
@@ -218,6 +219,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
         done: live.done.filter((item) => !frozenIds.has(item.identity)),
       },
       staleIds,
+      outstanding: live.needsYou.length,
     };
   }
 
@@ -242,8 +244,8 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
 
   async function confirmPendingClose({ item, verb }: PendingClose) {
     // A provider can start a turn between the last list tick and confirmation.
-    if (props.refreshBeforeClose) await props.refreshBeforeClose();
-    const live = liveStatus().needsYou.find((row) => row.identity === item.identity)?.session;
+    const fresh = props.loadBeforeClose ? await props.loadBeforeClose(item.session) : props.getSessions();
+    const live = liveStatus(fresh).needsYou.find((row) => row.identity === item.identity)?.session;
     const original = item.session;
     if (
       !live ||
@@ -256,9 +258,8 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
       const action = closeAction(live);
       if ("reason" in action) notice = action.reason;
       else if (action.verb !== verb) notice = "Action changed, close cancelled";
-      else props.onClose?.(live);
+      else await props.onClose?.(live);
     }
-    props.redraw();
   }
 
   function submitDraft() {
@@ -290,11 +291,17 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
       pendingClose = undefined;
       notice = "";
       props.clearNotice?.();
-      if (name === "y" && key.alone && !key.ctrl && !key.alt)
-        void confirmPendingClose(pending).catch((error: unknown) => {
-          notice = error instanceof Error ? error.message : String(error);
-          props.redraw();
-        });
+      if (name === "y" && key.alone && !key.ctrl && !key.alt) {
+        closing = true;
+        void confirmPendingClose(pending)
+          .catch((error: unknown) => {
+            notice = error instanceof Error ? error.message : String(error);
+          })
+          .finally(() => {
+            closing = false;
+            props.redraw();
+          });
+      }
       return true;
     }
 
@@ -405,7 +412,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
         break;
       }
       case "x":
-        if (panel === "status" && current?.kind === "needsYou" && props.onClose) {
+        if (!closing && panel === "status" && current?.kind === "needsYou" && props.onClose) {
           const action = closeAction(current.item.session);
           if (staleIds.has(current.item.identity)) notice = "Session already resolved";
           else if ("reason" in action) notice = action.reason;
@@ -425,7 +432,7 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
   function view(frame: Frame) {
     const { rows: height } = frame.rect;
     const now = props.getNow();
-    const { status, staleIds } = displayedStatus();
+    const { status, staleIds, outstanding } = displayedStatus();
     const rows = statusRows(status);
     const { index: selectedRowIndex, current } = resolveRows(rows);
     const snap = props.orchestrator.snapshot();
@@ -442,7 +449,6 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
       if (len > 0 && y >= 0 && y < height) writeAt(x, y, "─".repeat(len), dividerColor);
     };
 
-    const outstanding = status.needsYou.length - staleIds.size;
     // Row 0: Header
     let hx = area.x;
     hx = writeAt(hx, 0, "kiln", color.fgBright, color.bg, true);
@@ -872,7 +878,9 @@ export function createOrchestratorView(props: OrchestratorViewProps) {
     const closeHint = action && "verb" in action ? ` · x ${action.verb}` : "";
     const shownNotice = pendingClose
       ? `${pendingClose.verb} #${pendingClose.item.number}? y to confirm · ${pendingClose.item.title}`
-      : notice || externalNotice || problem;
+      : closing
+        ? "Closing session…"
+        : notice || externalNotice || problem;
     const hintText = shownNotice
       ? shownNotice
       : panel === "orchestrator" && typing

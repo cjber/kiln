@@ -30,6 +30,7 @@ import {
   agents,
   discovery,
   keepLast,
+  listSessions,
   type Session,
   sessionDirectory,
   sessionIdentity,
@@ -399,8 +400,15 @@ export function createApp({
       },
       onQuit,
       onAttach: (session) => runAction(openSession(session, settings).then(follow)),
-      refreshBeforeClose: refresh,
-      onClose: (session) => runAction(close(session)),
+      loadBeforeClose:
+        loadSessions ??
+        ((session) =>
+          listSessions(
+            { ...settings, remotes: session.remote ? [session.remote.device] : [] },
+            false,
+            session.agent === "claude",
+          )),
+      onClose: close,
       onAttachPane: (pane) => runAction(handOver(pane)),
       onRefresh: () => runAction(refresh()),
       redraw: () => invalidate(),
