@@ -133,14 +133,13 @@ function detectStartupBlocker(
 }
 
 function isTransientWait(session: Session, reason: string): boolean {
-  const held = heldBecause(session, undefined, orchestratorSender);
-  return held !== undefined && reason === held;
+  return session.activity === "working" && reason === heldBecause(session, undefined, orchestratorSender);
 }
 
 function findBoundSession(
   sessions: readonly Session[],
   binding: OrchestratorBinding | undefined,
-  workspaceDir?: string,
+  workspaceDir: string,
 ): Session | undefined {
   if (!binding) return undefined;
   if (binding.identity) {
@@ -152,19 +151,21 @@ function findBoundSession(
     // Once a binding records a provider agent, never fall back to a pane belonging to a different provider (e.g. mid-handoff).
     if (byPane && (binding.agent === undefined || byPane.agent === binding.agent)) return byPane;
   }
-  // Daemon-owned sessions (such as Codex threads) can surface as `place.kind === "thread"` without attaching to the kiln
-  // pane process; bind uniquely via the orchestrator's dedicated workspace directory and launch timestamp.
-  if (!binding.identity && workspaceDir) {
-    const candidates = sessions
-      .filter(
-        (session) =>
-          reachable(session) &&
-          session.cwd === workspaceDir &&
-          (binding.agent === undefined || session.agent === binding.agent) &&
-          (session.startedAt ?? 0) >= binding.startedAt - 5_000,
-      )
-      .sort((left, right) => (right.startedAt ?? 0) - (left.startedAt ?? 0));
-    if (candidates[0]) return candidates[0];
+  // Codex reports creation in whole seconds. Never route user input to a child or guess between threads.
+  if (!binding.identity && binding.pane && binding.agent === "codex" && workspaceDir) {
+    const launchSecond = Math.floor(binding.startedAt / 1000) * 1000;
+    const candidates = sessions.filter(
+      (session) =>
+        session.agent === "codex" &&
+        session.place.kind === "thread" &&
+        !session.parentSessionId &&
+        !session.remote &&
+        reachable(session) &&
+        session.cwd === workspaceDir &&
+        session.startedAt !== undefined &&
+        session.startedAt >= launchSecond,
+    );
+    if (candidates.length === 1) return candidates[0];
   }
   return undefined;
 }
@@ -228,10 +229,11 @@ export function createOrchestrator({
   const startAuto =
     deps.startAuto ??
     ((dir, currentSettings, prompt) =>
-      startSession("auto", dir, currentSettings, { prompt, trustWorkspace: true }, true));
+      startSession("auto", dir, currentSettings, { prompt, trustWorkspace: dir === defaultWorkspacePath() }, true));
   const resumeBound =
     deps.resumeStopped ??
-    ((session, currentSettings) => resumeStopped(session, currentSettings, undefined, { trustWorkspace: true }));
+    ((session, currentSettings) =>
+      resumeStopped(session, currentSettings, undefined, { trustWorkspace: session.cwd === defaultWorkspacePath() }));
   const readConversation = deps.readConversation ?? conversationReader;
   const postMessage =
     deps.postMessage ?? ((to, body, id) => post(orchestratorSender, to, body, undefined, undefined, id));
@@ -505,13 +507,14 @@ export function createOrchestrator({
     // Always revalidate binding against latest sessions before dispatching.
     sync(sessions);
     if (!currentSession) await ensure(sessions);
-    if (currentSession && reachable(currentSession) && outbox.length === 0) {
-      const to = sessionIdentity(currentSession);
+    const recipient = currentSession;
+    if (recipient && reachable(recipient) && outbox.length === 0) {
+      const to = sessionIdentity(recipient);
       try {
         postMessage(to, body, messageId);
         const outcomes = await flushMessages(sessions, new Set([to]));
         const mine = outcomes.find((item) => item.message.id === messageId);
-        if (mine && !mine.delivered && mine.reason && !isTransientWait(currentSession, mine.reason)) {
+        if (mine && !mine.delivered && mine.reason && !isTransientWait(recipient, mine.reason)) {
           error = mine.reason;
         }
       } catch (err) {

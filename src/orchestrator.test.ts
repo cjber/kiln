@@ -84,7 +84,7 @@ test("singleton sqlite binding claims atomically and rebinds on failover", () =>
 });
 
 test("ensure launches once via auto, resolves delayed identity, and flushes queued messages", async () => {
-  let stored: OrchestratorBinding | undefined;
+  let stored: OrchestratorBinding | undefined = { pane: "closed-trust-prompt", startedAt: 100 };
   let starts = 0;
   const posted: { to: string; body: string }[] = [];
   let flushed = 0;
@@ -106,7 +106,7 @@ test("ensure launches once via auto, resolves delayed identity, and flushes queu
       clearBinding: () => {
         stored = undefined;
       },
-      paneAlive: () => true,
+      paneAlive: (pane) => pane !== "closed-trust-prompt",
       startAuto: async () => {
         starts++;
         return { kind: "attach", name: "agy-orch-pane" };
@@ -406,7 +406,10 @@ test("binds daemon-owned orchestrator threads (place.kind === 'thread') by dedic
     },
   });
 
-  controller.sync([unrelated, thread]);
+  const other = { ...thread, id: "other", startedAt: 1100 };
+  controller.sync([thread, other]);
+  expect(stored?.identity).toBeUndefined();
+  controller.sync([unrelated, thread, { ...other, parentSessionId: "thread-99" }, { ...other, startedAt: 999 }]);
   expect(controller.snapshot().state).toBe("ready");
   expect(controller.snapshot().identity).toBe("codex:thread-99");
   expect(stored?.identity).toBe("codex:thread-99");

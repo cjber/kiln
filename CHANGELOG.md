@@ -9,7 +9,7 @@ verbatim.
 
 ## [Unreleased]
 
-- **Orchestrator workspace trust, daemon-thread binding, ready sessions in `needs you`, and high-contrast `ready` badges.** Launching or resuming the orchestrator pre-trusts its state workspace for Antigravity (`--settings`) and Claude, binds daemon-owned Codex threads directly, surfaces any remaining startup prompt instead of falsely showing ready, and queues prompts sent while working without clearing the chat. Idle `ready` sessions (without running CI checks or a merge queue) now appear in `needs you` on both terminal and Android, and `ready` uses a high-contrast mint-green indicator (`● ready`) across the terminal list, orchestrator view, web UI and Android app.
+- **See which sessions need you.** The terminal and Android highlight ready sessions in bright green and list them under `needs you`. The orchestrator connects to Codex daemon threads, keeps chat visible when startup stalls, and shows workspace prompts that need your attention.
 
 ## [0.46.0] - 2026-12-21
 
