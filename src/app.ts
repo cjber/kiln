@@ -893,7 +893,12 @@ function headerLine(
 ): { summary: string; waiting: string; query: string } {
   const sort = order === "project" ? "repository / task" : order.replaceAll("_", " ");
   // No count at zero: the list already shows whether anything waits.
-  const waitingText = waiting ? ` · ${waiting} need input` : "";
+  const waitingText = waiting
+    ? firstFit(
+        [` · ${waiting} need input`, ` ${waiting} waiting`, ` ${waiting}!`],
+        Math.max(displayWidth(` ${waiting}!`), width - 4 - (filter ? 2 + displayWidth(filter) : 0)),
+      )
+    : "";
   // Columns left after the summary for ` /query`, keeping at least one character of the query.
   const room = (summary: string) => width - displayWidth(`kiln${summary}${waitingText}`) - (filter ? 3 : 0);
   const summary = [` ${tasks} tasks · ${sort}`, ` ${tasks} tasks`, ""].find((option) => room(option) >= 0) ?? "";
@@ -949,6 +954,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           "h/l pick · enter dir · esc cancel",
           "h/l pick · enter dir · esc",
           "h/l · enter dir · esc",
+          "h/l pick enter esc",
         ],
         width,
       );
@@ -962,6 +968,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           `${question}? y to confirm, anything else cancels`,
           `${question}? y confirms, else cancels`,
           `${question}? y confirms`,
+          `${question}? y/n`,
         ],
         width,
       );
