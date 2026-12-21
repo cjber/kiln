@@ -722,8 +722,10 @@ export function createApp({
     }
 
     if (visible.length) {
+      const prefix = `  ${"harness".padEnd(9)}${showAccount ? "account".padEnd(accountWidth) : ""}`;
+      const task = prefix.length + "task".length <= area.columns ? "task" : "";
       write(
-        `  ${"harness".padEnd(9)}${showAccount ? "account".padEnd(accountWidth) : ""}${"task".padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(12) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
+        `${prefix}${task.padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(12) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
         color.comment,
       );
       nextLine();
