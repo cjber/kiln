@@ -158,21 +158,22 @@ export function readConversation(
   const resume = from && from.inode === info.ino && from.offset <= info.size;
   let start = resume ? from.offset : Math.max(0, info.size - tailBytes);
   const end = Math.min(info.size, start + stepBytes);
-  const bytes = Buffer.alloc(end - start);
+  // Include the preceding byte so a cursor within an oversized record cannot parse its suffix as a message.
+  const offset = Math.max(0, start - 1);
+  const bytes = Buffer.alloc(end - offset);
   const fd = openSync(path, "r");
   try {
     let read = 0;
     while (read < bytes.length) {
-      const count = readSync(fd, bytes, read, bytes.length - read, start + read);
+      const count = readSync(fd, bytes, read, bytes.length - read, offset + read);
       if (!count) break;
       read += count;
     }
   } finally {
     closeSync(fd);
   }
-  let body = bytes;
-  // A tail read starts mid-file, so its first line is partial unless it begins the file.
-  if (!resume && start > 0) {
+  let body = bytes.subarray(start - offset);
+  if (start > 0 && bytes[0] !== 10) {
     const newline = body.indexOf(10);
     body = newline === -1 ? body.subarray(body.length) : body.subarray(newline + 1);
     start = end - body.length;
@@ -182,7 +183,11 @@ export function readConversation(
   let consumed = 0;
   while (consumed < body.length) {
     const newline = body.indexOf(10, consumed);
-    if (newline === -1) break;
+    if (newline === -1) {
+      // Retry incomplete lines at EOF. Skip a full buffer of a larger record in bounded reads.
+      if (consumed === 0 && end < info.size) consumed = body.length;
+      break;
+    }
     const line = body.toString("utf8", consumed, newline);
     consumed = newline + 1;
     if (!line) continue;

@@ -320,3 +320,13 @@ test("reset reads a bounded tail and skips a long line crossing chunks", () => {
   expect(page.reset).toBe(true);
   expect(page.items.map((item) => item.text)).toEqual(["new"]);
 });
+
+test("a record spanning several buffers cannot strand later replies", () => {
+  fixture([record(1, "vendor.hidden", { padding: "x".repeat(9_000_000) }), assistant(2, "visible")]);
+  const read = museConversationReader(sessionId);
+  if (!read) throw new Error("missing fixture");
+  const first = read("0");
+  const second = read(first.cursor);
+  expect(second.cursor).not.toBe(first.cursor);
+  expect(read(second.cursor).items.map((item) => item.text)).toEqual(["visible"]);
+});
