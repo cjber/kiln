@@ -209,9 +209,15 @@ test("Space expands children, turns the cursor into the open mark and gives both
     setup.press("space");
     await waitForFrame(setup, (frame) => !frame.includes("Check tests"));
     expect(screen(setup)).not.toContain("⌄");
-    for (const key of ["/", "c", "h", "e", "enter", "j", "escape"]) setup.press(key);
-    await waitForFrame(setup, (frame) => /›.*Check tests/.test(frame));
-    expect(screen(setup)).not.toContain("esc clear");
+    for (const clear of [["escape"], ["/", "backspace", "backspace", "backspace", "enter"]]) {
+      for (const key of ["/", "c", "h", "e", "enter", "j"]) setup.press(key);
+      await waitForFrame(setup, (frame) => /›.*Check tests/.test(frame) && frame.includes("/che"));
+      for (const key of clear) setup.press(key);
+      await waitForFrame(setup, (frame) => /›.*Check tests/.test(frame) && !frame.includes("/che"));
+      setup.press("k");
+      setup.press("space");
+      await waitForFrame(setup, (frame) => !frame.includes("Check tests"));
+    }
   } finally {
     setup.stop();
   }
@@ -363,12 +369,14 @@ test("the narrow picker shows the selected agent", async () => {
     {
       initialSettings: { ...defaults, cloud: false },
       onQuit: () => {},
-      loadSessions: async () => [],
+      loadSessions: async () => [{ agent: "agy", cwd: "/tmp", startedAt: 1, place: { kind: "kiln", name: "agy" } }],
       loadQuota: async () => [],
     },
-    { width: 40, height: 10 },
+    { width: 32, height: 10 },
   );
   try {
+    await waitForFrame(setup, (frame) => frame.includes("harness"));
+    expect(screen(setup)).not.toContain("taskstatus");
     setup.press("n");
     setup.press("h");
     await waitForFrame(setup, (frame) => frame.includes("[Agy]"));

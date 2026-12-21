@@ -472,8 +472,8 @@ export function createApp({
       selection = selectionAt(list, at + delta);
     };
 
-    const clearFilter = () => {
-      if (filter && current) {
+    const shortenFilter = (nextFilter: string) => {
+      if (filter.trim() && !nextFilter.trim() && current) {
         selection = selectionAt(list, at);
         // Filtering reveals descendants even when their ancestors are collapsed.
         const parents = sessionParents(sessions);
@@ -483,16 +483,16 @@ export function createApp({
         }
         expanded = next;
       }
-      filter = "";
+      filter = nextFilter;
     };
 
     switch (mode) {
       case "filter": {
         if (name === "escape") {
-          clearFilter();
+          shortenFilter("");
           mode = "normal";
         } else if (name === "enter") mode = "normal";
-        else if (name === "backspace") filter = filter.slice(0, -1);
+        else if (name === "backspace") shortenFilter(filter.slice(0, -1));
         else {
           const input = typed(key);
           if (input) {
@@ -529,7 +529,7 @@ export function createApp({
     }
     switch (name) {
       case "escape":
-        clearFilter();
+        shortenFilter("");
         break;
       case "q":
         onQuit();
@@ -667,7 +667,6 @@ export function createApp({
     const shown = viewport(rows, Math.max(0, selectedRow), pageSize);
     // Drop the updated and status columns before the title on narrow terminals, so the columns never collide.
     const showUpdated = width >= 48;
-    const showStatus = width >= 30;
     // The pull request column only appears once something has one, and only where the title keeps its room.
     const showPr = width >= 72 && pulls.size > 0;
     // The account column appears once a session runs on a named account, where the title keeps its room.
@@ -677,10 +676,9 @@ export function createApp({
     );
     const anyAccount = sessions.some((session) => session.account !== undefined);
     const showAccount = width >= 60 && anyAccount;
-    const titleWidth = Math.max(
-      1,
-      width - 38 + (showUpdated ? 0 : 8) + (showStatus ? 0 : 12) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0),
-    );
+    const titleWithStatus = width - 38 + (showUpdated ? 0 : 8) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0);
+    const showStatus = titleWithStatus + 2 > "task".length;
+    const titleWidth = Math.max(1, titleWithStatus + (showStatus ? 0 : 12));
     const currentPr = current && pulls.get(sessionIdentity(current));
     const needsInput = sessions.filter((session) => session.activity === "waiting").length;
     const header = headerLine(width - 2, sessions.length, order, needsInput, filter);
