@@ -10,6 +10,7 @@ verbatim.
 ## [Unreleased]
 
 - **Interactive Claude spawns start without the folder trust question in a folder with its own `.git` entry.** Kiln records trust under the nearest repository root Claude Code finds, so an incomplete `.git` directory that git itself ignores no longer sends the trust entry to the repository above it.
+- **Sign in to an agent's default login.** `kiln login <agent> default` signs in to the login the agent uses on its own, even from a session on another account.
 
 ## [0.46.4] - 2026-12-21
 

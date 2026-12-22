@@ -214,12 +214,29 @@ export async function runLoginCli(args: readonly string[], settings: Settings): 
   if (!agent || !name || (agent !== "pi" && extra.length)) throw new Error("usage: kiln login <agent> <name>");
   if (!isAccountAgent(agent)) throw new Error(`${agent} has no accounts; accounts are for ${accountAgents.join(", ")}`);
   const account = settings.accounts.find((item) => item.agent === agent && item.name === name);
-  if (!account) throw new Error(`no [[accounts]] entry for ${agent} "${name}" in kiln's config`);
+  if (!account && name !== defaultAccount)
+    throw new Error(`no [[accounts]] entry for ${agent} "${name}" in kiln's config`);
   const argv = loginCommand(agent, settings, extra);
   if (!Bun.which(argv[0] ?? "")) throw new Error(`${argv[0]} is not on PATH`);
-  prepareHome(account);
+  const env: Record<string, string | undefined> = { ...process.env };
+  if (account) {
+    prepareHome(account);
+    Object.assign(env, accountEnv(account));
+  } else {
+    const variable = Object.keys(accountEnv({ agent, name: defaultAccount, home: "" }))[0] as string;
+    const inherited = env[variable];
+    // Claude's default home is fixed, while another agent's variable can name a default the user set globally.
+    if (
+      agent === "claude" ||
+      (inherited !== undefined &&
+        settings.accounts.some(
+          (item) => item.agent === agent && resolve(expandHome(item.home)) === resolve(expandHome(inherited)),
+        ))
+    )
+      delete env[variable];
+  }
   const child = Bun.spawn(argv, {
-    env: { ...process.env, ...accountEnv(account) },
+    env,
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
