@@ -334,9 +334,7 @@ export function createApp({
         flushInBackground(found.sessions);
         void failOverLimited(found.sessions, settings).then(
           (events) => {
-            for (const event of events) {
-              setNotice(failoverNotice(event));
-            }
+            if (events.length) setNotice(events.map(failoverNotice).join(" · "));
           },
           () => {},
         );

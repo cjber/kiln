@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,7 @@ import {
 } from "./messages";
 import type { Saved } from "./saved-sessions";
 import type { Session } from "./sessions";
-import { kiln } from "./tmux";
+import * as tmux from "./tmux";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -253,7 +253,7 @@ test("flush types each deliverable message once, framed with its sender, and kee
   post("codex:s1", "claude:open", "after you", path);
   const outcomes = await flush(sessions, { path, send });
   expect(typed).toEqual([
-    `idle: [kiln message from codex:s1 ("Fix login" in /work)]\n\nplease review\n\n[Reply with: ${kiln} msg send codex:s1 "<your reply>"]`,
+    `idle: [kiln message from codex:s1 ("Fix login" in /work)]\n\nplease review\n\n[Reply with: ${tmux.kiln} msg send codex:s1 "<your reply>"]`,
   ]);
   expect(outcomes.map((outcome) => (outcome.delivered ? "delivered" : outcome.reason))).toEqual([
     "delivered",
@@ -431,7 +431,7 @@ test("a direct send flushes only its recipients and leaves unrelated messages un
 });
 
 test("a reply names this kiln while its executable exists, and the kiln on PATH once it is gone (#290)", () => {
-  expect(replyCommand(kiln)).toBe(kiln);
+  expect(replyCommand(tmux.kiln)).toBe(tmux.kiln);
   const removed = join(mailbox(), "removed-install", "kiln");
   expect(replyCommand(removed)).toBe(Bun.which("kiln") ?? "kiln");
 });
@@ -488,4 +488,35 @@ test("a child that ends its turn silently is reported to its parent once per rep
   const waiting = pending(path).find((message) => message.body.includes("more"));
   expect(waiting?.body).toContain("waiting on input or an approval");
   expect(waiting?.body).not.toContain("kiln close");
+});
+
+test("a message held by Claude's account transfer chooser names the chooser and the action", async () => {
+  const path = mailbox();
+  const waitingSession = {
+    agent: "claude" as const,
+    id: "c1",
+    cwd: "/repo",
+    startedAt: 0,
+    activity: "waiting" as const,
+    place: { kind: "kiln" as const, name: "claude-1" },
+  };
+  post("codex:sender", "claude:c1", "hi", path);
+  const shown = spyOn(tmux, "screen").mockReturnValue({
+    text: "This session belongs to another account\nChoose how to continue",
+    width: 80,
+  });
+  try {
+    expect(heldBecause(waitingSession)).toContain("open it in kiln and choose");
+    const outcomes = await flush([waitingSession], { path });
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ delivered: false });
+    if (outcomes[0] && !outcomes[0].delivered) {
+      expect(outcomes[0].reason).toContain("This session belongs to another account");
+      expect(outcomes[0].reason).toContain("open it in kiln and choose");
+    }
+    shown.mockReturnValue({ text: "Claude is waiting", width: 80 });
+    expect(heldBecause(waitingSession)).toBe("Claude is waiting");
+  } finally {
+    shown.mockRestore();
+  }
 });
