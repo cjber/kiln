@@ -80,6 +80,23 @@ test("an MCP server added on one Claude account reaches the others, and no confi
     await sync();
     expect(held("w")).toEqual([undefined, undefined, "one"]);
 
+    // While one of two accounts with their own token for a server cannot be read, the other's token is not copied.
+    write(a, { x: one, y: one, s: one });
+    write(c, { x: one, y: one, s: two });
+    await sync();
+    writeFileSync(c, "{cut");
+    await sync();
+    expect(JSON.parse(readFileSync(b, "utf8")).mcpServers.s).toBeUndefined();
+
+    // An account dropped from the settings stops counting: a server removed everywhere can be added again.
+    for (const path of [a, b, c]) write(path, { x: one, y: one, r: one });
+    await sync();
+    for (const path of [a, b]) write(path, { x: one, y: one });
+    await syncClaudeMcp(accounts.slice(1, 2), a);
+    write(a, { x: one, y: one, r: one });
+    await syncClaudeMcp(accounts.slice(1, 2), a);
+    expect(held("r")).toEqual(Array(3).fill("one"));
+
     // The same definition with its keys in another order is one definition.
     write(a, { x: one, y: one, v: { type: "http", url: "one" } });
     write(b, { x: one, y: one, v: { url: "one", type: "http" } });
