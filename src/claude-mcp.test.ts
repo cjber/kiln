@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { syncClaudeMcp } from "./claude-mcp";
@@ -141,6 +141,71 @@ test("a home that defines a server its own way keeps it, and overwrites no other
     write(b, { y: token("y"), z: token("a") });
     await sync(3);
     expect(servers(c).z).toEqual(token("a"));
+  } finally {
+    if (stateHome === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = stateHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("removing one definition of a server neither takes nor restores another", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-mcp-remove-"));
+  const stateHome = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(dir, "state");
+  try {
+    const homes = ["a", "b", "c", "d"].map((name) => join(dir, name));
+    for (const home of homes) mkdirSync(home);
+    const [a, b, c, d] = homes.map((home) => join(home, ".claude.json")) as [string, string, string, string];
+    const all = [a, b, c, d];
+    let written = Date.now() / 1000;
+    const write = (path: string, mcpServers: unknown) => {
+      writeFileSync(path, JSON.stringify({ mcpServers }));
+      utimesSync(path, ++written, written);
+    };
+    const held = (name: string) => all.map((path) => JSON.parse(readFileSync(path, "utf8")).mcpServers[name]?.url);
+    const sync = (count = 4) =>
+      syncClaudeMcp(
+        homes.slice(1, count).map((home) => ({ agent: "claude" as const, name: home, home })),
+        a,
+      );
+    const shared = { url: "shared" };
+    const own = { url: "own" };
+
+    // An account that drops its own definition gets the shared one, though its config was written last.
+    write(a, { x: shared });
+    for (const path of [b, c, d]) write(path, {});
+    await sync(2);
+    write(c, { x: own });
+    write(d, { x: own });
+    await sync();
+    expect(held("x")).toEqual(["shared", "shared", "own", "own"]);
+    write(d, {});
+    await sync();
+    expect(held("x")).toEqual(["shared", "shared", "own", "shared"]);
+
+    // Accounts that kept the same definition of their own do not bring a removed server back.
+    write(a, { y: shared });
+    write(b, { y: shared });
+    await sync(2);
+    write(c, { y: own });
+    write(d, { y: own });
+    await sync();
+    write(a, {});
+    await sync();
+    await sync();
+    expect(held("y")).toEqual([undefined, undefined, "own", "own"]);
+
+    // A server an account added while its config was locked is still removed when another account removes it.
+    write(b, { z: shared });
+    write(a, { w: shared });
+    mkdirSync(`${a}.lock`);
+    await sync();
+    rmdirSync(`${a}.lock`);
+    expect(held("w")).toEqual(Array(4).fill("shared"));
+    write(b, { z: shared });
+    await sync();
+    expect(held("w")).toEqual(Array(4).fill(undefined));
+    expect(held("z")).toEqual(Array(4).fill("shared"));
   } finally {
     if (stateHome === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = stateHome;
