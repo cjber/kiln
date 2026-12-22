@@ -6,8 +6,11 @@ import { type Account, expandHome } from "./accounts";
 import { claudeConfig, replaceConfig, withConfigLock } from "./claude-trust";
 
 type Json = Record<string, unknown>;
-/** The servers a home held when kiln last synced it, and when that was. */
-type Synced = { at: number; servers: Record<string, string> };
+/** What a home held when kiln last synced it: the shared servers, and the names it defines in its own way. */
+type Synced = { at: number; servers: Record<string, string>; own?: string[] };
+
+/** A launch waits this long for a config another process holds; the next one tries again. */
+const lockWaitMs = 500;
 
 function object(value: unknown): Json | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : undefined;
@@ -44,9 +47,10 @@ function writeServers(path: string, wanted: ReadonlyMap<string, unknown>, owned:
 /**
  * Keep Claude's user-scope MCP servers in step across `~/.claude.json` and every Claude account's `.claude.json`, so
  * a server added on one account reaches sessions on all of them. A hash of each server as last synced, kept per home,
- * tells a home that removed a server from one that never had it; when two homes changed the same server, the one
- * whose config was written last wins. A missing or malformed config is left alone, and a config kiln cannot write now
- * is tried again on the next launch.
+ * tells a home that removed a server from one that never had it; when two homes changed the same synced server, the
+ * one whose config was written last wins. A home that already defined a server differently when kiln first met it, as
+ * two accounts with their own tokens do, keeps its own until the definitions agree. A missing or malformed config is
+ * left alone, and a config kiln cannot write now is tried again on the next launch.
  */
 export async function syncClaudeMcp(
   accounts: readonly Account[],
@@ -68,27 +72,48 @@ export async function syncClaudeMcp(
   if (homes.length < 2) return;
   homes.sort((left, right) => right.writtenAt - left.writtenAt);
 
-  // A home that missed a sync, unreadable or locked then, never outvotes one that had it.
-  const latest = homes.reduce((left, right) => (right.synced.at > left.synced.at ? right : left));
-  const next = new Map<string, unknown>();
+  const at = Date.now();
+  const settled = new Map(homes.map(({ path }) => [path, { at, servers: {}, own: [] } as Required<Synced>]));
+  const changes = new Map(homes.map(({ path }) => [path, new Map<string, unknown>()]));
   for (const name of new Set(
     homes.flatMap(({ servers, synced }) => [...Object.keys(servers), ...Object.keys(synced.servers)]),
   )) {
-    const source = homes.find(({ servers, synced }) => hash(servers[name]) !== synced.servers[name]) ?? latest;
-    next.set(name, source.servers[name]);
+    const holders = homes.filter(({ servers }) => servers[name] !== undefined);
+    const agreed = holders.length > 1 && new Set(holders.map(({ servers }) => hash(servers[name]))).size === 1;
+    const own = new Set(agreed ? [] : holders.filter(({ synced }) => synced.own?.includes(name)));
+    const sharing = homes.filter((home) => !own.has(home));
+    const met = sharing.filter(({ servers, synced }) => servers[name] !== undefined && !synced.servers[name]);
+    const changed = sharing.find(
+      ({ servers, synced }) => synced.servers[name] && hash(servers[name]) !== synced.servers[name],
+    );
+    let server: unknown;
+    if (changed) server = changed.servers[name];
+    else if (sharing.some(({ synced }) => synced.servers[name])) {
+      // A home that missed a sync, unreadable or locked then, never outvotes one that had it.
+      server = sharing.reduce((left, right) => (right.synced.at > left.synced.at ? right : left)).servers[name];
+    }
+    // A server only homes new to it hold is an addition, unless they disagree on it.
+    if (server === undefined && !changed && new Set(met.map(({ servers }) => hash(servers[name]))).size === 1)
+      server = met[0]?.servers[name];
+    for (const home of met) if (hash(home.servers[name]) !== hash(server)) own.add(home);
+
+    for (const home of homes) {
+      const record = settled.get(home.path) as Required<Synced>;
+      if (own.has(home)) record.own.push(name);
+      else {
+        if (server !== undefined) record.servers[name] = hash(server) as string;
+        if (hash(home.servers[name]) !== hash(server)) changes.get(home.path)?.set(name, server);
+      }
+    }
   }
 
-  const settled = Object.fromEntries(
-    [...next].flatMap(([name, server]) => (server === undefined ? [] : [[name, hash(server) as string]])),
-  );
-  const at = Date.now();
-  for (const { path, servers } of homes) {
-    const changes = new Map([...next].filter(([name, server]) => hash(servers[name]) !== hash(server)));
+  for (const { path } of homes) {
+    const wanted = changes.get(path) as Map<string, unknown>;
     try {
-      if (changes.size) await withConfigLock(path, (owned) => writeServers(path, changes, owned));
-      state[path] = { at, servers: settled };
+      if (wanted.size) await withConfigLock(path, (owned) => writeServers(path, wanted, owned), lockWaitMs);
+      state[path] = settled.get(path) as Synced;
     } catch {
-      // Its state stays as it was, so the next launch still sees what this home lacks. A launch never waits on it.
+      // Its state stays as it was, so the next launch still sees what this home lacks.
     }
   }
   const saved = statePath();
