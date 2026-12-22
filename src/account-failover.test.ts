@@ -1017,11 +1017,14 @@ test("a Claude failover landing on the account transfer chooser is surfaced once
     const events = await failOverLimited([parent, session], settings, now, dir, route, move, () => session.limited?.at);
     expect(events.map((event) => event.kind)).toEqual(["account-transfer"]);
     const notice = failoverNotice(events[0] as (typeof events)[number]);
-    expect(notice).toContain(`claude:${id}`);
+    expect(notice).toStartWith("child: ");
     expect(notice).toContain("open it in kiln and choose");
     expect(
       pending().some(
-        (message) => message.to === sessionIdentity(parent) && message.body.includes("open it in kiln and choose"),
+        (message) =>
+          message.to === sessionIdentity(parent) &&
+          message.body.includes(`claude:${id}`) &&
+          message.body.includes("open it in kiln and choose"),
       ),
     ).toBe(true);
     const calls = pane.mock.calls.length;

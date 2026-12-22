@@ -40,7 +40,7 @@ export function accountTransferShown(output: string | undefined): boolean {
 
 /** What a session waiting at Claude's account transfer chooser needs the person to do. */
 export function accountTransferNotice(name: string): string {
-  return `${name} is waiting at Claude's "This session belongs to another account" account transfer prompt; open it in kiln and choose which account to continue on`;
+  return `${name}: open it in kiln and choose which account to continue on; Claude says "This session belongs to another account"`;
 }
 
 /** Each child reports under its own name, so one busy parent can collect more than the per-sender send limit. */

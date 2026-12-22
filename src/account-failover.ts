@@ -232,7 +232,8 @@ export async function failOverLimited(
     const parentId = parent ? sessionIdentity(parent) : (session.spawnParent ?? recordedParent);
     if (parentId && parentId !== name) {
       try {
-        post(spawnReportSender(name), parentId, failoverNotice(event), undefined, undefined, `transfer:${name}`);
+        const named = session.title ? `${session.title} (${name})` : name;
+        post(spawnReportSender(name), parentId, accountTransferNotice(named), undefined, undefined, `transfer:${name}`);
       } catch {
         // A full mailbox or a send limit leaves the person's notice in the list.
       }
@@ -433,11 +434,8 @@ export function failoverNotice(event: Failover): string {
   switch (event.kind) {
     case "moved":
       return `${title} reached its ${limit} and moved to ${agentName(event.session.agent)} account ${event.to}`;
-    case "account-transfer": {
-      const name = sessionIdentity(event.session);
-      const named = event.session.title ? `${event.session.title} (${name})` : name;
-      return accountTransferNotice(named);
-    }
+    case "account-transfer":
+      return accountTransferNotice(title);
     case "handoff-started":
       return `${title} reached its ${limit}. ${agentName(event.agent)} handoff started on account ${event.to} as ${event.child}. Continuation unconfirmed.${event.agent === "codex" ? ` ${handoffReceiptNotice(event.receipt)}` : ""}`;
     case "stuck":
