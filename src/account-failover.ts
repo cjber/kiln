@@ -3,10 +3,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { defaultAccount } from "./accounts";
+import { agyConversationLimit } from "./agy-conversation";
 import { claudeRecord } from "./claude-inbox";
 import { claudeUsageSince } from "./claude-usage";
 import { spendsAccount } from "./limit-scope";
-import { agyLimit, codexSessionLimit, opencodeLimit, piSessionLimit } from "./limits";
+import { codexSessionLimit, opencodeLimit, piSessionLimit } from "./limits";
 import { museLimit } from "./muse-limit";
 import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { fallbackAgents, routeAfterLimit, routeNew, withProviderFallback } from "./routing";
@@ -22,7 +23,7 @@ import {
   ProviderLaunchUnconfirmed,
 } from "./spawn";
 import { recordSpent } from "./spent";
-import { paneOutput, paneState } from "./tmux";
+import { paneState } from "./tmux";
 import type { Limited } from "./transcript";
 
 /** What became of a Claude session found stopped on its account's usage limit. */
@@ -143,12 +144,14 @@ function detectedLimit(session: Session, now: number, settings: Settings): Limit
   }
   if (session.agent === "agy") {
     if (session.place.kind !== "kiln" || session.activity === "working") return undefined;
-    const hit = agyLimit(paneOutput(session.place.name), now);
-    if (!hit) return undefined;
+    const hit = agyConversationLimit(session.id, now);
+    if (!hit?.resetsAt) return undefined;
+    const at = Math.trunc(hit.observedAt ?? session.lastActiveAt ?? session.startedAt);
+    if (at < session.startedAt) return undefined;
     return {
-      at: Math.trunc(Math.max(session.startedAt, session.lastActiveAt ?? session.startedAt)),
-      ...(hit.resetsAt !== undefined ? { resetsAt: hit.resetsAt } : {}),
-      limit: { kind: "account", label: "usage limit" },
+      at,
+      resetsAt: hit.resetsAt,
+      limit: hit.limit ?? { kind: "account", label: "usage limit" },
     };
   }
   return undefined;
