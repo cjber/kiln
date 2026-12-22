@@ -56,6 +56,14 @@ export type Saved = {
  */
 const closedAfterMs = 120_000;
 
+/**
+ * A system shutdown on a loaded machine can take several minutes: agents exit while kiln's tmux server is still up,
+ * so reconcile sees a top-level conversation gone before the boot ends. Its row stays hidden, as every same-boot gone
+ * row does, for this long after goneAt so the next boot inside that window can offer it again. Children keep
+ * closedAfterMs because their parent decides whether to run them.
+ */
+const shutdownGoneMs = 15 * 60_000;
+
 const statePath = () =>
   join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "sessions.sqlite");
 
@@ -309,7 +317,11 @@ export function reconcile(
     // reaps the pane. Dropping the record first leaves the report with nothing to read and the dead pane open for good.
     else if (item.pane !== undefined && paneKept(item.pane))
       next.set(key(item), { ...item, goneAt: item.goneAt ?? now });
-    else if (now - (item.goneAt ?? now) < closedAfterMs) next.set(key(item), { ...item, goneAt: item.goneAt ?? now });
+    else if (
+      now - (item.goneAt ?? now) <
+      (!item.parent && hasConversation(item) && !closed(item) ? shutdownGoneMs : closedAfterMs)
+    )
+      next.set(key(item), { ...item, goneAt: item.goneAt ?? now });
   }
   const kept = [...next.values()].sort((left, right) => (key(left) < key(right) ? -1 : 1));
   return {

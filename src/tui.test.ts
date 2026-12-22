@@ -1,6 +1,6 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createKeyReader } from "tui";
-import { displayWidth, isTyped, padToWidth, shifted } from "./tui";
+import { displayWidth, isTyped, openInEditor, padToWidth, shifted } from "./tui";
 
 test("displayWidth counts wide CJK and fullwidth characters as two columns", () => {
   expect(displayWidth("abc")).toBe(3);
@@ -32,4 +32,30 @@ test("pointer motion and focus changes are not typed keys", () => {
     ["focus", false],
     ["char", true],
   ]);
+});
+
+test("openInEditor returns the editor's exit code", () => {
+  const spawn = spyOn(Bun, "spawnSync").mockImplementation((() => ({
+    exitCode: 3,
+  })) as unknown as typeof Bun.spawnSync);
+  try {
+    expect(openInEditor("/tmp/kiln-settings.toml")).toBe(3);
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
+test("openInEditor treats a signal exit as an error", () => {
+  let signal: NodeJS.Signals | undefined = "SIGTERM";
+  const spawn = spyOn(Bun, "spawnSync").mockImplementation((() => ({
+    exitCode: null,
+    signalCode: signal,
+  })) as unknown as typeof Bun.spawnSync);
+  try {
+    expect(() => openInEditor("/tmp/kiln-settings.toml")).toThrow("editor terminated by signal SIGTERM");
+    signal = undefined;
+    expect(() => openInEditor("/tmp/kiln-settings.toml")).toThrow("editor terminated by signal unknown");
+  } finally {
+    spawn.mockRestore();
+  }
 });

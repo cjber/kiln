@@ -3,15 +3,18 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { defaultAccount } from "./accounts";
+import { agyConversationLimit } from "./agy-conversation";
 import { claudeRecord } from "./claude-inbox";
 import { claudeUsageSince } from "./claude-usage";
 import { spendsAccount } from "./limit-scope";
-import { agyLimit, codexSessionLimit, opencodeLimit, piSessionLimit } from "./limits";
+import { codexSessionLimit, opencodeLimit, piSessionLimit } from "./limits";
+import { post } from "./mailbox";
+import { accountTransferNotice, accountTransferShown, spawnReportSender } from "./messages";
 import { museLimit } from "./muse-limit";
 import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { fallbackAgents, routeAfterLimit, routeNew, withProviderFallback } from "./routing";
-import { rebindOrchestrator } from "./saved-sessions";
-import { type Agent, agentName, type Session, sessionIdentity } from "./sessions";
+import { rebindOrchestrator, spawnRecord } from "./saved-sessions";
+import { type Agent, agentName, type Session, sessionIdentity, sessionParents } from "./sessions";
 import type { Settings } from "./settings";
 import {
   claudeRefusedAt,
@@ -29,12 +32,40 @@ import type { Limited } from "./transcript";
 export type Failover =
   | { kind: "moved"; session: Session; to: string }
   | { kind: "handoff-started"; agent: Agent; session: Session; to: string; child: string; receipt?: string }
+  /** A moved Claude conversation is waiting at its account transfer chooser for the person to choose. */
+  | { kind: "account-transfer"; session: Session; to: string }
   /** No other account could take it; `reason` says when one has allowance again. */
   | { kind: "stuck"; session: Session; reason: string }
   | { kind: "unconfirmed"; session: Session; agent: Agent }
   | { kind: "failed"; session: Session; to: string; agent: Agent; reason?: string };
 
 const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "failover");
+
+/** When kiln last moved the Claude conversation `id` in this claim directory, if it did. */
+function movedClaimAt(dir: string, id: string): number | undefined {
+  try {
+    const prefix = `${id}.`;
+    let latest: number | undefined;
+    for (const entry of readdirSync(dir)) {
+      if (!entry.startsWith(prefix) || !entry.endsWith(".moved")) continue;
+      const at = Number(entry.slice(prefix.length, -".moved".length));
+      if (Number.isSafeInteger(at) && (latest === undefined || at > latest)) latest = at;
+    }
+    return latest;
+  } catch {
+    return undefined;
+  }
+}
+
+/** When kiln moved `session`, from its failover claim or the saved spawn record it wrote. */
+function movedAt(dir: string, session: Session): number | undefined {
+  if (!session.id) return undefined;
+  const claimed = movedClaimAt(dir, session.id);
+  if (claimed !== undefined) return claimed;
+  if (session.place.kind !== "kiln") return undefined;
+  const record = spawnRecord(session.place.name);
+  return record?.agent === "claude" && record.id === session.id && record.tried ? record.startedAt : undefined;
+}
 
 /**
  * Take `step` of one refusal for this process alone. The list and the phone server both watch the sessions, so each
@@ -143,12 +174,14 @@ function detectedLimit(session: Session, now: number, settings: Settings): Limit
   }
   if (session.agent === "agy") {
     if (session.place.kind !== "kiln" || session.activity === "working") return undefined;
-    const hit = agyLimit(paneOutput(session.place.name), now);
-    if (!hit) return undefined;
+    const hit = agyConversationLimit(session.id, now);
+    if (!hit?.resetsAt) return undefined;
+    const at = Math.trunc(hit.observedAt ?? session.lastActiveAt ?? session.startedAt);
+    if (at < session.startedAt) return undefined;
     return {
-      at: Math.trunc(Math.max(session.startedAt, session.lastActiveAt ?? session.startedAt)),
-      ...(hit.resetsAt !== undefined ? { resetsAt: hit.resetsAt } : {}),
-      limit: { kind: "account", label: "usage limit" },
+      at,
+      resetsAt: hit.resetsAt,
+      limit: hit.limit ?? { kind: "account", label: "usage limit" },
     };
   }
   return undefined;
@@ -156,11 +189,14 @@ function detectedLimit(session: Session, now: number, settings: Settings): Limit
 
 let running = false;
 
+/** The transfer choosers this process has reported. Each watcher shows its own, since only the list has a person. */
+const reportedTransfers = new Set<string>();
+
 /**
  * Continue each interactive session stopped on a usage limit on another account of its provider in its own pane,
  * or in a fresh conversation on the provider with the most allowance left when none of its own accounts can take it.
  * The limit comes from the provider's own record: Claude's transcript, Muse's session log, an OpenCode assistant
- * error, a Codex rollout's full window, a Pi transcript's final refusal, or an agy pane's structured error. Once the
+ * error, a Codex rollout's full window, a Pi transcript's final refusal, or an agy conversation's last error. Once the
  * reset time has passed, or while the account's usage shows allowance left, its own account answers and it is left
  * alone. A run told to wrap up is moved only once Claude's own record says nothing of it runs. A headless spawn is
  * left to its exit report, and a Claude session on a login kiln has no name for is not moved. A session no account can
@@ -182,11 +218,40 @@ export async function failOverLimited(
   if (running) return [];
   running = true;
   const events: Failover[] = [];
+  const parents = sessionParents(sessions);
+  const transfer = (session: Session, to: string, at: number): boolean => {
+    const key = join(dir, `${session.id}.${at}`);
+    if (!session.id || reportedTransfers.has(key)) return false;
+    reportedTransfers.add(key);
+    const event: Failover = { kind: "account-transfer", session, to };
+    events.push(event);
+    const name = sessionIdentity(session);
+    const parent = parents.get(session);
+    const recordedParent = session.place.kind === "kiln" ? spawnRecord(session.place.name)?.parent : undefined;
+    const parentId = parent ? sessionIdentity(parent) : (session.spawnParent ?? recordedParent);
+    if (parentId && parentId !== name) {
+      try {
+        const named = session.title ? `${session.title} (${name})` : name;
+        // The id names this move, so another watcher's report of it is the same message and a later move's is not.
+        const messageId = `transfer:${name}:${at}`;
+        post(spawnReportSender(name), parentId, accountTransferNotice(named), undefined, undefined, messageId);
+      } catch {
+        // A full mailbox or a send limit leaves the person's notice in the list.
+      }
+    }
+    return true;
+  };
   try {
     for (const session of sessions) {
       const { id, place } = session;
       if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) continue;
       if (place.kind !== "kiln" || headlessSpawn(place.name)) continue;
+      // A Claude conversation kiln moved can stop at its account transfer chooser on the next listing.
+      if (session.agent === "claude" && session.activity === "waiting") {
+        const at = movedAt(dir, session);
+        if (at !== undefined && !reportedTransfers.has(join(dir, `${id}.${at}`)))
+          if (accountTransferShown(paneOutput(place.name))) transfer(session, session.account ?? defaultAccount, at);
+      }
       if (session.agent === "claude" && session.account === undefined) continue;
       if (!session.limited && session.activity === "working") continue;
       const account = session.account ?? defaultAccount;
@@ -349,7 +414,9 @@ export async function failOverLimited(
         });
       } else if (moved === true) {
         rebindOrchestrator({ identity: sessionIdentity(session), pane: place.name }, { account: finalTo });
-        events.push({ kind: "moved", session, to: finalTo });
+        if (session.agent === "claude" && accountTransferShown(paneOutput(place.name))) {
+          if (!transfer(session, finalTo, at)) events.push({ kind: "moved", session, to: finalTo });
+        } else events.push({ kind: "moved", session, to: finalTo });
       } else reportFailed();
     }
   } finally {
@@ -367,6 +434,8 @@ export function failoverNotice(event: Failover): string {
   switch (event.kind) {
     case "moved":
       return `${title} reached its ${limit} and moved to ${agentName(event.session.agent)} account ${event.to}`;
+    case "account-transfer":
+      return accountTransferNotice(title);
     case "handoff-started":
       return `${title} reached its ${limit}. ${agentName(event.agent)} handoff started on account ${event.to} as ${event.child}. Continuation unconfirmed.${event.agent === "codex" ? ` ${handoffReceiptNotice(event.receipt)}` : ""}`;
     case "stuck":

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agyConversationReader } from "./agy-conversation";
+import { agyConversationLimit, agyConversationReader } from "./agy-conversation";
 import { conversationReader, endedConversationReader } from "./conversation";
 
 const directories: string[] = [];
@@ -115,6 +115,38 @@ function assistantStep(
   return step(15, options.status ?? 3, bytesField(20, concat(...body)), options.created, options.nanos);
 }
 
+function errorStep(
+  options: {
+    status?: number;
+    code?: number;
+    infos?: { reason?: string; reset?: string }[];
+    created?: number;
+    nanos?: number;
+  } = {},
+): Uint8Array {
+  const details = [
+    textField(1, "Quota limit reached (Gemini Teams Standard)"),
+    varintField(7, options.code ?? 429),
+    ...(options.infos ?? [{ reason: "QUOTA_EXHAUSTED", reset: "2026-12-28T14:32:24Z" }]).map((info) =>
+      textField(
+        10,
+        JSON.stringify({
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          reason: info.reason ?? "QUOTA_EXHAUSTED",
+          domain: "cloudcode-pa.googleapis.com",
+          metadata: {
+            model: "gemini-4-neon-high",
+            ...(info.reset === undefined ? {} : { quotaResetTimeStamp: info.reset }),
+            uiMessage: "true",
+          },
+        }),
+      ),
+    ),
+  ];
+  const errorMessage = bytesField(3, concat(...details));
+  return step(17, options.status ?? 3, bytesField(24, errorMessage), options.created ?? 1_700_000_000, options.nanos);
+}
+
 function otherStep(stepType: number, bodyField: number, bodyText: string): Uint8Array {
   const body =
     stepType === 101
@@ -213,6 +245,7 @@ test("reads actual user text and visible replies, ignoring reasoning, tools, pri
       { id: "4", at: undefined, kind: "you", text: "query only" },
       { id: "5", at: undefined, kind: "you", text: "response text" },
       { id: "6", at: undefined, kind: "agent", text: "modified response" },
+      { id: "7", at: undefined, kind: "agent", text: "cleared-response" },
       { id: "9", at: undefined, kind: "you", text: "fallback after blank" },
     ],
   });
@@ -231,7 +264,6 @@ test("reads actual user text and visible replies, ignoring reasoning, tools, pri
     "/tool/path-secret",
     "system-secret",
     "tool-output-secret",
-    "cleared-response",
   ])
     expect(serialized).not.toContain(secret);
   expect(read(first.cursor)).toEqual({ items: [], cursor: "10", reset: false });
@@ -352,4 +384,78 @@ test("bounds text, skips malformed rows, leaves the database untouched, and reje
   expect(page.cursor).toBe("4");
   expect(page.reset).toBe(true);
   expect(readFileSync(path).equals(before)).toBe(true);
+});
+
+test("reads cleared status 5 history from cursor 0 in order, hiding non-message status 5 steps", () => {
+  const { conversations } = setup();
+  const id = "66666666-6666-4666-8666-666666666666";
+  const db = createDb(conversations, id);
+  try {
+    add(db, 0, userStep({ status: 5, text: "early question" }), 14, 5);
+    add(db, 1, assistantStep({ status: 5, response: "early reply" }), 15, 5);
+    add(db, 2, otherStep(132, 140, "cleared-tool-secret"), 132, 5);
+    add(db, 3, otherStep(101, 114, "checkpoint-secret"), 101, 3);
+    add(db, 4, userStep({ status: 3, text: "later question" }), 14, 3);
+  } finally {
+    db.close();
+  }
+  const page = openReader(id)("0");
+  expect(page).toEqual({
+    reset: false,
+    cursor: "5",
+    items: [
+      { id: "0", at: undefined, kind: "you", text: "early question" },
+      { id: "1", at: undefined, kind: "agent", text: "early reply" },
+      { id: "4", at: undefined, kind: "you", text: "later question" },
+    ],
+  });
+  const serialized = JSON.stringify(page.items);
+  expect(serialized).not.toContain("cleared-tool-secret");
+  expect(serialized).not.toContain("checkpoint-secret");
+});
+
+test("reads an agy quota refusal only from the last step with 429 QUOTA_EXHAUSTED and a future reset", () => {
+  const { conversations } = setup();
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const reset = "2026-12-28T14:32:24Z";
+  const created = Math.floor((now - 60_000) / 1000);
+  const id = "77777777-7777-4777-8777-777777777777";
+  let db = createDb(conversations, id);
+  try {
+    add(db, 0, errorStep({ created, nanos: 500_000_000, infos: [{ reason: "QUOTA_EXHAUSTED", reset }] }), 17, 3);
+  } finally {
+    db.close();
+  }
+  expect(agyConversationLimit(id, now)).toEqual({
+    resetsAt: Date.parse(reset),
+    observedAt: created * 1000 + 500,
+  });
+
+  // A later user step makes the refusal stale history.
+  db = new Database(join(conversations, `${id}.db`));
+  try {
+    add(db, 1, userStep({ status: 3, text: "later turn" }), 14, 3);
+  } finally {
+    db.close();
+  }
+  expect(agyConversationLimit(id, now)).toBeUndefined();
+
+  const cases: [string, Uint8Array, number?][] = [
+    ["throttle without a reset", errorStep({ created, infos: [{ reason: "QUOTA_EXHAUSTED" }] })],
+    ["another reason", errorStep({ created, infos: [{ reason: "RATE_LIMIT_EXCEEDED", reset }] })],
+    ["a non-429 code", errorStep({ created, code: 500, infos: [{ reason: "QUOTA_EXHAUSTED", reset }] })],
+    ["an expired reset", errorStep({ created, infos: [{ reason: "QUOTA_EXHAUSTED", reset: "2026-12-21T00:00:00Z" }] })],
+    ["an unparseable reset", errorStep({ created, infos: [{ reason: "QUOTA_EXHAUSTED", reset: "later" }] })],
+    ["a non-completed status", errorStep({ status: 2, created, infos: [{ reason: "QUOTA_EXHAUSTED", reset }] }), 2],
+  ];
+  for (const [index, [, payload, status = 3]] of cases.entries()) {
+    const caseId = `88888888-8888-4888-8888-${String(index + 1).padStart(12, "0")}`;
+    const caseDb = createDb(conversations, caseId);
+    try {
+      add(caseDb, 0, payload, 17, status);
+    } finally {
+      caseDb.close();
+    }
+    expect(agyConversationLimit(caseId, now)).toBeUndefined();
+  }
 });

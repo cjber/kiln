@@ -69,6 +69,20 @@ test("a folder outside a repository is its own key, and the home directory has n
   expect(claudeTrustKey(homedir())).toBeUndefined();
 });
 
+test("a folder with its own .git entry keeps its key even when git ignores that entry", () => {
+  const repo = repository("repo-with-own-git");
+  const nested = join(repo, "nested");
+  const inner = join(nested, "src");
+  mkdirSync(join(nested, ".git"), { recursive: true });
+  mkdirSync(inner);
+  // git itself rejects the incomplete .git directory and resolves to the repository above, but Claude Code stops at
+  // the folder's .git entry and records trust there.
+  const git = Bun.spawnSync(["git", "-C", nested, "rev-parse", "--show-toplevel"], { stdout: "pipe" });
+  expect(git.stdout.toString().trim()).toBe(repo);
+  expect(claudeTrustKey(nested)).toBe(nested);
+  expect(claudeTrustKey(inner)).toBe(nested);
+});
+
 test("a process's config is in its config dir, or under its home directory without one", () => {
   expect(claudeConfig({ CLAUDE_CONFIG_DIR: "/config", HOME: "/home/a" })).toEqual({
     json: "/config/.claude.json",

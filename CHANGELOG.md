@@ -9,6 +9,14 @@ verbatim.
 
 ## [Unreleased]
 
+- **Interactive Claude spawns start without the folder trust question in a folder with its own `.git` entry.** Kiln records trust under the nearest repository root Claude Code finds, so an incomplete `.git` directory that git itself ignores no longer sends the trust entry to the repository above it.
+- **Sign in to an agent's default login.** `kiln login <agent> default` signs in to the login the agent uses on its own, even from a session on another account.
+- **Use your MCP servers on every Claude account.** A server added with `claude mcp add -s user` on one account is added to the others when kiln next starts a Claude session. Editing or removing it changes only that account.
+- **Use your MCP servers on every Claude account.** A server added or removed with `claude mcp add -s user` on one account is added or removed on the others when kiln next starts a Claude session.
+- **Get your sessions back after a slow shutdown.** Kiln offers a conversation again after a restart when it closed up to 15 minutes before the computer went down, up from two minutes.
+- **Carry on when Antigravity runs out of allowance.** Kiln reads the refusal from the conversation itself, so an interactive agy session that hits its quota is handed to another agent, and its history keeps the replies from before agy compacted it.
+- **Hear about it when a moved session needs you.** When a Claude session stops at the "This session belongs to another account" question after an account move, Kiln tells you and the session that started it, and a message sent to it says what it is waiting for.
+
 ## [0.46.4] - 2026-12-21
 
 - **Close a session from Needs you.** Press `Tab` in the terminal orchestrator, select a row, press `x` and confirm with `y`. Kiln checks the session again before closing it.

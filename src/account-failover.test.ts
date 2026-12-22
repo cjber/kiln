@@ -1,19 +1,20 @@
+import { Database } from "bun:sqlite";
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
 import { startFromPhone } from "./launcher";
-import { handoffReceipt } from "./mailbox";
+import { handoffReceipt, pending } from "./mailbox";
 import type { QuotaAccount } from "./quota";
 import * as quota from "./quota";
 import { ProviderStartFailed } from "./routing";
 import * as savedSessions from "./saved-sessions";
-import { agentName, type Session } from "./sessions";
+import { agentName, type Session, sessionIdentity } from "./sessions";
 import { defaults, type Settings } from "./settings";
 import { moveClaude, moveToProvider, watchSpawnExit } from "./spawn";
 import { spentUntil } from "./spent";
-import { exists, kill, respawn, shellCommand, start } from "./tmux";
+import * as tmux from "./tmux";
 import { killServer } from "./tmux-server";
 
 // A private tmux server, so these tests never touch the real sessions.
@@ -38,6 +39,66 @@ const until = async (found: () => boolean) => {
   for (let tries = 0; tries < 100 && !found(); tries++) await Bun.sleep(50);
 };
 
+function pbVarint(value: number | bigint): Uint8Array {
+  let n = BigInt(value);
+  const out: number[] = [];
+  do {
+    let byte = Number(n & 0x7fn);
+    n >>= 7n;
+    if (n) byte |= 0x80;
+    out.push(byte);
+  } while (n);
+  return Uint8Array.from(out);
+}
+
+function pbConcat(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function pbVarintField(field: number, value: number | bigint): Uint8Array {
+  return pbConcat(pbVarint(field << 3), pbVarint(value));
+}
+
+function pbBytesField(field: number, bytes: Uint8Array): Uint8Array {
+  return pbConcat(pbVarint((field << 3) | 2), pbVarint(bytes.length), bytes);
+}
+
+function pbTextField(field: number, text: string): Uint8Array {
+  return pbBytesField(field, new TextEncoder().encode(text));
+}
+
+/** A CortexStep error message recording a 429 QUOTA_EXHAUSTED refusal and its reset timestamp. */
+function agyQuotaErrorStep(createdAt: number, resetAt: number): Uint8Array {
+  const seconds = Math.floor(createdAt / 1000);
+  const nanos = (createdAt % 1000) * 1_000_000;
+  const timestamp = pbConcat(pbVarintField(1, seconds), pbVarintField(2, nanos));
+  const metadata = pbBytesField(1, timestamp);
+  const info = JSON.stringify({
+    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+    reason: "QUOTA_EXHAUSTED",
+    domain: "cloudcode-pa.googleapis.com",
+    metadata: {
+      model: "gemini-4-neon-high",
+      quotaResetDelay: "168h0m0s",
+      quotaResetTimeStamp: new Date(resetAt).toISOString(),
+      uiMessage: "true",
+    },
+  });
+  const details = pbConcat(
+    pbTextField(1, "Quota limit reached (Gemini Teams Standard)"),
+    pbVarintField(7, 429),
+    pbTextField(10, info),
+  );
+  const errorMessage = pbBytesField(3, details);
+  return pbConcat(pbVarintField(1, 17), pbVarintField(4, 3), pbBytesField(5, metadata), pbBytesField(24, errorMessage));
+}
+
 test("a session stopped on its usage limit restarts once, in its pane, on the next account", async () => {
   const [two, cwd, log] = [join(root, "two"), join(root, "work"), join(root, "launches")];
   for (const dir of [two, cwd]) mkdirSync(dir, { recursive: true });
@@ -53,7 +114,7 @@ test("a session stopped on its usage limit restarts once, in its pane, on the ne
   };
   const id = crypto.randomUUID();
   const name = `claude-${id.slice(0, 8)}`;
-  expect(start(name, cwd, ["sleep", "600"], "limited")).toBe(true);
+  expect(tmux.start(name, cwd, ["sleep", "600"], "limited")).toBe(true);
   const now = Date.now();
   const session: Session = {
     agent: "claude",
@@ -113,7 +174,7 @@ test("a session stopped on its usage limit restarts once, in its pane, on the ne
   // A replaced command is given its environment again; tmux does not carry the first command's over.
   const seen = join(root, "outbox-seen");
   expect(
-    respawn(name, cwd, ["sh", "-c", `echo "$KILN_OUTBOX" > ${seen}; exec sleep 600`], undefined, {
+    tmux.respawn(name, cwd, ["sh", "-c", `echo "$KILN_OUTBOX" > ${seen}; exec sleep 600`], undefined, {
       KILN_OUTBOX: "/box",
     }),
   ).toBe(true);
@@ -200,7 +261,7 @@ test("a live session explicitly pinned at launch stays in its pane when its acco
   expect(events.map(failoverNotice)).toEqual([
     "pinned reached its usage limit: this run is pinned to Claude account default",
   ]);
-  expect(exists(name)).toBe(true);
+  expect(tmux.exists(name)).toBe(true);
 });
 
 test("a session told to wrap up moves only while its account's usage shows it out of allowance", async () => {
@@ -339,8 +400,28 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
   const receipt = "@handoff:codex-00000000-0000-4000-8000-000000000001";
   const moveCodex = async () => ({ child: "codex:child", receipt });
   const dir = join(root, "codex-claims");
-  const failover = (settings: Settings, claims = dir) =>
-    failOverLimited([session], settings, now, claims, route, move, () => now, undefined, undefined, moveCodex);
+  const failover = async (settings: Settings, claims = dir) => {
+    // Codex has the most room here whatever this machine's real accounts have left.
+    const usage = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+    ]);
+    try {
+      return await failOverLimited(
+        [session],
+        settings,
+        now,
+        claims,
+        route,
+        move,
+        () => now,
+        undefined,
+        undefined,
+        moveCodex,
+      );
+    } finally {
+      usage.mockRestore();
+    }
+  };
   expect(
     (await failover({ ...defaults, agents: { ...defaults.agents, codex: [process.execPath] } })).map(failoverNotice),
   ).toEqual([
@@ -539,7 +620,7 @@ test.each([true, false])(
       ].join("\n"),
       { mode: 0o755 },
     );
-    expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+    expect(tmux.start(name, root, ["sleep", "30"], "Claude")).toBe(true);
     const settings = {
       ...defaults,
       agents: { ...defaults.agents, codex: [command, join(locks, `${crypto.randomUUID()}.lock`), received] },
@@ -574,7 +655,7 @@ test.each([true, false])(
     expect(prompt).toContain("Acknowledge the outstanding scope in your first progress update");
     expect(prompt).toContain(`kiln msg send ${receipt ?? "@handoff:codex-"}`);
     expect(prompt).toContain("first concrete next action");
-    expect(exists(name)).toBe(true);
+    expect(tmux.exists(name)).toBe(true);
   },
 );
 
@@ -635,7 +716,7 @@ test.each([
     if (agent !== provider && !(agent === "codex" && codex !== "full")) throw new Error(`${agent} is full`);
     return { env: {} };
   };
-  expect(start(name, root, ["sleep", "30"], "Claude")).toBe(true);
+  expect(tmux.start(name, root, ["sleep", "30"], "Claude")).toBe(true);
   // Exercise Codex first regardless of the machine's current Muse and Codex quotas.
   const usage = spyOn(quota, "readQuota").mockResolvedValue([
     { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
@@ -724,7 +805,7 @@ test("an active scheduled Claude coordinator emits a quota error and creates one
   };
   let successorPane: string | undefined;
   try {
-    expect(start(name, root, ["sleep", "30"], "Scheduled Claude")).toBe(true);
+    expect(tmux.start(name, root, ["sleep", "30"], "Scheduled Claude")).toBe(true);
     savedSessions.recordSpawn({
       agent: "claude",
       id,
@@ -760,7 +841,7 @@ test("an active scheduled Claude coordinator emits a quota error and creates one
     });
     expect(record?.brief).toContain(scheduledBrief);
     expect(record?.brief).toContain(transcript);
-    expect(exists(successorPane)).toBe(true);
+    expect(tmux.exists(successorPane)).toBe(true);
     expect(savedSessions.codexReplacedSessions(thread, capability as string)).toEqual([`claude:${id}`]);
     const prompt = readFileSync(received, "utf8");
     const command = prompt.match(/`(env [^`]+ kiln msg send [^`]+ -)`/)?.[1];
@@ -771,7 +852,7 @@ test("an active scheduled Claude coordinator emits a quota error and creates one
     const body = "Resume the mods sweep. First check the lease.";
     writeFileSync(
       join(root, "kiln"),
-      `#!/bin/sh\nexec ${shellCommand([process.execPath, join(import.meta.dir, "index.ts")])} "$@"\n`,
+      `#!/bin/sh\nexec ${tmux.shellCommand([process.execPath, join(import.meta.dir, "index.ts")])} "$@"\n`,
       { mode: 0o755 },
     );
     const sent = Bun.spawnSync(["sh", "-c", command as string], {
@@ -785,13 +866,224 @@ test("an active scheduled Claude coordinator emits a quota error and creates one
       await until(() => !!handoffReceipt(receipt));
       expect(handoffReceipt(receipt)).toMatchObject({ from: `codex:${thread}`, to: receipt, body });
     } finally {
-      kill(successorPane);
+      tmux.kill(successorPane);
       await watcher;
       successorPane = undefined;
     }
   } finally {
     read.mockRestore();
-    if (successorPane) kill(successorPane);
-    kill(name);
+    if (successorPane) tmux.kill(successorPane);
+    tmux.kill(name);
+  }
+});
+
+test("an agy conversation ending on a quota refusal spends the account and starts one handoff", async () => {
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const home = mkdtempSync(join(tmpdir(), "kiln-agy-limit-"));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const conversations = join(home, ".gemini", "antigravity-cli", "conversations");
+    mkdirSync(conversations, { recursive: true });
+    const resetAt = now + 3_600_000;
+    const db = new Database(join(conversations, `${id}.db`));
+    try {
+      db.run(
+        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB)",
+      );
+      db.run("INSERT INTO steps (idx, step_type, status, step_payload) VALUES (0, 17, 3, ?)", [
+        agyQuotaErrorStep(now - 1_000, resetAt),
+      ]);
+    } finally {
+      db.close();
+    }
+    const settings: Settings = {
+      ...defaults,
+      agents: {
+        ...defaults.agents,
+        agy: [process.execPath],
+        codex: [process.execPath],
+        claude: [],
+        opencode: [],
+        pi: [],
+        muse: [],
+      },
+    };
+    const session: Session = {
+      agent: "agy",
+      id,
+      title: "agy task",
+      cwd: root,
+      startedAt: now - 2_000,
+      activity: "idle",
+      place: { kind: "kiln", name: `agy-${id}` },
+    };
+    const attempts: string[] = [];
+    const route = async (agent: string) => {
+      attempts.push(agent);
+      if (agent === "agy") throw new Error("agy account default is at its limit");
+      return { env: {} };
+    };
+    const moved: unknown[][] = [];
+    const moveProvider = async (...args: unknown[]) => {
+      moved.push(args);
+      return { child: "codex:successor" };
+    };
+    const read = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+    ]);
+    try {
+      const dir = join(root, `agy-claims-${id}`);
+      const events = await failOverLimited(
+        [session],
+        settings,
+        now,
+        dir,
+        route,
+        undefined,
+        () => undefined,
+        undefined,
+        undefined,
+        moveProvider,
+      );
+      expect(events).toMatchObject([
+        { kind: "handoff-started", agent: "codex", session, to: "default", child: "codex:successor" },
+      ]);
+      expect(attempts).toEqual(["agy", "codex"]);
+      expect(spentUntil("agy", "default", now)).toBe(resetAt);
+      // The second watcher sees the moved claim and starts no second successor.
+      expect(
+        await failOverLimited(
+          [session],
+          settings,
+          now,
+          dir,
+          route,
+          undefined,
+          () => undefined,
+          undefined,
+          undefined,
+          moveProvider,
+        ),
+      ).toEqual([]);
+      expect(moved).toHaveLength(1);
+    } finally {
+      read.mockRestore();
+    }
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a Claude failover landing on the account transfer chooser is surfaced once to the list and its parent", async () => {
+  const now = Date.now();
+  const parentId = crypto.randomUUID();
+  const parent: Session = {
+    agent: "claude",
+    id: parentId,
+    title: "parent",
+    cwd: root,
+    startedAt: now,
+    account: "default",
+    pid: 555,
+    place: { kind: "kiln", name: `claude-parent-${parentId}` },
+  };
+  const id = crypto.randomUUID();
+  const session: Session = {
+    agent: "claude",
+    id,
+    title: "child",
+    cwd: root,
+    startedAt: now - 2_000,
+    account: "default",
+    limited: { resetsAt: now + 3_600_000, at: now - 1_000 },
+    spawnParent: sessionIdentity(parent),
+    place: { kind: "kiln", name: `claude-${id}` },
+  };
+  const settings: Settings = {
+    ...defaults,
+    accounts: [{ agent: "claude", name: "two", home: join(root, "two") }],
+  };
+  const route = async () => ({ name: "two", env: {} });
+  const move = async () => true;
+  const dir = join(root, `transfer-claims-${id}`);
+  const pane = spyOn(tmux, "paneOutput").mockReturnValue(
+    "This session belongs to another account\nChoose how to continue",
+  );
+  try {
+    const events = await failOverLimited([parent, session], settings, now, dir, route, move, () => session.limited?.at);
+    expect(events.map((event) => event.kind)).toEqual(["account-transfer"]);
+    const notice = failoverNotice(events[0] as (typeof events)[number]);
+    expect(notice).toStartWith("child: ");
+    expect(notice).toContain("open it in kiln and choose");
+    expect(
+      pending().some(
+        (message) =>
+          message.to === sessionIdentity(parent) &&
+          message.body.includes(`claude:${id}`) &&
+          message.body.includes("open it in kiln and choose"),
+      ),
+    ).toBe(true);
+    const calls = pane.mock.calls.length;
+    expect(
+      await failOverLimited([parent, session], settings, now, dir, route, move, () => session.limited?.at),
+    ).toEqual([]);
+    expect(pane.mock.calls.length).toBe(calls);
+
+    // Another watcher, as the list is beside the phone server, shows it too without a second message to the parent.
+    const told = () => pending().filter((message) => message.to === sessionIdentity(parent)).length;
+    const other = (await import(`./account-failover?watcher=${id}`)) as typeof import("./account-failover");
+    const waiting = { ...session, activity: "waiting" as const };
+    const shown = await other.failOverLimited([parent, waiting], settings, now, dir, route, move);
+    expect(shown.map((event) => event.kind)).toEqual(["account-transfer"]);
+    expect(told()).toBe(1);
+
+    // A later move that stops at the chooser again tells the parent again.
+    const later = { resetsAt: now + 7_200_000, at: now + 1_000 };
+    const again = [parent, { ...session, limited: later }];
+    await failOverLimited(again, settings, now + 2_000, dir, route, move, () => later.at);
+    expect(told()).toBe(2);
+  } finally {
+    pane.mockRestore();
+  }
+});
+
+test("a moved Claude session waiting at the chooser is surfaced once while an absent chooser stays a normal move", async () => {
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const session: Session = {
+    agent: "claude",
+    id,
+    title: "moved",
+    cwd: root,
+    startedAt: now - 2_000,
+    account: "default",
+    limited: { resetsAt: now + 3_600_000, at: now - 1_000 },
+    place: { kind: "kiln", name: `claude-${id}` },
+  };
+  const settings: Settings = {
+    ...defaults,
+    accounts: [{ agent: "claude", name: "two", home: join(root, "two") }],
+  };
+  const route = async () => ({ name: "two", env: {} });
+  const move = async () => true;
+  const dir = join(root, `waiting-claims-${id}`);
+  const pane = spyOn(tmux, "paneOutput").mockReturnValue("Claude is ready");
+  try {
+    const first = await failOverLimited([session], settings, now, dir, route, move, () => session.limited?.at);
+    expect(first.map((event) => event.kind)).toEqual(["moved"]);
+    const waiting = { ...session, activity: "waiting" as const };
+    pane.mockReturnValue('Choose an account\n"This session belongs to another account"');
+    const second = await failOverLimited([waiting], settings, now, dir, route, move, () => session.limited?.at);
+    expect(second.map((event) => event.kind)).toEqual(["account-transfer"]);
+    expect(failoverNotice(second[0] as (typeof second)[number])).toContain("open it in kiln and choose");
+    const calls = pane.mock.calls.length;
+    expect(await failOverLimited([waiting], settings, now, dir, route, move, () => session.limited?.at)).toEqual([]);
+    expect(pane.mock.calls.length).toBe(calls);
+  } finally {
+    pane.mockRestore();
   }
 });

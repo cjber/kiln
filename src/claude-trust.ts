@@ -41,17 +41,35 @@ function git(dir: string, ...args: string[]): string | undefined {
   return result.exitCode === 0 ? result.stdout.toString() : undefined;
 }
 
+/** The nearest folder at or above `dir` that holds a `.git` entry, as Claude Code finds a repository. */
+function repositoryRoot(dir: string): string | undefined {
+  for (let at = dir; ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return at;
+    if (dirname(at) === at) return undefined;
+  }
+}
+
 /**
- * The folder whose trust covers `dir`, as Claude Code keys it: the main checkout of its git repository, which a
- * worktree shares, or `dir` itself outside one. Undefined for the home directory and the filesystem root.
+ * The folder whose trust covers `dir`, as Claude Code keys it: the nearest repository root, with a linked worktree
+ * mapped to its main checkout, or `dir` itself outside a repository. Claude Code stops at a folder's own `.git` entry,
+ * so a folder whose incomplete `.git` directory git itself ignores still keys trust there. Undefined for the home
+ * directory and the filesystem root.
  */
 export function claudeTrustKey(dir: string): string | undefined {
   const real = realpathSync(dir);
-  // The first entry `git worktree list` prints is always the main working tree, or the bare repository.
-  const [main, ...details] = git(real, "worktree", "list", "--porcelain")?.split("\n\n")[0]?.split("\n") ?? [];
-  const checkout =
-    main?.startsWith("worktree ") && !details.includes("bare") ? main.slice("worktree ".length) : undefined;
-  const key = checkout ?? git(real, "rev-parse", "--show-toplevel")?.trim() ?? real;
+  const repository = repositoryRoot(real);
+  let key = real;
+  if (repository) {
+    if (statSync(join(repository, ".git")).isDirectory()) key = repository;
+    else {
+      // The first entry `git worktree list` prints is always the main working tree, or the bare repository.
+      const [main, ...details] =
+        git(repository, "worktree", "list", "--porcelain")?.split("\n\n")[0]?.split("\n") ?? [];
+      const checkout =
+        main?.startsWith("worktree ") && !details.includes("bare") ? main.slice("worktree ".length) : undefined;
+      key = checkout ?? git(repository, "rev-parse", "--show-toplevel")?.trim() ?? repository;
+    }
+  }
   // Claude never saves trust for the home directory, and trust for the root would cover every folder on the machine.
   return key === realpathSync(homedir()) || key === "/" ? undefined : key;
 }
@@ -81,17 +99,21 @@ function mtime(path: string): number | undefined {
 /**
  * Run `work` holding the lock Claude Code takes for each write of `path`: proper-lockfile's `<path>.lock` directory,
  * which mkdir creates atomically, owned by whoever set its current mtime. A writer that holds it reads the file fresh,
- * so neither side loses the other's change. `work` is synchronous and far shorter than the stale time, so the lock
+ * so neither side loses the other's change. `work` is far shorter than the stale time, so the lock
  * needs no refresh while kiln holds it; a holder stalled past that time can still have been taken over, so `work`
  * asks `owned` before it commits, and kiln removes the lock only while it is still its own. A stall of the stale time
  * between that check and the next call is still a takeover kiln cannot see: the protocol is advisory, so no holder of
  * it, Claude Code included, can rule that out.
  */
-export async function withConfigLock<T>(path: string, work: (owned: () => boolean) => T): Promise<T> {
+export async function withConfigLock<T>(
+  path: string,
+  work: (owned: () => boolean) => T | Promise<T>,
+  waitMs = lockWaitMs,
+): Promise<T> {
   const lock = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true });
   let held: number | undefined;
-  for (const deadline = Date.now() + lockWaitMs; held === undefined; await sleep(25)) {
+  for (const deadline = Date.now() + waitMs; held === undefined; await sleep(25)) {
     try {
       mkdirSync(lock);
       held = mtime(lock);
@@ -104,7 +126,7 @@ export async function withConfigLock<T>(path: string, work: (owned: () => boolea
   }
   const owned = () => mtime(lock) === held;
   try {
-    return work(owned);
+    return await work(owned);
   } finally {
     if (owned()) rmSync(lock, { recursive: true, force: true });
   }
@@ -162,22 +184,32 @@ function trustUpdate(path: string, key: string) {
 export function writeTrust(path: string, key: string, owned: () => boolean): boolean {
   const update = trustUpdate(path, key);
   if (!update) return false;
-  const { target, config } = update;
+  replaceConfig(update.target, update.config, path, owned);
+  return true;
+}
+
+/** Replace `target` with `config` atomically, keeping its mode, while `owned` still holds the lock of `path`. */
+export function replaceConfig(
+  target: string,
+  config: Readonly<Record<string, unknown>>,
+  path: string,
+  owned: () => boolean,
+): void {
   const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
   mkdirSync(dirname(target), { recursive: true });
   const temporary = `${target}.kiln-${process.pid}-${crypto.randomUUID()}`;
   try {
     writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode });
-    // Another writer took the lock over, so the file read above may be stale: replacing it could lose that change.
+    // Another writer took the lock over, so the config read before may be stale: replacing it could lose that change.
     if (!owned()) throw new Error(`kiln lost ${path}.lock while it wrote, so it left ${path} alone`);
     renameSync(temporary, target);
   } finally {
     rmSync(temporary, { force: true });
   }
-  return true;
 }
 
-function children(): Map<number, number[]> {
+/** Every running process by its parent. */
+export function children(): Map<number, number[]> {
   const tree = new Map<number, number[]>();
   for (const entry of readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;

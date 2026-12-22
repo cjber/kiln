@@ -131,10 +131,11 @@ test("a session whose tmux server died in this boot comes back stopped, unlike o
   // A new server under the old pid is not the one the session ran in.
   const reused = (pid: number) => (pid === server ? 8 : undefined);
   expect(reconcile(saved, [], "boot-1", 10_000_000, serverAlive, reused, () => true).stopped).toHaveLength(1);
-  // A session that quit while its server ran on was closed, as before.
+  // A session that quit while its server ran on was closed, as before, after the shutdown window.
   const closed = reconcile(saved, [], "boot-1", 1_000, serverAlive, serverStart, () => true);
   expect(closed.stopped).toEqual([]);
-  expect(reconcile(closed.saved, [], "boot-1", 200_000, serverAlive, serverStart, () => true).saved).toEqual([]);
+  expect(reconcile(closed.saved, [], "boot-1", 200_000, serverAlive, serverStart, () => true).saved).toHaveLength(1);
+  expect(reconcile(closed.saved, [], "boot-1", 1_000_000, serverAlive, serverStart, () => true).saved).toEqual([]);
   // A child's parent decides whether to run it again.
   const child = saved.map((item) => ({ ...item, parent: "claude:p" }));
   expect(reconcile(child, [], "boot-1", 10_000_000, dead, unknown, () => true).stopped).toEqual([]);
@@ -162,7 +163,7 @@ test("a listing whose pid now belongs to another process leaves a stopped sessio
   expect(reused.saved).toEqual(saved);
 });
 
-test("a session closed during the same boot is dropped once kiln has outlived it", () => {
+test("a session closed during the same boot is dropped once kiln has outlived the shutdown window", () => {
   const { saved } = reconcile([], [running], "boot-1", 0, dead, unknown);
   const gone = reconcile(saved, [], "boot-1", 1_000, dead, unknown);
   expect(gone.stopped).toEqual([]);
@@ -170,8 +171,52 @@ test("a session closed during the same boot is dropped once kiln has outlived it
   // A shutdown that ends kiln inside the wait leaves the record for the next boot.
   expect(reconcile(gone.saved, [], "boot-2", 2_000, dead, unknown).stopped).toHaveLength(1);
   expect(reconcile(gone.saved, [], "boot-1", 60_000, dead, unknown).saved).toHaveLength(1);
-  expect(reconcile(gone.saved, [], "boot-1", 121_000, dead, unknown).saved).toEqual([]);
+  expect(reconcile(gone.saved, [], "boot-1", 121_000, dead, unknown).saved).toHaveLength(1);
+  expect(reconcile(gone.saved, [], "boot-1", 901_000, dead, unknown).saved).toEqual([]);
   expect(reconcile(gone.saved, [running], "boot-1", 60_000, dead, unknown).saved[0]?.goneAt).toBeUndefined();
+});
+
+test("a conversation gone during an orderly shutdown is offered after a reboot within the window (#498)", () => {
+  const { saved } = reconcile([], [running], "boot-1", 0, dead, unknown);
+  const gone = reconcile(saved, [], "boot-1", 1_000, dead, unknown);
+  expect(gone.stopped).toEqual([]);
+  // Five minutes later, while the same boot is still up, the row stays hidden and a reboot offers it as stopped.
+  const fiveMinutes = reconcile(gone.saved, [], "boot-1", 301_000, dead, unknown);
+  expect(fiveMinutes.stopped).toEqual([]);
+  expect(fiveMinutes.saved).toHaveLength(1);
+  expect(reconcile(fiveMinutes.saved, [], "boot-2", 301_001, dead, unknown).stopped).toMatchObject([
+    { id: "a", lifecycle: "stopped", place: { kind: "saved" } },
+  ]);
+  // Twenty minutes into the same boot the row is gone, so the reboot has nothing to offer.
+  const expired = reconcile(gone.saved, [], "boot-1", 1_201_000, dead, unknown);
+  expect(expired.saved).toEqual([]);
+  expect(reconcile(expired.saved, [], "boot-2", 1_201_001, dead, unknown).stopped).toEqual([]);
+  // A session closed through kiln, or a child, only gets the normal 120 s wait.
+  const close = (item: Saved) => item.id === "a";
+  const closed = reconcile(
+    saved,
+    [],
+    "boot-1",
+    1_000,
+    dead,
+    unknown,
+    () => true,
+    undefined,
+    undefined,
+    undefined,
+    close,
+  );
+  expect(
+    reconcile(closed.saved, [], "boot-1", 301_000, dead, unknown, () => true, undefined, undefined, undefined, close)
+      .saved,
+  ).toEqual([]);
+  expect(
+    reconcile(closed.saved, [], "boot-2", 60_000, dead, unknown, () => true, undefined, undefined, undefined, close)
+      .stopped,
+  ).toEqual([]);
+  const child = gone.saved.map((item) => ({ ...item, parent: "claude:p" }));
+  expect(reconcile(child, [], "boot-1", 301_000, dead, unknown).saved).toEqual([]);
+  expect(reconcile(child, [], "boot-2", 301_000, dead, unknown).stopped).toEqual([]);
 });
 
 test("only top-level terminal sessions with a conversation are saved", () => {

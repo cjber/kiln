@@ -3,15 +3,21 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { agyHome, isAgyConversationId, scanProtobuf } from "./agy";
 import { clip, type Item, type Page } from "./conversation";
+import type { LimitHit } from "./muse-limit";
 
 /** CortexStepType values that carry a user message or an assistant reply. */
 const userInputStep = 14;
 const plannerResponseStep = 15;
+const errorMessageStep = 17;
 
 /** CortexStepStatus: pending, running, generating, waiting and queued steps are still being written. */
 const incompleteStatuses = new Set([1, 2, 8, 9, 11]);
-/** CortexStepStatus: only completed, canceled, errored or interrupted steps can carry a visible reply. */
-const visibleStatuses = new Set([3, 6, 7, 12]);
+/**
+ * CortexStepStatus: completed, canceled, errored, interrupted and cleared steps can carry a visible reply.
+ * Status 5 (CLEARED) is user-visible history that agy dropped from model context on compaction; its payload
+ * remains intact, so the reader keeps it.
+ */
+const visibleStatuses = new Set([3, 5, 6, 7, 12]);
 
 const pageLimit = 200;
 /** A call inspects at most this many step rows and payload bytes, whichever comes first. */
@@ -21,6 +27,7 @@ const maxScanBytes = 4 * 1024 * 1024;
 const maxPayloadBytes = 1_000_000;
 
 const stepFields = new Set([1, 5, 19, 20]);
+const limitStepFields = new Set([1, 5, 24]);
 const metadataFields = new Set([1]);
 const timestampFields = new Set([1, 2]);
 const userInputFields = new Set([1, 2]);
@@ -72,6 +79,76 @@ function stepTime(fields: Fields): number | undefined {
   if (nanos < 0n || nanos >= 1_000_000_000n) return undefined;
   const at = Number(seconds) * 1000 + Math.floor(Number(nanos) / 1_000_000);
   return Number.isSafeInteger(at) ? at : undefined;
+}
+
+/** All length-delimited values of one field in `raw`, validating the whole message; undefined when malformed. */
+function messageFields(raw: Uint8Array, wanted: number): Uint8Array[] | undefined {
+  const parts: Uint8Array[] = [];
+  const valid = scanProtobuf(raw, (field, wire, value) => {
+    if (field !== wanted) return true;
+    if (wire !== 2 || !(value instanceof Uint8Array)) return false;
+    parts.push(value);
+    return true;
+  });
+  return valid ? parts : undefined;
+}
+
+function errorDetails(raw: Uint8Array): { code?: bigint; messages: string[] } | undefined {
+  let code: bigint | undefined;
+  const messages: string[] = [];
+  const valid = scanProtobuf(raw, (field, wire, value) => {
+    if (field === 7 && wire === 0 && typeof value === "bigint") code = value;
+    else if (field === 10 && wire === 2 && value instanceof Uint8Array) messages.push(new TextDecoder().decode(value));
+    return true;
+  });
+  return valid ? { code, messages } : undefined;
+}
+
+/** A provider quota refusal inside one ErrorInfo JSON string, when its reset is still in the future. */
+function quotaReset(text: string, now: number): number | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const info = parsed as { reason?: unknown; metadata?: unknown; quotaResetTimeStamp?: unknown };
+  if (info.reason !== "QUOTA_EXHAUSTED") return undefined;
+  const metadata =
+    info.metadata && typeof info.metadata === "object" && !Array.isArray(info.metadata)
+      ? (info.metadata as { quotaResetTimeStamp?: unknown })
+      : undefined;
+  const stamp = metadata?.quotaResetTimeStamp ?? info.quotaResetTimeStamp;
+  if (typeof stamp !== "string") return undefined;
+  const reset = Date.parse(stamp);
+  return Number.isFinite(reset) && reset > now ? reset : undefined;
+}
+
+/**
+ * An Antigravity refusal step carries `CortexStepErrorMessage` in field 24. Its field 3 is the error details: field 7
+ * is the HTTP code and repeated field 10 holds JSON strings, one of which is the provider's `ErrorInfo` with reason
+ * `QUOTA_EXHAUSTED` and `metadata.quotaResetTimeStamp`. Only a 429 with a future reset is an exhausted account.
+ */
+function limitStep(row: StepRow, now: number): LimitHit | undefined {
+  if (!(row.payload instanceof Uint8Array)) return undefined;
+  if (row.step_type !== errorMessageStep || row.status !== 3) return undefined;
+  const fields = readMessage(row.payload, limitStepFields);
+  if (!fields || varintField(fields, 1) !== BigInt(errorMessageStep)) return undefined;
+  const bodyBytes = messageField(fields, 24);
+  if (!bodyBytes) return undefined;
+  const observedAt = stepTime(fields);
+  const bodies = messageFields(bodyBytes, 3);
+  if (!bodies) return undefined;
+  for (const detailsBytes of bodies) {
+    const details = errorDetails(detailsBytes);
+    if (details?.code !== 429n) continue;
+    for (const text of details.messages) {
+      const resetsAt = quotaReset(text, now);
+      if (resetsAt !== undefined) return { resetsAt, ...(observedAt !== undefined ? { observedAt } : {}) };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -161,6 +238,38 @@ function readPage(path: string, start?: number): Page {
     return { items: tail ? items.reverse() : items, cursor: String(next ?? 0), reset: tail };
   } finally {
     db.close();
+  }
+}
+
+/** The newest step row alone decides whether the conversation stopped on a provider quota refusal. */
+function readConversationLimit(path: string, now: number): LimitHit | undefined {
+  const db = new Database(path, { readonly: true });
+  try {
+    const row = db
+      .query<StepRow, [number]>(
+        `SELECT idx, step_type, status, CASE WHEN length(step_payload) <= ? THEN step_payload ELSE NULL END AS payload
+         FROM steps ORDER BY idx DESC LIMIT 1`,
+      )
+      .get(maxPayloadBytes);
+    return row ? limitStep(row, now) : undefined;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * The quota refusal an interactive agy conversation currently ends on, read from the last step of its database
+ * opened read-only. Only a last step that is a 429 `QUOTA_EXHAUSTED` error with a parseable future reset is a
+ * limit; a later user step, another reason, or a throttle without a reset is not.
+ */
+export function agyConversationLimit(id: string, now = Date.now()): LimitHit | undefined {
+  if (!isAgyConversationId(id)) return undefined;
+  const path = join(agyHome(), "conversations", `${id}.db`);
+  if (!existsSync(path)) return undefined;
+  try {
+    return readConversationLimit(path, now);
+  } catch {
+    return undefined;
   }
 }
 

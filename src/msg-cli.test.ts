@@ -259,3 +259,47 @@ test("a local typo does not discover configured remotes", async () => {
     discovery.mockRestore();
   }
 });
+
+test("msg send tells the sender when a waiting Claude session shows its account transfer chooser", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-msg-chooser-"));
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = root;
+  const waiting = {
+    agent: "claude",
+    id: "c1",
+    cwd: "/repo",
+    startedAt: 0,
+    activity: "waiting",
+    place: { kind: "kiln", name: "claude-1" },
+  } as unknown as sessions.Session;
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
+  const shown = spyOn(tmux, "screen").mockReturnValue({
+    text: "This session belongs to another account\nChoose how to continue",
+    width: 80,
+  });
+  const loaded = spyOn(settings, "loadSettings").mockReturnValue({
+    ...settings.defaults,
+    accounts: [],
+    remotes: [],
+  });
+  const discovery = spyOn(sessions, "discovery").mockImplementation(
+    () => async () => ({ sessions: [waiting], missing: [] }) as never,
+  );
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await runMsgCli(["send", "--as", "@tester", "claude:c1", "status?"]);
+    const output = printed.mock.calls.map(([line]) => String(line)).join("\n");
+    expect(output).toContain("claude:c1: queued");
+    expect(output).toContain("This session belongs to another account");
+    expect(output).toContain("open it in kiln and choose");
+  } finally {
+    printed.mockRestore();
+    discovery.mockRestore();
+    loaded.mockRestore();
+    shown.mockRestore();
+    hidden.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
