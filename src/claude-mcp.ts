@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -50,11 +50,11 @@ export async function syncClaudeMcp(
     ...accounts.filter(({ agent }) => agent === "claude").map(({ home }) => join(expandHome(home), ".claude.json")),
   ]);
   mkdirSync(dirname(statePath()), { recursive: true, mode: 0o700 });
-  await withConfigLock(statePath(), () => addMissing(paths), lockWaitMs);
+  await withConfigLock(statePath(), (owned) => addMissing(paths, owned), lockWaitMs);
 }
 
-async function addMissing(paths: ReadonlySet<string>): Promise<void> {
-  const state = readJson(statePath()) ?? {};
+async function addMissing(paths: ReadonlySet<string>, owned: () => boolean): Promise<void> {
+  const state = Object.fromEntries(Object.entries(readJson(statePath()) ?? {}).filter(([path]) => paths.has(path)));
   const homes = [...paths].flatMap((path) => {
     const config = readJson(path);
     if (!config) return [];
@@ -69,7 +69,7 @@ async function addMissing(paths: ReadonlySet<string>): Promise<void> {
       const versions = definitions.get(name) ?? [];
       if (!versions.some((version) => Bun.deepEquals(version, server))) definitions.set(name, [...versions, server]);
     }
-  // A config that cannot be read now may still hold the servers recorded for it.
+  // A config that cannot be read now may still hold the servers recorded for it, defined in its own way.
   const read = new Set(homes.map(({ path }) => path));
   const unread = Object.entries(state).flatMap(([path, names]) => (read.has(path) ? [] : names));
 
@@ -81,7 +81,7 @@ async function addMissing(paths: ReadonlySet<string>): Promise<void> {
     ]);
     const missing: Json = {};
     for (const [name, versions] of definitions)
-      if (!held.has(name) && versions.length === 1) missing[name] = versions[0];
+      if (!held.has(name) && !unread.includes(name) && versions.length === 1) missing[name] = versions[0];
     const names = Object.keys(missing);
     try {
       if (names.length) await withConfigLock(path, (owned) => addServers(path, missing, owned), lockWaitMs);
@@ -93,5 +93,7 @@ async function addMissing(paths: ReadonlySet<string>): Promise<void> {
   }
   const saved = statePath();
   writeFileSync(`${saved}.${process.pid}`, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  renameSync(`${saved}.${process.pid}`, saved);
+  // A launch that stalled past the lock's stale time would replace what a later one recorded.
+  if (owned()) renameSync(`${saved}.${process.pid}`, saved);
+  else rmSync(`${saved}.${process.pid}`);
 }
