@@ -70,6 +70,37 @@ test("an MCP server added on one Claude account reaches the others, and no confi
     await sync();
     expect(held("w")).toEqual(Array(3).fill("one"));
 
+    // A server removed from two accounts stays removed there while the third's config cannot be read for a launch.
+    for (const path of [a, b]) write(path, { x: one, y: one });
+    await sync();
+    const whole = readFileSync(c, "utf8");
+    writeFileSync(c, "{cut");
+    await sync();
+    writeFileSync(c, whole);
+    await sync();
+    expect(held("w")).toEqual([undefined, undefined, "one"]);
+
+    // The same definition with its keys in another order is one definition.
+    write(a, { x: one, y: one, v: { type: "http", url: "one" } });
+    write(b, { x: one, y: one, v: { url: "one", type: "http" } });
+    await sync();
+    expect(held("v")).toEqual(Array(3).fill("one"));
+
+    // A launch that waits for a held config does not lose what another one records meanwhile.
+    write(a, { x: one, y: one, u: one });
+    mkdirSync(`${c}.lock`);
+    const waiting = sync();
+    await Bun.sleep(50);
+    write(a, { x: one, y: one, u: one, t: one });
+    const second = sync().catch(() => {});
+    await Bun.sleep(100);
+    rmdirSync(`${c}.lock`);
+    await Promise.all([waiting, second]);
+    expect(held("t")).toEqual(Array(3).fill("one"));
+    write(b, { x: one });
+    await sync();
+    expect(held("t")).toEqual(["one", undefined, "one"]);
+
     // Only names are recorded, since a server's config can hold a token.
     expect(readFileSync(join(dir, "state", "kiln", "claude-mcp.json"), "utf8")).not.toContain("one");
   } finally {

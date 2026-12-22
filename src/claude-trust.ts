@@ -107,7 +107,7 @@ function mtime(path: string): number | undefined {
  */
 export async function withConfigLock<T>(
   path: string,
-  work: (owned: () => boolean) => T,
+  work: (owned: () => boolean) => T | Promise<T>,
   waitMs = lockWaitMs,
 ): Promise<T> {
   const lock = `${path}.lock`;
@@ -126,7 +126,7 @@ export async function withConfigLock<T>(
   }
   const owned = () => mtime(lock) === held;
   try {
-    return work(owned);
+    return await work(owned);
   } finally {
     if (owned()) rmSync(lock, { recursive: true, force: true });
   }
