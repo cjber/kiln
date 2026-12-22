@@ -204,7 +204,8 @@ export function replaceConfig(
   }
 }
 
-function children(): Map<number, number[]> {
+/** Every running process by its parent. */
+export function children(): Map<number, number[]> {
   const tree = new Map<number, number[]>();
   for (const entry of readdirSync("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
