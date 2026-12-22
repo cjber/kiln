@@ -11,6 +11,7 @@ verbatim.
 
 - **Interactive Claude spawns start without the folder trust question in a folder with its own `.git` entry.** Kiln records trust under the nearest repository root Claude Code finds, so an incomplete `.git` directory that git itself ignores no longer sends the trust entry to the repository above it.
 - **Sign in to an agent's default login.** `kiln login <agent> default` signs in to the login the agent uses on its own, even from a session on another account.
+- **Use your MCP servers on every Claude account.** A server added with `claude mcp add -s user` on one account is added to the others when kiln next starts a Claude session. Editing or removing it changes only that account.
 - **Use your MCP servers on every Claude account.** A server added or removed with `claude mcp add -s user` on one account is added or removed on the others when kiln next starts a Claude session.
 - **Get your sessions back after a slow shutdown.** Kiln offers a conversation again after a restart when it closed up to 15 minutes before the computer went down, up from two minutes.
 
