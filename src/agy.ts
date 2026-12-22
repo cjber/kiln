@@ -85,7 +85,7 @@ const emptySummaryFlags: AgySummaryFlags = {
 };
 
 /** Walk a protobuf wire-format buffer; returns false on any malformed tag, wire type, varint, or truncated field. */
-function scanProtobuf(
+export function scanProtobuf(
   raw: Uint8Array,
   onField?: (field: number, wire: number, value: bigint | Uint8Array) => boolean,
 ): boolean {
@@ -303,14 +303,51 @@ export type AgyCandidate = {
   startedAt: number;
   /** Whether stdin is a terminal; an interactive `agy` without one is a helper, not a session. */
   terminal: boolean;
-  /** The conversation database this process holds open, which names its conversation. */
-  openId?: string;
+  /** Every conversation id this process's open descriptors name; more than one is ambiguous. */
+  openIds?: readonly string[];
 };
+
+/** Agy can hold child databases alongside its own. Only the owning session keeps a presence lock at idle. */
+function openConversationIds(pid: number): string[] {
+  const databases = new Set<string>();
+  const locks = new Set<string>();
+  try {
+    for (const fd of readdirSync(`/proc/${pid}/fd`)) {
+      try {
+        const path = readlinkSync(`/proc/${pid}/fd/${fd}`);
+        const match =
+          /\/antigravity-cli\/(?:conversations\/([0-9a-f-]{36})\.db(?:-wal|-shm)?|presence\/([0-9a-f-]{36})\.lock)$/i.exec(
+            path,
+          );
+        if (match?.[1] && isAgyConversationId(match[1])) databases.add(match[1]);
+        if (match?.[2] && isAgyConversationId(match[2])) locks.add(match[2]);
+      } catch {
+        // File descriptors can close during discovery.
+      }
+    }
+  } catch {
+    // The process may have exited.
+  }
+  return [...(locks.size ? locks : databases)];
+}
+
+/**
+ * The conversation id an agy invocation's process descriptors agree on: its open database or presence lock and an
+ * explicit `--conversation` must name the same one, and multiple owners leave it ambiguous.
+ */
+function resolveAgyId(args: readonly string[], openIds: readonly string[]): string | undefined {
+  if (openIds.length > 1) return undefined;
+  const openId = openIds[0];
+  const invocation = classifyAgy(args);
+  const argvId = invocation.kind === "interactive" ? invocation.conversationId : undefined;
+  if (openId && argvId && openId !== argvId) return undefined;
+  return openId ?? argvId;
+}
 
 /**
  * Session rows from `agy` process candidates. A headless `-p` run is working while its process runs and leaves when it
- * exits, like `codex exec`. An interactive session reports its status through its summary row; one with no first prompt
- * yet has no conversation, so it is named by its process until it has.
+ * exits, like `codex exec`. An interactive session reports its status through its summary row, which may be temporarily
+ * unavailable even when the process still holds its conversation open.
  */
 export function buildAgyProcesses(
   candidates: readonly AgyCandidate[],
@@ -320,7 +357,7 @@ export function buildAgyProcesses(
     const invocation = classifyAgy(candidate.args);
     if (invocation.kind === "other") return [];
     if (invocation.kind === "interactive" && !candidate.terminal) return [];
-    const id = candidate.openId ?? (invocation.kind === "interactive" ? invocation.conversationId : undefined);
+    const id = resolveAgyId(candidate.args, candidate.openIds ?? []);
     const summary = id ? summaries.get(id) : undefined;
     const base = {
       pid: candidate.pid,
@@ -357,28 +394,9 @@ function hasTerminal(pid: number): boolean {
   }
 }
 
-/** The conversation id in the path of the database a process holds open: the process's own conversation. */
-function openConversationId(pid: number): string | undefined {
-  try {
-    for (const fd of readdirSync(`/proc/${pid}/fd`)) {
-      try {
-        const match = /\/antigravity-cli\/conversations\/([0-9a-f-]{36})\.db(?:-wal|-shm)?$/i.exec(
-          readlinkSync(`/proc/${pid}/fd/${fd}`),
-        );
-        if (match?.[1] && isAgyConversationId(match[1])) return match[1];
-      } catch {
-        // File descriptors can close during discovery.
-      }
-    }
-  } catch {
-    // The process may have exited.
-  }
-  return undefined;
-}
-
 /** The conversation a running `agy` holds open, for a spawn that cannot choose its id. */
 export function agyConversationId(pid: number): string | undefined {
-  return openConversationId(pid);
+  return resolveAgyId(processArgs(pid) ?? [], openConversationIds(pid));
 }
 
 /** Process ids named exactly `agy`, from `pgrep`. */
@@ -404,11 +422,18 @@ export async function agyProcesses(): Promise<AgyProcess[]> {
     }
     const startedAt = processStartedAt(pid);
     if (startedAt === undefined) continue;
-    candidates.push({ pid, args, cwd, startedAt, terminal: hasTerminal(pid), openId: openConversationId(pid) });
+    candidates.push({
+      pid,
+      args,
+      cwd,
+      startedAt,
+      terminal: hasTerminal(pid),
+      openIds: openConversationIds(pid),
+    });
   }
   if (!candidates.length) return [];
   const ids = candidates.flatMap((candidate) => {
-    const id = candidate.openId ?? (classifyAgy(candidate.args) as { conversationId?: string }).conversationId;
+    const id = resolveAgyId(candidate.args, candidate.openIds ?? []);
     return id ? [id] : [];
   });
   return buildAgyProcesses(candidates, readAgySummaries(ids));

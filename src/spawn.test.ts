@@ -55,13 +55,25 @@ import { killServer } from "./tmux-server";
 // A private tmux server, so these tests never touch the real sessions.
 Bun.env.KILN_TMUX_SERVER = `kiln-spawn-${process.pid}`;
 const paneDir = mkdtempSync(join(tmpdir(), "kiln-spawn-pane-"));
+// Exit hooks and watchers run outside this process, where the Bun.which mock and askClaude spies do not apply.
+// A stub login check keeps a fixture exit from looking like an expired Claude login and starting a live provider.
+const authBin = join(paneDir, "bin");
+mkdirSync(authBin, { recursive: true });
+writeFileSync(join(authBin, "claude"), "#!/bin/sh\nprintf %s '{\"loggedIn\":true}'\n", { mode: 0o755 });
+for (const agent of sessions.agents) {
+  if (agent !== "claude") writeFileSync(join(authBin, agent), "#!/bin/sh\nexit 127\n", { mode: 0o755 });
+}
+const realPath = Bun.env.PATH;
+Bun.env.PATH = `${authBin}:${realPath ?? ""}`;
 const realWhich = Bun.which;
 // Never let a fallback in these tests resolve a real provider binary and start live work outside the fixture.
 const testWhich = spyOn(Bun, "which").mockImplementation((command, options) =>
-  ["claude", "codex", "opencode", "pi", "muse", "agy"].includes(command) ? null : realWhich(command, options),
+  sessions.agents.some((agent) => agent === command) ? null : realWhich(command, options),
 );
 afterAll(() => {
   testWhich.mockRestore();
+  if (realPath === undefined) delete Bun.env.PATH;
+  else Bun.env.PATH = realPath;
   killServer(`kiln-spawn-${process.pid}`);
   rmSync(paneDir, { recursive: true, force: true });
 });

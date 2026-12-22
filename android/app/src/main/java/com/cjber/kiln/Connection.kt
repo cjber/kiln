@@ -10,6 +10,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONArray
 import org.json.JSONObject
 
 class Connection(
@@ -176,6 +177,30 @@ class Connection(
                 body?.let { runCatching { parseSent(it) }.getOrDefault("Invalid response") }
                     ?: problem
             )
+        }
+
+    fun orchestrator(host: Host, done: (OrchestratorFeed?, String) -> Unit) =
+        call(host, "GET", "/v1/orchestrator", null) { body, problem ->
+            val feed = body?.let { runCatching { parseOrchestratorFeed(it) }.getOrNull() }
+            done(
+                feed,
+                if (body != null && feed == null) "Invalid orchestrator response" else problem,
+            )
+        }
+
+    fun sendOrchestrator(
+        host: Host,
+        text: String,
+        blockerIds: List<String>,
+        done: (String) -> Unit,
+    ) =
+        call(
+            host,
+            "POST",
+            "/v1/orchestrator/messages",
+            JSONObject().put("text", text).put("blockerIds", JSONArray(blockerIds)),
+        ) { _, problem ->
+            done(problem)
         }
 
     fun connect(

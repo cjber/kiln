@@ -17,6 +17,7 @@ export const color = {
   yellow: "#e5c46b",
   red: "#c75a5a",
   green: "#6a9955",
+  ready: "#7be3a8",
   purple: "#9d7cd8",
 } as const;
 
@@ -55,9 +56,11 @@ export function padToWidth(value: string, width: number): string {
 /** Open a file in the user's editor on the terminal the TUI has given up; returns the editor's exit code. */
 export function openInEditor(path: string): number {
   const editor = process.env.VISUAL || process.env.EDITOR || "vi";
-  return Bun.spawnSync(["sh", "-c", `${editor} "$1"`, "sh", path], {
+  const result = Bun.spawnSync(["sh", "-c", `${editor} "$1"`, "sh", path], {
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
-  }).exitCode;
+  });
+  if (result.exitCode === null) throw new Error(`editor terminated by signal ${result.signalCode ?? "unknown"}`);
+  return result.exitCode;
 }

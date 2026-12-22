@@ -9,6 +9,35 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.46.4] - 2026-12-21
+
+- **Close a session from Needs you.** Press `Tab` in the terminal orchestrator, select a row, press `x` and confirm with `y`. Kiln checks the session again before closing it.
+- **Keep archived Codex children out of the list.** Kiln checks subagent archives and tells you when an OpenCode process is still running after an archive request.
+
+## [0.46.3] - 2026-12-21
+
+- **Focus on your sessions.** The terminal orchestrator hides managed workers from its lists and counts unless they need your input. Independent forks stay visible.
+
+## [0.46.2] - 2026-12-21
+
+- **See when the orchestrator is working.** The cursor blinks while you type and moves with every space. The input area shows when a message is sending, queued or blocked. Codex uses its shared daemon so the orchestrator can receive messages.
+- **Keep forks with their parent sessions.** Kiln uses the source session recorded by each provider to group forks under their live parent.
+
+## [0.46.1] - 2026-12-21
+
+- **See which sessions need you.** The terminal and Android highlight ready sessions in bright green and list them under `needs you`. The orchestrator connects to Codex daemon threads, keeps chat visible when startup stalls, and shows workspace prompts that need your attention.
+
+## [0.46.0] - 2026-12-21
+
+- **Single orchestrator view on terminal and Android.** Run `kiln orchestrator` (or press `O` in the session list, or open the Orchestrator tab on Android) to see what needs you, what is active and what finished in a calm vertical split above one persistent `auto`-routed orchestrator chat that relays decisions, starts new sessions and closes finished ones. Use `h`/`l` or `Tab` to switch panels and `v` to toggle side-by-side layout.
+
+## [0.45.0] - 2026-12-21
+
+- **Keep the selection visible.** Narrow terminals show the chosen agent. Clearing a filter keeps the selected child in view, and the Space hint follows the row’s expanded state.
+- **Read Muse and Antigravity conversations on the phone.** The phone, browser and `kiln msg view` show prompts and replies from both providers.
+- **Idle Antigravity sessions keep their status.** Kiln follows the session's presence lock when its database closes or it opens a child conversation.
+- **Codex handoffs keep their acknowledgment.** When discovery sees the new thread before its launch record arrives, Kiln combines the two records and keeps the parent and receipt.
+- **Codex can acknowledge a handoff from a clean shell.** The command in the brief sends the outstanding work and next action through the current run’s outbox, even when the shell drops inherited variables.
 - **No overlap notice between a session and the agent it started.** A coordinator that hands files to an OpenCode arm, or any agent it spawned, is no longer warned that the arm is editing them.
 - **The phone says when a Claude session cannot take its reply as approval.** A message to a Claude session kiln did not start reaches it as another agent's, so Claude declines to treat "yes" as approval. The app now says so after sending, and suggests resuming the session through kiln.
 - **`kiln msg spawn` warns a headless Codex parent.** A `codex exec` run reads only its brief, so a child it spawns cannot send it a reply; the spawn now says so and suggests a shared file.

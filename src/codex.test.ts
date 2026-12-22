@@ -31,6 +31,7 @@ let requests: { id?: number; method: string; params?: Record<string, unknown> }[
 let archived: Set<string>;
 let archivePages: number;
 let emptyThread: { name: string | null; preview: string; status: { type: string; activeFlags?: string[] } } | undefined;
+let forkedThread: { id: string; parentThreadId: string | null; forkedFromId: string | null } | undefined;
 let remoteState: { status: string; environmentId?: string | null };
 const ownedSession = {
   agent: "codex" as const,
@@ -61,6 +62,7 @@ beforeEach(() => {
   holdInitialization = false;
   requests = [];
   emptyThread = undefined;
+  forkedThread = undefined;
   remoteState = { status: "connected", environmentId: "env_example" };
   server = Bun.serve({
     unix: join(control, "app-server-control.sock"),
@@ -79,21 +81,32 @@ beforeEach(() => {
             result = remoteState;
             break;
           case "thread/loaded/list":
-            result = { data: ["active", "already-archived", ...(emptyThread ? ["empty"] : [])] };
+            result = {
+              data: [
+                "active",
+                "already-archived",
+                ...(emptyThread ? ["empty"] : []),
+                ...(forkedThread ? [forkedThread.id] : []),
+              ],
+            };
             break;
-          case "thread/list":
+          case "thread/list": {
+            const visible = [...archived]
+              .filter((id) => id !== "active" || request.params.sourceKinds.includes("subAgentThreadSpawn"))
+              .map((id) => ({ id }));
             expect(request.params.archived).toBe(true);
             if (archivePages) {
               const page = Number(request.params.cursor ?? 0);
               result = {
-                data: page === archivePages - 1 ? [...archived].map((id) => ({ id })) : [],
+                data: page === archivePages - 1 ? visible : [],
                 nextCursor: page === archivePages - 1 ? null : String(page + 1),
               };
             } else
               result = request.params.cursor
-                ? { data: [...archived].map((id) => ({ id })), nextCursor: null }
+                ? { data: visible, nextCursor: null }
                 : { data: [], nextCursor: "second-page" };
             break;
+          }
           case "turn/steer":
             if (holdSteer) return;
             if (rejectSteer) {
@@ -116,7 +129,14 @@ beforeEach(() => {
                 preview: "First prompt",
                 cwd: "/repo",
                 createdAt: 1,
-                parentThreadId: request.params.threadId === "active" ? "parent" : null,
+                parentThreadId:
+                  request.params.threadId === "active"
+                    ? "parent"
+                    : forkedThread && forkedThread.id === request.params.threadId
+                      ? forkedThread.parentThreadId
+                      : null,
+                forkedFromId:
+                  forkedThread && forkedThread.id === request.params.threadId ? forkedThread.forkedFromId : null,
                 status: messagingStatus ?? { type: request.params.threadId === "local" ? "notLoaded" : "idle" },
                 ...(request.params.threadId === "empty" ? emptyThread : {}),
               },
@@ -316,8 +336,10 @@ describe("Codex archive", () => {
     expect(listed()).toBe(25);
   });
 
-  test("archiving retains history and hides a thread on the next discovery", async () => {
+  test("archiving a loaded subagent keeps its history and hides it across refreshes", async () => {
+    expect((await codexThreads())[0]?.parentThreadId).toBe("parent");
     await archiveCodexThread("active");
+    expect(await codexThreads()).toEqual([]);
     expect(await codexThreads()).toEqual([]);
     expect(requests.filter((request) => request.method === "thread/archive").map((request) => request.params)).toEqual([
       { threadId: "active" },
@@ -337,6 +359,24 @@ describe("Codex archive", () => {
     const threads = await codexThreads();
     expect(threads.map((thread) => thread.id)).toEqual(["active"]);
     expect(threads[0]?.parentThreadId).toBe("parent");
+  });
+});
+
+test("daemon forks report their source while subagent parent metadata stays explicit", async () => {
+  forkedThread = { id: "forked", parentThreadId: null, forkedFromId: "source" };
+  const forkRows = await codexThreads();
+  expect(forkRows.map((row) => row.id)).toEqual(["active", "forked"]);
+  expect(forkRows.find((row) => row.id === "forked")).toMatchObject({
+    parentThreadId: undefined,
+    forkedFromId: "source",
+  });
+  expect(forkRows.find((row) => row.id === "active")).toMatchObject({
+    parentThreadId: "parent",
+  });
+  forkedThread = { id: "forked", parentThreadId: "spawn-parent", forkedFromId: "source" };
+  const spawnedRows = await codexThreads();
+  expect(spawnedRows.find((row) => row.id === "forked")).toMatchObject({
+    parentThreadId: "spawn-parent",
   });
 });
 

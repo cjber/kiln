@@ -12,6 +12,7 @@ export type CodexThread = {
   updatedAt?: number;
   activity?: Activity;
   title?: string;
+  forkedFromId?: string;
   parentThreadId?: string;
 };
 
@@ -27,6 +28,7 @@ type Thread = {
   createdAt: number;
   updatedAt: number;
   parentThreadId: string | null;
+  forkedFromId?: string | null;
   status: ThreadStatus;
 };
 
@@ -131,7 +133,19 @@ function archivedPage(call: Call, cursor: string | null) {
   return call<{ data: { id: string }[]; nextCursor: string | null }>("thread/list", {
     archived: true,
     useStateDbOnly: true,
-    sourceKinds: ["cli", "vscode", "exec", "appServer", "unknown"],
+    // Omitting the filter defaults to interactive sources, but loaded threads also include subagents.
+    sourceKinds: [
+      "cli",
+      "vscode",
+      "exec",
+      "appServer",
+      "subAgent",
+      "subAgentReview",
+      "subAgentCompact",
+      "subAgentThreadSpawn",
+      "subAgentOther",
+      "unknown",
+    ],
     limit: 100,
     cursor,
   });
@@ -168,7 +182,7 @@ async function archivedThreads(socket: string, call: Call): Promise<Set<string>>
   return new Set([...scan.known, ...scan.scanning]);
 }
 
-/** The daemon's loaded top-level threads; without a running daemon there are none. */
+/** The daemon's loaded threads; without a running daemon there are none. */
 export async function codexThreads(localIds: readonly string[] = []): Promise<CodexThread[]> {
   const socket = controlSocket();
   if (!existsSync(socket)) return [];
@@ -205,6 +219,7 @@ export async function codexThreads(localIds: readonly string[] = []): Promise<Co
       {
         id: thread.id,
         parentThreadId: thread.parentThreadId ?? undefined,
+        forkedFromId: thread.forkedFromId ?? undefined,
         cwd: thread.cwd,
         createdAt: thread.createdAt * 1000,
         updatedAt: thread.updatedAt * 1000,

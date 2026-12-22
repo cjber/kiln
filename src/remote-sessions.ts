@@ -22,6 +22,7 @@ type Row = Pick<
   | "id"
   | "title"
   | "agent"
+  | "forkedFromId"
   | "cwd"
   | "workdir"
   | "startedAt"
@@ -46,6 +47,7 @@ export async function localSessionRows(): Promise<Row[]> {
       terminal: row.place.kind === "kiln" ? row.place.name : undefined,
       repository: sessionRepository(row),
       id: row.id,
+      forkedFromId: row.forkedFromId,
       title: row.title,
       agent: row.agent,
       cwd: row.cwd,
@@ -93,6 +95,7 @@ function decodeRows(text: string, device: Remote): Session[] {
       },
       spawnParent:
         typeof row.parent === "string" && isFullName(row.parent) ? remoteIdentity(device.name, row.parent) : undefined,
+      forkedFromId: typeof row.forkedFromId === "string" ? row.forkedFromId : undefined,
       id: typeof row.id === "string" ? row.id : undefined,
       title: typeof row.title === "string" ? row.title : undefined,
       agent: row.agent,

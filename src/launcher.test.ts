@@ -157,6 +157,10 @@ test("an OpenCode thread is archived, and resuming passes its id through any wra
     expect(await closeSession(session)).toBe(true);
     const calls = spawn.mock.calls.map(([command]) => (command as unknown as string[]).slice(0, 3).join(" "));
     expect(calls).toEqual(["opencode api session.interrupt", "opencode api session.update"]);
+    // A private run can outlive the shared service's successful archive.
+    const child = { ...session, pid: process.pid, parentSessionId: "parent" };
+    expect(await closeSession(child)).toContain("still running");
+    expect(await closeSession({ ...child, processStart: -1 })).toBe(true);
   } finally {
     spawn.mockRestore();
   }
@@ -477,6 +481,31 @@ test("an agy resume names its conversation with --conversation", () => {
   const id = "01a1ee06-1787-71c3-b858-29eb0cd46d25";
   expect(agentCommand("agy", defaults, id)).toEqual(["agy", "--conversation", id]);
   expect(agentCommand("agy", defaults, id, "go")).toEqual(["agy", "--conversation", id, "--prompt-interactive=go"]);
+});
+
+test("trustCwd passes session-scoped trustedWorkspaces to agy without overriding explicit --settings", () => {
+  const dir = "/home/test/.local/state/kiln/orchestrator";
+  expect(agentCommand("agy", defaults, undefined, "ready", false, dir)).toEqual([
+    "agy",
+    "--settings",
+    JSON.stringify({ trustedWorkspaces: [dir] }),
+    "--prompt-interactive=ready",
+  ]);
+  const id = "01a1ee06-1787-71c3-b858-29eb0cd46d25";
+  expect(agentCommand("agy", defaults, id, undefined, false, dir)).toEqual([
+    "agy",
+    "--settings",
+    JSON.stringify({ trustedWorkspaces: [dir] }),
+    "--conversation",
+    id,
+  ]);
+  const custom = { ...defaults, agents: { ...defaults.agents, agy: ["agy", "--settings", "/tmp/s.json"] } };
+  expect(agentCommand("agy", custom, undefined, "ready", false, dir)).toEqual([
+    "agy",
+    "--settings",
+    "/tmp/s.json",
+    "--prompt-interactive=ready",
+  ]);
 });
 
 test("a muse resume follows the muse word, after any wrapper, and takes no prompt", () => {

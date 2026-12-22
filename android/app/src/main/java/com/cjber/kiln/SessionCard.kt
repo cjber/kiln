@@ -4,15 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
@@ -87,26 +86,55 @@ fun SessionCard(
             maxLines = 1,
             modifier = Modifier.width(84.dp),
         )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val highlighted = row.activity == Activity.IDLE || row.activity == Activity.WAITING
             Text(
                 (if (item.depth > 0) "↳ " else "") + row.title,
                 color = status,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(color = status)) {
-                        append(activityName(row.activity).lowercase())
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val badgeBg =
+                    when (row.activity) {
+                        Activity.IDLE -> Tui.readyBg
+                        Activity.WAITING -> Tui.yellowBg
+                        else -> null
                     }
-                    if (place.isNotBlank()) append("  $place")
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = Tui.comment,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                if (badgeBg != null) {
+                    Text(
+                        "● ${activityName(row.activity).lowercase()}",
+                        color = status,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        modifier =
+                            Modifier.background(badgeBg, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                } else {
+                    Text(
+                        activityName(row.activity).lowercase(),
+                        color = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
+                if (place.isNotBlank()) {
+                    Text(
+                        place,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Tui.comment,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         if (item.children > 0)
             Text(

@@ -8,6 +8,8 @@ import { closeSession, createSession, type Outcome, openSession, sessionAction }
 import { post } from "./mailbox";
 import { flushInBackground, reachable, route, terminal } from "./messages";
 import { nativeNotifications } from "./notifications";
+import { createOrchestrator, type OrchestratorController } from "./orchestrator";
+import { createOrchestratorView } from "./orchestrator-view";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
 import type { AgentChoice } from "./routing";
 import { type DetailPart, newestFirst, sessionDetail } from "./session-detail";
@@ -23,12 +25,22 @@ import {
   visibleSessions,
 } from "./session-list";
 import { sessionSorts } from "./session-sort";
-import { agentName, agents, discovery, keepLast, type Session, sessionDirectory, sessionIdentity } from "./sessions";
+import {
+  agentName,
+  agents,
+  discovery,
+  keepLast,
+  listSessions,
+  type Session,
+  sessionDirectory,
+  sessionIdentity,
+  treeParents,
+} from "./sessions";
 import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
 import { reapUnclaimed } from "./spawn";
 import { attach } from "./tmux";
-import { color, displayWidth, isTyped, openInEditor, shifted, tilde, typed, untilde } from "./tui";
+import { color, displayWidth, isTyped, openInEditor, padToWidth, shifted, tilde, typed, untilde } from "./tui";
 import { changedFiles, checkout } from "./workdir";
 import { rankedDirectories, suggestedDirectories } from "./zoxide";
 
@@ -78,7 +90,7 @@ function pullRequestLine(pr: PullRequest): string {
 const toneColor: Record<Tone, Color> = {
   active: color.fgDim,
   attention: color.yellow,
-  ready: color.tealBright,
+  ready: color.ready,
   done: color.green,
   muted: color.comment,
 };
@@ -168,6 +180,10 @@ type AppProps = {
   prs?: ReturnType<typeof pullRequests>;
   /** Plan usage for the footer; tests and screenshots give fixed numbers instead of reading the machine's. */
   loadQuota?: (accounts: Account[], agyCommand: readonly string[]) => Promise<QuotaAccount[]>;
+  /** Start directly in the single-orchestrator view (`kiln orchestrator`) instead of the session list. */
+  initialView?: "list" | "orchestrator";
+  /** Injected orchestrator controller; tests and screenshots supply a fake so no real agent starts. */
+  orchestrator?: OrchestratorController;
 };
 
 export function createApp({
@@ -178,6 +194,8 @@ export function createApp({
   initialNotice = "",
   prs: givenPrs,
   loadQuota = (accounts, agyCommand) => readQuota(Date.now(), accounts, agyCommand),
+  initialView = "list",
+  orchestrator: givenOrchestrator,
 }: AppProps) {
   let sessions: Session[] = [];
   let selection: Selection = { index: 0 };
@@ -194,6 +212,10 @@ export function createApp({
   let settings = initialSettings;
   let skills: ReturnType<typeof createSkillsView> | undefined;
   let reviewing: { session: Session; view: ReturnType<typeof createEditsView> } | undefined;
+  let orchestrating: ReturnType<typeof createOrchestratorView> | undefined;
+  let orchestratorController: OrchestratorController | undefined = givenOrchestrator;
+  let discovered = false;
+  let orchestratorEnsured = false;
   let invalidate = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;
   let clock: ReturnType<typeof setInterval> | undefined;
@@ -322,6 +344,14 @@ export function createApp({
     }
     // Re-anchor the cursor so it rests beside its session if that session later goes away.
     selection = resolveSelection(visible(), selection);
+    discovered = true;
+    if (orchestratorController) {
+      orchestratorController.sync(found.sessions);
+      if (orchestrating && !orchestratorEnsured && (!loadSessions || givenOrchestrator)) {
+        orchestratorEnsured = true;
+        runAction(orchestratorController.ensure(found.sessions));
+      }
+    }
     invalidate();
   }
 
@@ -346,8 +376,52 @@ export function createApp({
     return run;
   }
 
+  function openOrchestrator(standalone = false) {
+    orchestratorController ??= createOrchestrator({
+      settings: () => settings,
+      onChange: () => invalidate(),
+    });
+    const controller = orchestratorController;
+    orchestrating = createOrchestratorView({
+      orchestrator: controller,
+      getSessions: () => sessions,
+      getPulls: () => pulls,
+      getQuota: () => quota,
+      getNow: () => Date.now(),
+      getProblem: () => problem,
+      getNotice: () => notice,
+      clearNotice: () => {
+        notice = "";
+      },
+      standalone,
+      onBack: () => {
+        if (standalone) onQuit();
+        else orchestrating = undefined;
+      },
+      onQuit,
+      onAttach: (session) => runAction(openSession(session, settings).then(follow)),
+      loadBeforeClose:
+        loadSessions ??
+        ((session) =>
+          listSessions(
+            { ...settings, remotes: session.remote ? [session.remote.device] : [] },
+            false,
+            session.agent === "claude",
+          )),
+      onClose: close,
+      onAttachPane: (pane) => runAction(handOver(pane)),
+      onRefresh: () => runAction(refresh()),
+      redraw: () => invalidate(),
+    });
+    if (discovered && !orchestratorEnsured && (!loadSessions || givenOrchestrator)) {
+      orchestratorEnsured = true;
+      runAction(controller.ensure(sessions));
+    }
+  }
+
   function start(redraw: () => void) {
     invalidate = redraw;
+    if (initialView === "orchestrator") openOrchestrator(true);
     runAction(refresh());
     timer = setInterval(() => {
       if (reviewing) {
@@ -359,10 +433,13 @@ export function createApp({
       }
       if (!refreshRun) runAction(refresh());
     }, refreshMs);
+    let halfSecond = false;
     clock = setInterval(() => {
+      halfSecond = !halfSecond;
+      if (!orchestrating && halfSecond) return;
       now = Date.now();
       invalidate();
-    }, 1_000);
+    }, 500);
   }
 
   function stop() {
@@ -440,6 +517,7 @@ export function createApp({
   }
 
   function keys(key: Key): boolean {
+    if (orchestrating) return orchestrating.keys(key);
     if (reviewing) return reviewing.view.keys(key);
     if (!isTyped(key)) return false;
     if (skills) return skills.keys(key);
@@ -463,13 +541,27 @@ export function createApp({
       selection = selectionAt(list, at + delta);
     };
 
+    const shortenFilter = (nextFilter: string) => {
+      if (filter.trim() && !nextFilter.trim() && current) {
+        selection = selectionAt(list, at);
+        // Filtering reveals descendants even when their ancestors are collapsed.
+        const parents = treeParents(sessions);
+        const next = new Set(expanded);
+        for (let parent = parents.get(current); parent; parent = parents.get(parent)) {
+          next.add(sessionIdentity(parent));
+        }
+        expanded = next;
+      }
+      filter = nextFilter;
+    };
+
     switch (mode) {
       case "filter": {
         if (name === "escape") {
-          filter = "";
+          shortenFilter("");
           mode = "normal";
         } else if (name === "enter") mode = "normal";
-        else if (name === "backspace") filter = filter.slice(0, -1);
+        else if (name === "backspace") shortenFilter(filter.slice(0, -1));
         else {
           const input = typed(key);
           if (input) {
@@ -506,7 +598,7 @@ export function createApp({
     }
     switch (name) {
       case "escape":
-        filter = "";
+        shortenFilter("");
         break;
       case "q":
         onQuit();
@@ -526,7 +618,8 @@ export function createApp({
         mode = "filter";
         break;
       case "o":
-        order = sessionSorts[(sessionSorts.indexOf(order) + 1) % sessionSorts.length] ?? order;
+        if (shifted(key)) openOrchestrator(false);
+        else order = sessionSorts[(sessionSorts.indexOf(order) + 1) % sessionSorts.length] ?? order;
         break;
       case "space":
       case "tab":
@@ -626,6 +719,7 @@ export function createApp({
   }
 
   function view(frame: Frame) {
+    if (orchestrating) return orchestrating.view(frame);
     if (skills) return skills.view(frame);
     if (reviewing) return reviewing.view.view(frame);
     drawList(frame);
@@ -644,7 +738,6 @@ export function createApp({
     const shown = viewport(rows, Math.max(0, selectedRow), pageSize);
     // Drop the updated and status columns before the title on narrow terminals, so the columns never collide.
     const showUpdated = width >= 48;
-    const showStatus = width >= 30;
     // The pull request column only appears once something has one, and only where the title keeps its room.
     const showPr = width >= 72 && pulls.size > 0;
     // The account column appears once a session runs on a named account, where the title keeps its room.
@@ -654,10 +747,11 @@ export function createApp({
     );
     const anyAccount = sessions.some((session) => session.account !== undefined);
     const showAccount = width >= 60 && anyAccount;
-    const titleWidth = Math.max(
-      1,
-      width - 38 + (showUpdated ? 0 : 8) + (showStatus ? 0 : 12) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0),
-    );
+    const statusWidth = 14;
+    const titleWithStatus =
+      width - 26 - statusWidth + (showUpdated ? 0 : 8) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0);
+    const showStatus = titleWithStatus + 2 > "task".length;
+    const titleWidth = Math.max(1, titleWithStatus + (showStatus ? 0 : statusWidth));
     const currentPr = current && pulls.get(sessionIdentity(current));
     const needsInput = sessions.filter((session) => session.activity === "waiting").length;
     const header = headerLine(width - 2, sessions.length, order, needsInput, filter);
@@ -701,8 +795,10 @@ export function createApp({
     }
 
     if (visible.length) {
+      const prefix = `  ${"harness".padEnd(9)}${showAccount ? "account".padEnd(accountWidth) : ""}`;
+      const task = prefix.length + "task".length <= area.columns ? "task" : "";
       write(
-        `  ${"harness".padEnd(9)}${showAccount ? "account".padEnd(accountWidth) : ""}${"task".padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(12) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
+        `${prefix}${task.padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(statusWidth) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
         color.comment,
       );
       nextLine();
@@ -730,15 +826,17 @@ export function createApp({
         const fitted = fit(title, titleRoom, "end");
         const padding = " ".repeat(Math.max(0, titleWidth - displayWidth(fitted) - displayWidth(count)));
         const status = sessionStatus(session);
+        const emphasized = status.tone === "ready" || status.tone === "attention";
+        const statusText = emphasized ? `● ${status.label}` : status.label;
 
         write(active ? (open ? "⌄ " : "› ") : "  ", active ? color.peach : color.comment, bg);
         write(agentName(session.agent).padEnd(9), agentColor[session.agent], bg);
         if (showAccount)
           write(fit(session.account ?? "", accountWidth - 1, "end").padEnd(accountWidth), color.fgDim, bg);
-        write(fitted, toneColor[status.tone], bg);
+        write(fitted, toneColor[status.tone], bg, emphasized);
         write(count, color.comment, bg);
         write(`${padding}  `, toneColor[status.tone], bg);
-        if (showStatus) write(status.label.padEnd(12), toneColor[status.tone], bg);
+        if (showStatus) write(padToWidth(statusText, statusWidth), toneColor[status.tone], bg, emphasized);
         if (showPr) {
           const list = pulls.get(row.key);
           const pr = list?.length ? newestFirst(list)[0] : undefined;
@@ -768,10 +866,15 @@ export function createApp({
     y = height - footer.length - (current ? 2 : 1) - (mode === "agent" ? 1 : 0);
     x = area.x;
     if (mode === "agent") {
-      write("new ", color.fgDim);
-      for (const [index, agent] of startChoices(settings).entries()) {
+      const choices = startChoices(settings);
+      const names = choices.map((agent) => (agent === "auto" ? "Auto" : agentName(agent)));
+      const compact = names.reduce((total, name) => total + displayWidth(name) + 3, 4) > width - 2;
+      if (!compact || 10 + displayWidth(names[agentIndex] ?? "") <= width - 2) write("new ", color.fgDim);
+      if (compact) write("‹ ", color.comment);
+      for (const [index, agent] of choices.entries()) {
         const selected = index === agentIndex;
-        const name = agent === "auto" ? "Auto" : agentName(agent);
+        if (compact && !selected) continue;
+        const name = names[index];
         write(
           selected ? `[${name}] ` : ` ${name}  `,
           selected ? (agent === "auto" ? color.tealBright : agentColor[agent]) : color.comment,
@@ -779,6 +882,7 @@ export function createApp({
           selected,
         );
       }
+      if (compact) write("›", color.comment);
       nextLine();
     }
     for (const line of footer) {
@@ -801,7 +905,7 @@ export function createApp({
         ? hints(mode, pendingSession, width - 2, filter)
         : notice
           ? fit(notice, width - 2, "end")
-          : hints(mode, current, width - 2, filter),
+          : hints(mode, current, width - 2, filter, current && expanded.has(sessionIdentity(current))),
       notice ? color.peach : color.comment,
     );
   }
@@ -866,35 +970,53 @@ function headerLine(
 ): { summary: string; waiting: string; query: string } {
   const sort = order === "project" ? "repository / task" : order.replaceAll("_", " ");
   // No count at zero: the list already shows whether anything waits.
-  const waitingText = waiting ? ` · ${waiting} need input` : "";
-  // Columns left after the summary for ` /query`, keeping at least one character of the query.
-  const room = (summary: string) => width - displayWidth(`kiln${summary}${waitingText}`) - (filter ? 3 : 0);
-  const summary = [` ${tasks} tasks · ${sort}`, ` ${tasks} tasks`, ""].find((option) => room(option) >= 0) ?? "";
-  const query = filter && room(summary) >= 0 ? ` /${fit(filter, room(summary) + 1, "start")}` : "";
+  const waitingText = waiting
+    ? firstFit(
+        [` · ${waiting} need input`, ` ${waiting} waiting`, ` ${waiting}!`],
+        Math.max(displayWidth(` ${waiting}!`), width - 4 - (filter ? 2 + displayWidth(filter) : 0)),
+      )
+    : "";
+  // Drop optional counts before truncating the text being typed.
+  const room = width - displayWidth(`kiln${waitingText}`);
+  const query = filter && room > 2 ? ` /${fit(filter, room - 2, "start")}` : "";
+  const summary =
+    [` ${tasks} tasks · ${sort}`, ` ${tasks} tasks`].find((option) => displayWidth(option + query) <= room) ?? "";
   return { summary, waiting: waitingText, query };
 }
 
-function hints(mode: Mode, current: Session | undefined, width: number, filter: string): string {
+function hints(mode: Mode, current: Session | undefined, width: number, filter: string, expanded = false): string {
   const action = current ? sessionAction(current) : undefined;
   switch (mode) {
     case "normal": {
       const close = action && "verb" in action ? `x ${action.verb}` : undefined;
       // The same test the `e` key makes: only a local session with a transcript has edits to read.
       const edits = current?.id && !current.remote && current.place.kind !== "cloud" ? "e edits" : undefined;
+      const toggle = expanded ? "space collapse" : "space expand";
       const shown = [
         current && "j/k move",
         current && "enter open",
-        current && "space expand",
+        current && toggle,
         edits,
         filter && "esc clear",
         "n new",
+        "O orchestrator",
         close,
         "/ filter",
         "q quit",
       ].filter((hint): hint is string => Boolean(hint));
       return fitHints(
         shown,
-        ["q quit", "enter open", "e edits", "space expand", "esc clear", "/ filter", "n new", "j/k move", close ?? ""],
+        [
+          "q quit",
+          "enter open",
+          ...(expanded ? [toggle, "e edits"] : ["e edits", toggle]),
+          "esc clear",
+          "n new",
+          "O orchestrator",
+          "/ filter",
+          "j/k move",
+          close ?? "",
+        ],
         width,
       );
     }
@@ -910,7 +1032,10 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           "h/l or j/k pick agent · enter to pick a directory in fzf · esc cancel",
           "h/l pick · enter pick directory · esc cancel",
           "h/l pick · enter dir · esc cancel",
-          "enter dir · esc cancel",
+          "h/l pick · enter dir · esc",
+          "h/l · enter dir · esc",
+          "h/l pick enter esc",
+          "h/l enter esc",
         ],
         width,
       );
@@ -924,6 +1049,7 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
           `${question}? y to confirm, anything else cancels`,
           `${question}? y confirms, else cancels`,
           `${question}? y confirms`,
+          `${question}? y/n`,
         ],
         width,
       );

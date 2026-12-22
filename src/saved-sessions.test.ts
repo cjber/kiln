@@ -14,6 +14,7 @@ import {
   rememberParents,
   reparent,
   restartStopped,
+  type Saved,
   savedRow,
   spawnRecord,
 } from "./saved-sessions";
@@ -755,6 +756,131 @@ test("a spawned Codex run keeps its parent, title and predecessors once its thre
   restartStopped([resumed], new Set(), path);
   expect(savedRow(resumed, path)?.replacedSessions).toBeUndefined();
   expect(codexReplacedSessions(named.id, "fixture-proof", path)).toEqual([]);
+});
+
+test("a discovered Codex thread keeps its spawn metadata and receipt when discovery precedes its spawn record", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
+  const pane = "codex-handoff";
+  const thread = "0193-thread";
+  const receipt = "@handoff:codex-fixture";
+  const discovered: Session = {
+    agent: "codex",
+    id: thread,
+    pid: 40,
+    cwd: "/repo",
+    startedAt: 5_000,
+    place: { kind: "kiln", name: pane },
+  };
+  // Discovery saves the thread before the spawn records its pid:startedAt placeholder.
+  expect(restartStopped([discovered], new Set([pane]), path)).toEqual([]);
+  expect(
+    recordSpawn(
+      {
+        agent: "codex",
+        id: "40:5000",
+        cwd: "/repo",
+        title: "handoff",
+        parent: "claude:lead",
+        startedAt: 5_000,
+        pid: 40,
+        pane,
+        brief: "continue the handoff",
+        handoffReceipt: receipt,
+        replacedSessions: "claude:source",
+        continuationDigest: continuationDigest("fixture-proof"),
+        tried: "previous",
+        interactive: true,
+      },
+      path,
+    ),
+  ).toBe(true);
+  // The next refresh folds the placeholder into the discovered thread instead of dropping its spawn fields.
+  expect(restartStopped([discovered], new Set([pane]), path)).toEqual([]);
+  expect(savedRow({ agent: "codex", id: "40:5000" }, path)).toBeUndefined();
+  expect(savedRow({ agent: "codex", id: thread }, path)).toMatchObject({
+    agent: "codex",
+    id: thread,
+    pane,
+    parent: "claude:lead",
+    brief: "continue the handoff",
+    handoffReceipt: receipt,
+    replacedSessions: "claude:source",
+    continuationDigest: continuationDigest("fixture-proof"),
+    tried: "previous",
+    interactive: true,
+  });
+  expect(codexReplacedSessions(thread, "fixture-proof", path)).toEqual(["claude:source"]);
+  expect(spawnRecord(pane, path)).toMatchObject({ agent: "codex", id: thread, pane, handoffReceipt: receipt });
+  // A later refresh keeps the one thread row and its spawn metadata.
+  expect(restartStopped([discovered], new Set([pane]), path)).toEqual([]);
+  expect(savedRow({ agent: "codex", id: "40:5000" }, path)).toBeUndefined();
+  expect(spawnRecord(pane, path)).toMatchObject({ id: thread, parent: "claude:lead", handoffReceipt: receipt });
+});
+
+test("a placeholder from another pid, start, boot, pane or place is not attributed to a discovered Codex thread", () => {
+  const session: Session = {
+    agent: "codex",
+    id: "thread",
+    pid: 40,
+    cwd: "/repo",
+    startedAt: 5_000,
+    place: { kind: "kiln", name: "codex-pane" },
+  };
+  const discovered: Saved = {
+    agent: "codex",
+    id: "thread",
+    cwd: "/repo",
+    startedAt: 5_000,
+    boot: "boot-1",
+    pid: 40,
+  };
+  const placeholder: Saved = {
+    agent: "codex",
+    id: "40:5000",
+    cwd: "/repo",
+    title: "handoff",
+    parent: "claude:lead",
+    startedAt: 5_000,
+    boot: "boot-1",
+    pid: 40,
+    pane: "codex-pane",
+    brief: "continue",
+    handoffReceipt: "@handoff:codex-fixture",
+    replacedSessions: "claude:source",
+    continuationDigest: continuationDigest("fixture-proof"),
+    tried: "previous",
+    interactive: true,
+    server: 500,
+    serverStart: 7,
+    paneId: "%7",
+  };
+  const mismatches: [string, Partial<Saved>, Session["place"]][] = [
+    ["pid", { pid: 41 }, session.place],
+    ["start", { startedAt: 4_999 }, session.place],
+    ["boot", { boot: "boot-0" }, session.place],
+    ["pane", { pane: "codex-other" }, session.place],
+    ["place", {}, { kind: "elsewhere" }],
+  ];
+  for (const [reason, change, place] of mismatches) {
+    const result = reconcile(
+      [discovered, { ...placeholder, ...change }],
+      [{ ...session, place }],
+      "boot-1",
+      0,
+      dead,
+      unknown,
+    );
+    const thread = result.saved.find((item) => item.agent === "codex" && item.id === "thread");
+    expect(thread, reason).toMatchObject({ id: "thread", cwd: "/repo", startedAt: 5_000, boot: "boot-1", pid: 40 });
+    expect(thread?.handoffReceipt, reason).toBeUndefined();
+    expect(thread?.parent, reason).toBeUndefined();
+    expect(thread?.pane, reason).toBeUndefined();
+    expect(thread?.brief, reason).toBeUndefined();
+    expect(thread?.replacedSessions, reason).toBeUndefined();
+    expect(thread?.continuationDigest, reason).toBeUndefined();
+    expect(thread?.server, reason).toBeUndefined();
+    expect(thread?.paneId, reason).toBeUndefined();
+  }
 });
 
 test("a child's record outlives its process while its pane waits for the exit report, so the report can reap it", () => {
