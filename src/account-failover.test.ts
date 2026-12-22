@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,6 +38,66 @@ afterAll(() => {
 const until = async (found: () => boolean) => {
   for (let tries = 0; tries < 100 && !found(); tries++) await Bun.sleep(50);
 };
+
+function pbVarint(value: number | bigint): Uint8Array {
+  let n = BigInt(value);
+  const out: number[] = [];
+  do {
+    let byte = Number(n & 0x7fn);
+    n >>= 7n;
+    if (n) byte |= 0x80;
+    out.push(byte);
+  } while (n);
+  return Uint8Array.from(out);
+}
+
+function pbConcat(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function pbVarintField(field: number, value: number | bigint): Uint8Array {
+  return pbConcat(pbVarint(field << 3), pbVarint(value));
+}
+
+function pbBytesField(field: number, bytes: Uint8Array): Uint8Array {
+  return pbConcat(pbVarint((field << 3) | 2), pbVarint(bytes.length), bytes);
+}
+
+function pbTextField(field: number, text: string): Uint8Array {
+  return pbBytesField(field, new TextEncoder().encode(text));
+}
+
+/** A CortexStep error message recording a 429 QUOTA_EXHAUSTED refusal and its reset timestamp. */
+function agyQuotaErrorStep(createdAt: number, resetAt: number): Uint8Array {
+  const seconds = Math.floor(createdAt / 1000);
+  const nanos = (createdAt % 1000) * 1_000_000;
+  const timestamp = pbConcat(pbVarintField(1, seconds), pbVarintField(2, nanos));
+  const metadata = pbBytesField(1, timestamp);
+  const info = JSON.stringify({
+    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+    reason: "QUOTA_EXHAUSTED",
+    domain: "cloudcode-pa.googleapis.com",
+    metadata: {
+      model: "gemini-4-neon-high",
+      quotaResetDelay: "168h0m0s",
+      quotaResetTimeStamp: new Date(resetAt).toISOString(),
+      uiMessage: "true",
+    },
+  });
+  const details = pbConcat(
+    pbTextField(1, "Quota limit reached (Gemini Teams Standard)"),
+    pbVarintField(7, 429),
+    pbTextField(10, info),
+  );
+  const errorMessage = pbBytesField(3, details);
+  return pbConcat(pbVarintField(1, 17), pbVarintField(4, 3), pbBytesField(5, metadata), pbBytesField(24, errorMessage));
+}
 
 test("a session stopped on its usage limit restarts once, in its pane, on the next account", async () => {
   const [two, cwd, log] = [join(root, "two"), join(root, "work"), join(root, "launches")];
@@ -339,8 +400,28 @@ test("a Claude login with no alternate accounts falls back to Codex once, unless
   const receipt = "@handoff:codex-00000000-0000-4000-8000-000000000001";
   const moveCodex = async () => ({ child: "codex:child", receipt });
   const dir = join(root, "codex-claims");
-  const failover = (settings: Settings, claims = dir) =>
-    failOverLimited([session], settings, now, claims, route, move, () => now, undefined, undefined, moveCodex);
+  const failover = async (settings: Settings, claims = dir) => {
+    // Codex has the most room here whatever this machine's real accounts have left.
+    const usage = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+    ]);
+    try {
+      return await failOverLimited(
+        [session],
+        settings,
+        now,
+        claims,
+        route,
+        move,
+        () => now,
+        undefined,
+        undefined,
+        moveCodex,
+      );
+    } finally {
+      usage.mockRestore();
+    }
+  };
   expect(
     (await failover({ ...defaults, agents: { ...defaults.agents, codex: [process.execPath] } })).map(failoverNotice),
   ).toEqual([
@@ -793,5 +874,106 @@ test("an active scheduled Claude coordinator emits a quota error and creates one
     read.mockRestore();
     if (successorPane) kill(successorPane);
     kill(name);
+  }
+});
+
+test("an agy conversation ending on a quota refusal spends the account and starts one handoff", async () => {
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const home = mkdtempSync(join(tmpdir(), "kiln-agy-limit-"));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const conversations = join(home, ".gemini", "antigravity-cli", "conversations");
+    mkdirSync(conversations, { recursive: true });
+    const resetAt = now + 3_600_000;
+    const db = new Database(join(conversations, `${id}.db`));
+    try {
+      db.run(
+        "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB)",
+      );
+      db.run("INSERT INTO steps (idx, step_type, status, step_payload) VALUES (0, 17, 3, ?)", [
+        agyQuotaErrorStep(now - 1_000, resetAt),
+      ]);
+    } finally {
+      db.close();
+    }
+    const settings: Settings = {
+      ...defaults,
+      agents: {
+        ...defaults.agents,
+        agy: [process.execPath],
+        codex: [process.execPath],
+        claude: [],
+        opencode: [],
+        pi: [],
+        muse: [],
+      },
+    };
+    const session: Session = {
+      agent: "agy",
+      id,
+      title: "agy task",
+      cwd: root,
+      startedAt: now - 2_000,
+      activity: "idle",
+      place: { kind: "kiln", name: `agy-${id}` },
+    };
+    const attempts: string[] = [];
+    const route = async (agent: string) => {
+      attempts.push(agent);
+      if (agent === "agy") throw new Error("agy account default is at its limit");
+      return { env: {} };
+    };
+    const moved: unknown[][] = [];
+    const moveProvider = async (...args: unknown[]) => {
+      moved.push(args);
+      return { child: "codex:successor" };
+    };
+    const read = spyOn(quota, "readQuota").mockResolvedValue([
+      { agent: "codex", name: "default", windows: [{ label: "wk", percent: 10 }], source: "codex-daemon" },
+    ]);
+    try {
+      const dir = join(root, `agy-claims-${id}`);
+      const events = await failOverLimited(
+        [session],
+        settings,
+        now,
+        dir,
+        route,
+        undefined,
+        () => undefined,
+        undefined,
+        undefined,
+        moveProvider,
+      );
+      expect(events).toMatchObject([
+        { kind: "handoff-started", agent: "codex", session, to: "default", child: "codex:successor" },
+      ]);
+      expect(attempts).toEqual(["agy", "codex"]);
+      expect(spentUntil("agy", "default", now)).toBe(resetAt);
+      // The second watcher sees the moved claim and starts no second successor.
+      expect(
+        await failOverLimited(
+          [session],
+          settings,
+          now,
+          dir,
+          route,
+          undefined,
+          () => undefined,
+          undefined,
+          undefined,
+          moveProvider,
+        ),
+      ).toEqual([]);
+      expect(moved).toHaveLength(1);
+    } finally {
+      read.mockRestore();
+    }
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
   }
 });
