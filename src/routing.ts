@@ -178,7 +178,8 @@ export async function routeNew(
     if (!eligible.length && options.fallback && agent !== "pi")
       throw new Error(`no ${agent} account has confirmed allowance`);
     const route = chooseRoute(agent, eligible, settings.accounts, now, requested, skip);
-    if (agent === "claude") await syncClaudeMcp(settings.accounts);
+    // A launch goes ahead without the sync: a full disk or an unwritable state folder must not stop it.
+    if (agent === "claude") await syncClaudeMcp(settings.accounts).catch(() => {});
     return route;
   } catch (error) {
     if (pin && error instanceof Error) throw new Error(`${error.message} (${pin.dir} is pinned to it)`);

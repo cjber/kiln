@@ -105,11 +105,15 @@ function mtime(path: string): number | undefined {
  * between that check and the next call is still a takeover kiln cannot see: the protocol is advisory, so no holder of
  * it, Claude Code included, can rule that out.
  */
-export async function withConfigLock<T>(path: string, work: (owned: () => boolean) => T): Promise<T> {
+export async function withConfigLock<T>(
+  path: string,
+  work: (owned: () => boolean) => T,
+  waitMs = lockWaitMs,
+): Promise<T> {
   const lock = `${path}.lock`;
   mkdirSync(dirname(path), { recursive: true });
   let held: number | undefined;
-  for (const deadline = Date.now() + lockWaitMs; held === undefined; await sleep(25)) {
+  for (const deadline = Date.now() + waitMs; held === undefined; await sleep(25)) {
     try {
       mkdirSync(lock);
       held = mtime(lock);

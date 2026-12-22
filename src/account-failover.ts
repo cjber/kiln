@@ -199,7 +199,7 @@ let running = false;
  * Continue each interactive session stopped on a usage limit on another account of its provider in its own pane,
  * or in a fresh conversation on the provider with the most allowance left when none of its own accounts can take it.
  * The limit comes from the provider's own record: Claude's transcript, Muse's session log, an OpenCode assistant
- * error, a Codex rollout's full window, a Pi transcript's final refusal, or an agy pane's structured error. Once the
+ * error, a Codex rollout's full window, a Pi transcript's final refusal, or an agy conversation's last error. Once the
  * reset time has passed, or while the account's usage shows allowance left, its own account answers and it is left
  * alone. A run told to wrap up is moved only once Claude's own record says nothing of it runs. A headless spawn is
  * left to its exit report, and a Claude session on a login kiln has no name for is not moved. A session no account can
