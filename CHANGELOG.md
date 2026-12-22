@@ -9,6 +9,7 @@ verbatim.
 
 ## [Unreleased]
 
+- **Interactive Claude spawns start without the folder trust question in a folder with its own `.git` entry.** Kiln records trust under the nearest repository root Claude Code finds, so an incomplete `.git` directory that git itself ignores no longer sends the trust entry to the repository above it.
 - **Sign in to an agent's default login.** `kiln login <agent> default` signs in to the login the agent uses on its own, even from a session on another account.
 - **Use your MCP servers on every Claude account.** A server added or removed with `claude mcp add -s user` on one account is added or removed on the others when kiln next starts a Claude session.
 
@@ -50,7 +51,6 @@ verbatim.
 - **Pi has multiple accounts.** `[[accounts]]` accepts `agent = "pi"` with `PI_CODING_AGENT_DIR` homes that share settings and sessions. Sign in with `kiln login pi <name> <provider>`. Antigravity stays single-login because it keeps one Google login in the OS keyring.
 - **Android can start `auto` sessions.** The new-session sheet offers `auto` first like the terminal and web picker, and every provider remains selectable with its accounts.
 - **Blocked Codex starts fail and fall back instead of stalling.** When an interactive Codex waits at a folder trust, hook review or daemon compatibility prompt, Kiln closes that pane and reports the prompt so a spawn or quota handoff can try another provider. Without this, unattended handoffs and scheduled sweeps stayed at the prompt.
-- **Interactive Claude spawns start without the folder trust question in a folder with its own `.git` entry.** Kiln records trust under the nearest repository root Claude Code finds, so an incomplete `.git` directory that git itself ignores no longer sends the trust entry to the repository above it.
 
 ## [0.44.1] - 2026-12-17
 
