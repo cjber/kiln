@@ -38,7 +38,8 @@ function addServers(path: string, missing: Json, owned: () => boolean): void {
  * `.claude.json`, so a server reaches sessions on all of them. This only adds: working out from two configs that a
  * server was removed or edited can lose one, so each account keeps, edits and removes its own. A server that accounts
  * define differently, as with a token each, is not copied. kiln records the names each config has held, so a server
- * removed from an account does not come back there. A missing or malformed config is left alone.
+ * removed from an account does not come back there. A missing or malformed config is left alone. One launch syncs at a
+ * time, since each reads and then replaces that record.
  */
 export async function syncClaudeMcp(
   accounts: readonly Account[],
@@ -48,6 +49,11 @@ export async function syncClaudeMcp(
     defaultConfig,
     ...accounts.filter(({ agent }) => agent === "claude").map(({ home }) => join(expandHome(home), ".claude.json")),
   ]);
+  mkdirSync(dirname(statePath()), { recursive: true, mode: 0o700 });
+  await withConfigLock(statePath(), () => addMissing(paths), lockWaitMs);
+}
+
+async function addMissing(paths: ReadonlySet<string>): Promise<void> {
   const state = readJson(statePath()) ?? {};
   const homes = [...paths].flatMap((path) => {
     const config = readJson(path);
@@ -57,17 +63,25 @@ export async function syncClaudeMcp(
     return [{ path, servers: object(config.mcpServers) ?? {}, had: Array.isArray(had) ? (had as string[]) : [] }];
   });
 
-  const definitions = new Map<string, Map<string, unknown>>();
+  const definitions = new Map<string, unknown[]>();
   for (const { servers } of homes)
-    for (const [name, server] of Object.entries(servers))
-      definitions.set(name, (definitions.get(name) ?? new Map()).set(JSON.stringify(server), server));
+    for (const [name, server] of Object.entries(servers)) {
+      const versions = definitions.get(name) ?? [];
+      if (!versions.some((version) => Bun.deepEquals(version, server))) definitions.set(name, [...versions, server]);
+    }
+  // A config that cannot be read now may still hold the servers recorded for it.
+  const read = new Set(homes.map(({ path }) => path));
+  const unread = Object.entries(state).flatMap(([path, names]) => (read.has(path) ? [] : names));
 
   for (const { path, servers, had } of homes) {
     // A name no config holds any more is forgotten, so adding that server again reaches every account.
-    const held = new Set([...Object.keys(servers), ...had.filter((name) => definitions.has(name))]);
+    const held = new Set([
+      ...Object.keys(servers),
+      ...had.filter((name) => definitions.has(name) || unread.includes(name)),
+    ]);
     const missing: Json = {};
     for (const [name, versions] of definitions)
-      if (!held.has(name) && versions.size === 1) missing[name] = [...versions.values()][0];
+      if (!held.has(name) && versions.length === 1) missing[name] = versions[0];
     const names = Object.keys(missing);
     try {
       if (names.length) await withConfigLock(path, (owned) => addServers(path, missing, owned), lockWaitMs);
@@ -78,7 +92,6 @@ export async function syncClaudeMcp(
     state[path] = [...held].sort();
   }
   const saved = statePath();
-  mkdirSync(dirname(saved), { recursive: true, mode: 0o700 });
   writeFileSync(`${saved}.${process.pid}`, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
   renameSync(`${saved}.${process.pid}`, saved);
 }
