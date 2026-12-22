@@ -180,19 +180,28 @@ function trustUpdate(path: string, key: string) {
 export function writeTrust(path: string, key: string, owned: () => boolean): boolean {
   const update = trustUpdate(path, key);
   if (!update) return false;
-  const { target, config } = update;
+  replaceConfig(update.target, update.config, path, owned);
+  return true;
+}
+
+/** Replace `target` with `config` atomically, keeping its mode, while `owned` still holds the lock of `path`. */
+export function replaceConfig(
+  target: string,
+  config: Readonly<Record<string, unknown>>,
+  path: string,
+  owned: () => boolean,
+): void {
   const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
   mkdirSync(dirname(target), { recursive: true });
   const temporary = `${target}.kiln-${process.pid}-${crypto.randomUUID()}`;
   try {
     writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode });
-    // Another writer took the lock over, so the file read above may be stale: replacing it could lose that change.
+    // Another writer took the lock over, so the config read before may be stale: replacing it could lose that change.
     if (!owned()) throw new Error(`kiln lost ${path}.lock while it wrote, so it left ${path} alone`);
     renameSync(temporary, target);
   } finally {
     rmSync(temporary, { force: true });
   }
-  return true;
 }
 
 function children(): Map<number, number[]> {

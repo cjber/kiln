@@ -10,6 +10,7 @@ verbatim.
 ## [Unreleased]
 
 - **Sign in to an agent's default login.** `kiln login <agent> default` signs in to the login the agent uses on its own, even from a session on another account.
+- **Use your MCP servers on every Claude account.** A server added or removed with `claude mcp add -s user` on one account is added or removed on the others when kiln next starts a Claude session.
 
 ## [0.46.4] - 2026-12-21
 

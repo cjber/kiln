@@ -8,6 +8,7 @@ import {
   type Routing,
 } from "./accounts";
 import { agyGroup } from "./agy-usage";
+import { syncClaudeMcp } from "./claude-mcp";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { type Agent, agents } from "./sessions";
 
@@ -176,7 +177,9 @@ export async function routeNew(
         : marked;
     if (!eligible.length && options.fallback && agent !== "pi")
       throw new Error(`no ${agent} account has confirmed allowance`);
-    return chooseRoute(agent, eligible, settings.accounts, now, requested, skip);
+    const route = chooseRoute(agent, eligible, settings.accounts, now, requested, skip);
+    if (agent === "claude") await syncClaudeMcp(settings.accounts);
+    return route;
   } catch (error) {
     if (pin && error instanceof Error) throw new Error(`${error.message} (${pin.dir} is pinned to it)`);
     throw error;
