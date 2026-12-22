@@ -72,13 +72,7 @@ function movedAt(dir: string, session: Session): number | undefined {
  * step is a file only one of them can create; a conversation's older refusals are dropped as a new one is first seen.
  * One watcher's listing can be older than another's, so a newer refusal's steps are never dropped.
  */
-function claim(
-  dir: string,
-  id: string,
-  at: number,
-  step: "seen" | "moved" | "failed" | "transfer",
-  note = "",
-): boolean {
+function claim(dir: string, id: string, at: number, step: "seen" | "moved" | "failed", note = ""): boolean {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const own = `${id}.${at}.`;
   try {
@@ -195,6 +189,9 @@ function detectedLimit(session: Session, now: number, settings: Settings): Limit
 
 let running = false;
 
+/** The transfer choosers this process has reported. Each watcher shows its own, since only the list has a person. */
+const reportedTransfers = new Set<string>();
+
 /**
  * Continue each interactive session stopped on a usage limit on another account of its provider in its own pane,
  * or in a fresh conversation on the provider with the most allowance left when none of its own accounts can take it.
@@ -223,7 +220,9 @@ export async function failOverLimited(
   const events: Failover[] = [];
   const parents = sessionParents(sessions);
   const transfer = (session: Session, to: string, at: number): boolean => {
-    if (!session.id || !claim(dir, session.id, at, "transfer")) return false;
+    const key = join(dir, `${session.id}.${at}`);
+    if (!session.id || reportedTransfers.has(key)) return false;
+    reportedTransfers.add(key);
     const event: Failover = { kind: "account-transfer", session, to };
     events.push(event);
     const name = sessionIdentity(session);
@@ -233,7 +232,9 @@ export async function failOverLimited(
     if (parentId && parentId !== name) {
       try {
         const named = session.title ? `${session.title} (${name})` : name;
-        post(spawnReportSender(name), parentId, accountTransferNotice(named), undefined, undefined, `transfer:${name}`);
+        // The id names this move, so another watcher's report of it is the same message and a later move's is not.
+        const messageId = `transfer:${name}:${at}`;
+        post(spawnReportSender(name), parentId, accountTransferNotice(named), undefined, undefined, messageId);
       } catch {
         // A full mailbox or a send limit leaves the person's notice in the list.
       }
@@ -248,9 +249,8 @@ export async function failOverLimited(
       // A Claude conversation kiln moved can stop at its account transfer chooser on the next listing.
       if (session.agent === "claude" && session.activity === "waiting") {
         const at = movedAt(dir, session);
-        if (at !== undefined && !existsSync(join(dir, `${id}.${at}.transfer`))) {
+        if (at !== undefined && !reportedTransfers.has(join(dir, `${id}.${at}`)))
           if (accountTransferShown(paneOutput(place.name))) transfer(session, session.account ?? defaultAccount, at);
-        }
       }
       if (session.agent === "claude" && session.account === undefined) continue;
       if (!session.limited && session.activity === "working") continue;

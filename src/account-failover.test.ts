@@ -1032,6 +1032,20 @@ test("a Claude failover landing on the account transfer chooser is surfaced once
       await failOverLimited([parent, session], settings, now, dir, route, move, () => session.limited?.at),
     ).toEqual([]);
     expect(pane.mock.calls.length).toBe(calls);
+
+    // Another watcher, as the list is beside the phone server, shows it too without a second message to the parent.
+    const told = () => pending().filter((message) => message.to === sessionIdentity(parent)).length;
+    const other = (await import(`./account-failover?watcher=${id}`)) as typeof import("./account-failover");
+    const waiting = { ...session, activity: "waiting" as const };
+    const shown = await other.failOverLimited([parent, waiting], settings, now, dir, route, move);
+    expect(shown.map((event) => event.kind)).toEqual(["account-transfer"]);
+    expect(told()).toBe(1);
+
+    // A later move that stops at the chooser again tells the parent again.
+    const later = { resetsAt: now + 7_200_000, at: now + 1_000 };
+    const again = [parent, { ...session, limited: later }];
+    await failOverLimited(again, settings, now + 2_000, dir, route, move, () => later.at);
+    expect(told()).toBe(2);
   } finally {
     pane.mockRestore();
   }
