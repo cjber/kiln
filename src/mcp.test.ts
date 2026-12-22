@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { githubPr, githubRun, prState } from "./mcp";
+import { Client } from "@modelcontextprotocol/client";
+import { type EventSubscription, EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
+import { EventsExtension } from "@modelcontextprotocol/server/ext/events";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { z } from "zod";
+import { type EventSource, githubPr, githubRun, prState, register } from "./mcp";
 
 type Fixture = Record<string, unknown>;
 
@@ -109,8 +115,10 @@ test("github.pr tells each state once per head, from the subscription on, and on
   let checks = [check("test", 1, null, "in_progress")];
   const source = githubPr(async (path) => pullRequest({}, checks)(path));
   const args = { repo, number: 7 };
-  const pending = await source.check(args, null);
-  expect(pending).toEqual({ events: [], cursor: `${sha}:pending` });
+  const start = await source.check(args, null);
+  expect(start).toEqual({ events: [], cursor: "start", hasMore: true });
+  const pending = await source.check(args, start.cursor);
+  expect(pending).toEqual({ events: [], cursor: "start" });
   checks = [check("test", 1, "success")];
   const green = await source.check(args, pending.cursor);
   expect(green.events.map((event) => event.data)).toEqual([
@@ -137,8 +145,10 @@ test("github.run with run_id tells the run once when it finishes, even if it alr
     updated_at: "2026-01-01T00:00:00Z",
   }));
   const args = { repo, run_id: 5 };
-  const waiting = await source.check(args, null);
-  expect(waiting.events).toEqual([]);
+  const start = await source.check(args, null);
+  expect(start).toEqual({ events: [], cursor: "start", hasMore: true });
+  const waiting = await source.check(args, start.cursor);
+  expect(waiting).toEqual({ events: [], cursor: "running" });
   run = { ...run, status: "completed", conclusion: "failure" };
   const done = await source.check(args, waiting.cursor);
   expect(done.events.map((event) => event.data)).toEqual([
@@ -182,4 +192,188 @@ test("github.run takes run_id or workflow, not both, and branch only with workfl
   expect(input.safeParse({ repo, run_id: 1, workflow: "x" }).success).toBe(false);
   expect(input.safeParse({ repo, run_id: 1, branch: "main" }).success).toBe(false);
   expect(input.safeParse({ repo, workflow: "x", branch: "main" }).success).toBe(true);
+});
+
+/** A source over a list the test appends to; each append wakes every open stream. */
+function counter() {
+  const items: string[] = [];
+  const wakes = new Set<() => void>();
+  const input = z.object({ prefix: z.string() });
+  const state = { reads: 0, failing: false };
+  const source: EventSource<typeof input> = {
+    name: "test.item",
+    description: "An item appended to the list",
+    input,
+    payload: z.object({ value: z.string() }),
+    pollMs: 1_000,
+    async check(args, cursor) {
+      state.reads++;
+      if (state.failing) throw new Error("unreachable");
+      const from = cursor === null ? items.length : Number(cursor);
+      return {
+        events: items.slice(from).map((value, index) => ({
+          eventId: String(from + index),
+          timestamp: new Date().toISOString(),
+          data: { value: `${args.prefix}${value}` },
+          cursor: String(from + index + 1),
+        })),
+        cursor: String(items.length),
+      };
+    },
+    watch(_args, wake, signal) {
+      wakes.add(wake);
+      signal.addEventListener("abort", () => wakes.delete(wake));
+    },
+  };
+  const wake = () => {
+    for (const each of wakes) each();
+  };
+  const append = (value: string) => {
+    items.push(value);
+    wake();
+  };
+  return { source, append, wake, wakes, state };
+}
+
+async function connect<Schema extends z.ZodType<Record<string, unknown>>>(source: EventSource<Schema>) {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const offered = new EventsExtension({ checkIntervalMs: 1 });
+  register(offered, source);
+  const events = new EventsClientExtension();
+  const client = new Client(
+    { name: "test", version: "0" },
+    { extensions: [events], versionNegotiation: { mode: "auto" } },
+  );
+  serveStdio(() => new McpServer({ name: "test", version: "0" }, { extensions: [offered] }), { transport: serverSide });
+  await client.connect(clientSide);
+  return { client, events };
+}
+
+/** The data of the next `count` events; the subscription stays open. */
+async function take(subscription: EventSubscription, count: number) {
+  const events = subscription[Symbol.asyncIterator]();
+  const taken: unknown[] = [];
+  while (taken.length < count) taken.push((await events.next()).value?.data);
+  return taken;
+}
+
+const until = async (ready: () => boolean) => {
+  for (let tries = 0; !ready(); tries++) {
+    if (tries > 200) throw new Error("timed out");
+    await Bun.sleep(5);
+  }
+};
+
+test("each source is listed for push and poll with its schemas", async () => {
+  const { events } = await connect(counter().source);
+  expect((await events.list()).events).toEqual([
+    expect.objectContaining({
+      name: "test.item",
+      delivery: ["poll", "push"],
+      inputSchema: expect.objectContaining({ type: "object", required: ["prefix"] }),
+      payloadSchema: expect.objectContaining({ type: "object" }),
+    }),
+  ]);
+});
+
+test("a stream reads only when its source wakes it, and cancelling it stops the watch", async () => {
+  const { source, append, wakes, state } = counter();
+  append("old");
+  const { events } = await connect(source);
+  const stream = await events.subscribe({ name: "test.item", arguments: { prefix: "#" }, delivery: "push" });
+  await Bun.sleep(50);
+  expect(state.reads).toBe(1);
+  append("new");
+  expect(await take(stream, 1)).toEqual([{ value: "#new" }]);
+  await Bun.sleep(50);
+  expect(state.reads).toBe(2);
+  await stream.cancel();
+  await until(() => wakes.size === 0);
+});
+
+test("a stream resumed from a cursor replays every page of what came after it without a wake", async () => {
+  const { source, append } = counter();
+  for (let i = 0; i < 250; i++) append(String(i));
+  const { events } = await connect(source);
+  const stream = await events.subscribe({
+    name: "test.item",
+    arguments: { prefix: "" },
+    cursor: "1",
+    delivery: "push",
+  });
+  const replayed = await take(stream, 249);
+  expect(replayed).toEqual(Array.from({ length: 249 }, (_, i) => ({ value: String(i + 1) })));
+  await stream.cancel();
+});
+
+test("a stream whose read fails stays open and reads again at the next wake", async () => {
+  const { source, append, wake, state } = counter();
+  const { events } = await connect(source);
+  const stream = await events.subscribe({ name: "test.item", arguments: { prefix: "" }, delivery: "push" });
+  state.failing = true;
+  wake();
+  await until(() => state.reads === 2);
+  await Bun.sleep(50);
+  expect(state.reads).toBe(2);
+  state.failing = false;
+  append("back");
+  expect(await take(stream, 1)).toEqual([{ value: "back" }]);
+  await stream.cancel();
+});
+
+test("a stream whose read failed reads again after pollMs without a wake", async () => {
+  const { source, append, state } = counter();
+  const { events } = await connect({ ...source, pollMs: 50 });
+  const stream = await events.subscribe({ name: "test.item", arguments: { prefix: "" }, delivery: "push" });
+  await until(() => state.reads === 1);
+  state.failing = true;
+  append("missed");
+  await until(() => state.reads === 2);
+  state.failing = false;
+  expect(await take(stream, 1)).toEqual([{ value: "missed" }]);
+  await stream.cancel();
+});
+
+test("a finished run without a branch or a name is still told", async () => {
+  const run = { id: 5, run_attempt: 1, name: null, head_branch: null, head_sha: sha, event: "push" };
+  const done = {
+    ...run,
+    status: "completed",
+    conclusion: "success",
+    html_url: "u",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+  const { events } = await connect(githubRun(github({ [`repos/${repo}/actions/runs/5`]: done })));
+  const told = await events.subscribe({ name: "github.run", arguments: { repo, run_id: 5 }, delivery: "push" });
+  expect(await take(told, 1)).toEqual([
+    expect.objectContaining({ branch: null, workflow: null, conclusion: "success" }),
+  ]);
+  await told.cancel();
+});
+
+test("a subscription whose first read fails is refused and stops watching", async () => {
+  const { source, wakes, state } = counter();
+  state.failing = true;
+  const { client } = await connect(source);
+  const refused = await client
+    .request({ method: "events/stream", params: { name: "test.item", arguments: { prefix: "" } } }, z.any())
+    .catch((error: Error) => error.message);
+  expect(refused).toContain("unreachable");
+  expect(wakes.size).toBe(0);
+});
+
+test("a subscription to a pull request or run that cannot be read is refused", async () => {
+  const missing = github({});
+  await expect(githubPr(missing).check({ repo, number: 7 }, null)).rejects.toThrow("unexpected read");
+  await expect(githubRun(missing).check({ repo, run_id: 5 }, null)).rejects.toThrow("unexpected read");
+});
+
+test("a pull request already green is told at once, pushed or polled", async () => {
+  const read = pullRequest({}, [check("test", 1, "success")]);
+  const { events } = await connect(githubPr(read, () => ["sleep", "60"]));
+  for (const delivery of ["push", "poll"] as const) {
+    const told = await events.subscribe({ name: "github.pr", arguments: { repo, number: 7 }, delivery });
+    expect(await take(told, 1)).toEqual([expect.objectContaining({ state: "green", headSha: sha })]);
+    await told.cancel();
+  }
 });

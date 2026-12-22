@@ -1,19 +1,112 @@
 import { mkdirSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname } from "node:path";
-import { INVALID_PARAMS, McpServer, ProtocolError } from "@modelcontextprotocol/server";
+import { McpServer } from "@modelcontextprotocol/server";
+import { type EventResult, EventsError, EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import { z } from "zod";
 import packageJson from "../package.json";
 import { claudeRecord } from "./claude-inbox";
 import { defaultShare, holdOffAfter, run } from "./dashboard";
 import { addressedAfter, mailboxPath, peerName } from "./mailbox";
-import { type EventSource, eventsExtension, type Occurrence } from "./mcp-events";
 import { agentAncestor, callerIdentity } from "./messages";
 
 /** GitHub is read no more often than this without an event to say something changed. */
 const GITHUB_POLL_MS = 60_000;
 /** The fallback poll of a pull request whose event listener has stopped, as `watch-pr.sh` does. */
 const PR_FALLBACK_MS = 90_000;
+/** The pause between two reads of a stream; a stream's read itself waits for its source to wake it. */
+const STREAM_PAUSE_MS = 100;
+/** The cursor of a subscription that has not been told anything yet, for the sources that tell the current state. */
+const START = "start";
+
+/** One occurrence; `cursor` is the position just after it. */
+type Occurrence = { eventId: string; timestamp: string; data: Record<string, unknown>; cursor: string };
+
+/** What a check found since `cursor`, oldest first, and the position to check from next. */
+type Checked = { events: Occurrence[]; cursor: string; hasMore?: boolean };
+
+/**
+ * An event type. `check` reads what happened after `cursor`; a null cursor means "from now" and takes only the current
+ * position, with `hasMore` when there is something to tell from it at once. `watch` calls `wake` whenever something
+ * may have changed, until `signal` aborts.
+ */
+export type EventSource<Schema extends z.ZodType<Record<string, unknown>>> = {
+  name: string;
+  description: string;
+  input: Schema;
+  payload: z.ZodType<Record<string, unknown>>;
+  /** How long a poller should wait before polling again. */
+  pollMs: number;
+  check(args: z.infer<Schema>, cursor: string | null): Promise<Checked>;
+  watch(args: z.infer<Schema>, wake: () => void, signal: AbortSignal): void;
+};
+
+/** Remembers a wake until it is taken, so one that comes during a read runs one more read after it. */
+class Bell {
+  // Starts rung: the read that answers a new or resumed subscription waits for nothing.
+  #rung = true;
+  #answer: (() => void) | undefined;
+
+  ring = () => {
+    this.#rung = true;
+    this.#answer?.();
+  };
+
+  async take(): Promise<void> {
+    if (!this.#rung)
+      await new Promise<void>((resolve) => {
+        this.#answer = resolve;
+      });
+    this.#rung = false;
+  }
+}
+
+/**
+ * Offers `source` for push and poll. The SDK reads a stream on a timer, one read at a time and without a limit on how
+ * long one takes, so a stream's read waits for the source's wake: an idle stream reads nothing, and one whose read
+ * failed tries again after `pollMs`, or sooner when something changes.
+ */
+export function register<Schema extends z.ZodType<Record<string, unknown>>>(
+  events: EventsExtension,
+  source: EventSource<Schema>,
+): void {
+  const bells = new Map<string, Bell>();
+  events.registerEvent(source.name, {
+    description: source.description,
+    inputSchema: source.input,
+    payloadSchema: source.payload,
+    onSubscribe({ mode, subscriptionId, signal }, args) {
+      if (mode !== "push" || signal.aborted) return;
+      const bell = new Bell();
+      bells.set(subscriptionId, bell);
+      const end = () => {
+        bells.delete(subscriptionId);
+        bell.ring();
+      };
+      signal.addEventListener("abort", end, { once: true });
+      source.watch(args as z.infer<Schema>, bell.ring, signal);
+    },
+    async check({ subscriptionId, signal, maxEvents }, args, cursor): Promise<EventResult> {
+      const bell = bells.get(subscriptionId);
+      await bell?.take();
+      if (signal.aborted) return { events: [], cursor };
+      const found = await source.check(args as z.infer<Schema>, cursor).catch((error) => {
+        if (bell) setTimeout(bell.ring, source.pollMs).unref();
+        throw error;
+      });
+      const events = found.events.slice(0, maxEvents);
+      const last = events.length < found.events.length ? events.at(-1) : undefined;
+      const hasMore = last !== undefined || found.hasMore === true;
+      if (hasMore) bell?.ring();
+      return {
+        events: events.map(({ cursor: _, ...event }) => event),
+        cursor: last?.cursor ?? found.cursor,
+        hasMore,
+        nextPollMs: hasMore ? 0 : source.pollMs,
+      };
+    },
+  });
+}
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -27,7 +120,7 @@ function subscriber(as: string | undefined): string {
   const sessionId = agent?.agent === "claude" ? claudeRecord(agent.pid).sessionId : undefined;
   const name = sessionId ? `claude:${sessionId}` : callerIdentity();
   if (!name)
-    throw new ProtocolError(INVALID_PARAMS, "this server does not belong to an agent session; name a peer with as");
+    throw new EventsError("invalidParams", "this server does not belong to an agent session; name a peer with as");
   return name;
 }
 
@@ -37,7 +130,6 @@ const messageInput = z.object({
 
 export const kilnMessage: EventSource<typeof messageInput> = {
   name: "kiln.message",
-  title: "kiln message",
   description:
     "A kiln message (kiln msg send) addressed to this session, or to the peer named in as. Fires for every new message, including ones kiln also types into the conversation; reading it does not mark it read.",
   input: messageInput,
@@ -218,7 +310,6 @@ export function githubPr(
 ): EventSource<typeof prInput> {
   return {
     name: "github.pr",
-    title: "GitHub pull request",
     description:
       "A pull request reaching a state that needs you: red (the first failed check on its head), conflict, green (every check passed and GitHub would merge it), blocked (checks passed but a required check never reported or a review is required), merged or closed. Each state is told once per head commit, and the state at subscription counts, so a PR that is already red is told at once. Woken by GitHub's pull request events, so an idle wait reads nothing.",
     input: prInput,
@@ -232,11 +323,16 @@ export function githubPr(
     }),
     pollMs: GITHUB_POLL_MS,
     async check(args, cursor) {
+      if (cursor === null) {
+        // Refuses a subscription to a pull request that cannot be read.
+        await read(`repos/${args.repo}/pulls/${args.number}`);
+        return { events: [], cursor: START, hasMore: true };
+      }
       const now = await prState(args.repo, args.number, read);
       const position = `${now.sha}:${now.state}`;
       const wanted = (args.on ?? prStates).includes(now.state as Reported);
       // A head still pending keeps the last state it was told at, so green, pending (GitHub recomputing), green tells once.
-      if (now.state === "pending") return { events: [], cursor: cursor ?? position };
+      if (now.state === "pending") return { events: [], cursor };
       if (position === cursor || !wanted) return { events: [], cursor: position };
       const event: Occurrence = {
         eventId: `${args.repo}#${args.number}:${position}`,
@@ -293,8 +389,8 @@ const runInput = z
 type Run = {
   id: number;
   run_attempt: number;
-  name: string;
-  head_branch: string;
+  name: string | null;
+  head_branch: string | null;
   head_sha: string;
   event: string;
   status: string;
@@ -324,7 +420,6 @@ const finished = (repo: string, run: Run): Occurrence => ({
 export function githubRun(read: Read = readGitHub): EventSource<typeof runInput> {
   return {
     name: "github.run",
-    title: "GitHub workflow run finished",
     description:
       "A GitHub Actions workflow run finishing, with its conclusion. With run_id, that one run: one already finished when you subscribe is told at once. With workflow (and optionally branch), every run of it that finishes from now on. GitHub pushes no run events, so this reads the run once a minute.",
     input: runInput,
@@ -332,8 +427,8 @@ export function githubRun(read: Read = readGitHub): EventSource<typeof runInput>
       repo: z.string(),
       runId: z.number(),
       attempt: z.number(),
-      workflow: z.string(),
-      branch: z.string(),
+      workflow: z.string().nullable(),
+      branch: z.string().nullable(),
       headSha: z.string(),
       trigger: z.string(),
       conclusion: z.string().describe("success, failure, cancelled, skipped, timed_out, action_required or neutral"),
@@ -343,6 +438,7 @@ export function githubRun(read: Read = readGitHub): EventSource<typeof runInput>
     async check(args, cursor) {
       if (args.run_id !== undefined) {
         const run = (await read(`repos/${args.repo}/actions/runs/${args.run_id}`)) as Run;
+        if (cursor === null) return { events: [], cursor: START, hasMore: true };
         if (run.status !== "completed") return { events: [], cursor: "running" };
         const event = { ...finished(args.repo, run), cursor: `done:${run.run_attempt}` };
         return event.cursor === cursor ? { events: [], cursor } : { events: [event], cursor: event.cursor };
@@ -370,12 +466,15 @@ export function githubRun(read: Read = readGitHub): EventSource<typeof runInput>
 /** `kiln mcp`: an MCP server on stdio that offers kiln and GitHub events for Claude Code to subscribe to. */
 export async function runMcp(): Promise<void> {
   const { serveStdio } = await import("@modelcontextprotocol/server/stdio");
-  const sources = [kilnMessage, githubPr(), githubRun()];
+  const onerror = (error: Error) => console.error(`kiln mcp: ${error.message}`);
+  const events = new EventsExtension({ checkIntervalMs: STREAM_PAUSE_MS, onerror });
+  register(events, kilnMessage);
+  register(events, githubPr());
+  register(events, githubRun());
   process.once("exit", () => {
     for (const child of listeners) child.kill();
   });
-  serveStdio(
-    () => new McpServer({ name: "kiln", version: packageJson.version }, { extensions: [eventsExtension(sources)] }),
-    { onerror: (error) => console.error(`kiln mcp: ${error.message}`) },
-  );
+  serveStdio(() => new McpServer({ name: "kiln", version: packageJson.version }, { extensions: [events] }), {
+    onerror,
+  });
 }
