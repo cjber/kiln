@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Sign in to an agent's default login.** `kiln login <agent> default` signs in to the login the agent uses on its own, even from a session on another account.
+
 ## [0.46.4] - 2026-12-21
 
 - **Close a session from Needs you.** Press `Tab` in the terminal orchestrator, select a row, press `x` and confirm with `y`. Kiln checks the session again before closing it.

@@ -1,9 +1,20 @@
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { accountEnv, accountOf, loginCommand, prepareHome } from "./accounts";
+import { accountEnv, accountOf, loginCommand, prepareHome, runLoginCli } from "./accounts";
 import { defaults } from "./settings";
 
 test("each agent's account is the variable its own CLI reads", () => {
@@ -155,4 +166,53 @@ test("a running Claude is named by its config dir, and one in an unlisted dir ha
 test("a single Claude login is identified as default only in the default home", () => {
   expect(accountOf("claude", {}, [])).toBe("default");
   expect(accountOf("claude", { CLAUDE_CONFIG_DIR: "/srv/elsewhere" }, [])).toBeUndefined();
+});
+
+test("kiln login signs in an agent's default home without an account variable inherited from another account", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-login-"));
+  const saved = {
+    HOME: process.env.HOME,
+    CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+    CODEX_HOME: process.env.CODEX_HOME,
+    KILN_LOGIN_OUT: process.env.KILN_LOGIN_OUT,
+  };
+  try {
+    const home = join(dir, "home");
+    const account = join(dir, "account");
+    mkdirSync(home);
+    mkdirSync(account);
+    process.env.HOME = home;
+    process.env.KILN_LOGIN_OUT = join(dir, "out");
+    const claude = join(dir, "claude");
+    const codex = join(dir, "codex");
+    writeFileSync(claude, `#!/bin/sh\nprintf '%s' "\${CLAUDE_CONFIG_DIR-unset}" > "$KILN_LOGIN_OUT"\n`);
+    writeFileSync(codex, `#!/bin/sh\nprintf '%s' "\${CODEX_HOME-unset}" > "$KILN_LOGIN_OUT"\n`);
+    chmodSync(claude, 0o755);
+    chmodSync(codex, 0o755);
+    const settings = {
+      ...defaults,
+      agents: { ...defaults.agents, claude: [claude], codex: [codex] },
+      accounts: [
+        { agent: "claude" as const, name: "work", home: account },
+        { agent: "codex" as const, name: "work", home: account },
+      ],
+    };
+    // Claude's default home is fixed, so its inherited variable is always removed.
+    process.env.CLAUDE_CONFIG_DIR = account;
+    expect(await runLoginCli(["claude", "default"], settings)).toBe(0);
+    expect(readFileSync(process.env.KILN_LOGIN_OUT, "utf8")).toBe("unset");
+    // Another agent's variable is kept when it names the user's own default, and removed when it names an account home.
+    process.env.CODEX_HOME = account;
+    expect(await runLoginCli(["codex", "default"], settings)).toBe(0);
+    expect(readFileSync(process.env.KILN_LOGIN_OUT, "utf8")).toBe("unset");
+    const custom = join(dir, "custom-codex");
+    process.env.CODEX_HOME = custom;
+    expect(await runLoginCli(["codex", "default"], settings)).toBe(0);
+    expect(readFileSync(process.env.KILN_LOGIN_OUT, "utf8")).toBe(custom);
+  } finally {
+    for (const [name, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
