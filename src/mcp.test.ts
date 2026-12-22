@@ -306,7 +306,7 @@ test("a stream resumed from a cursor replays every page of what came after it wi
   await stream.cancel();
 });
 
-test("a stream whose read fails stays open and reads again only at the next wake", async () => {
+test("a stream whose read fails stays open and reads again at the next wake", async () => {
   const { source, append, wake, state } = counter();
   const { events } = await connect(source);
   const stream = await events.subscribe({ name: "test.item", arguments: { prefix: "" }, delivery: "push" });
@@ -319,6 +319,36 @@ test("a stream whose read fails stays open and reads again only at the next wake
   append("back");
   expect(await take(stream, 1)).toEqual([{ value: "back" }]);
   await stream.cancel();
+});
+
+test("a stream whose read failed reads again after pollMs without a wake", async () => {
+  const { source, append, state } = counter();
+  const { events } = await connect({ ...source, pollMs: 50 });
+  const stream = await events.subscribe({ name: "test.item", arguments: { prefix: "" }, delivery: "push" });
+  await until(() => state.reads === 1);
+  state.failing = true;
+  append("missed");
+  await until(() => state.reads === 2);
+  state.failing = false;
+  expect(await take(stream, 1)).toEqual([{ value: "missed" }]);
+  await stream.cancel();
+});
+
+test("a finished run without a branch or a name is still told", async () => {
+  const run = { id: 5, run_attempt: 1, name: null, head_branch: null, head_sha: sha, event: "push" };
+  const done = {
+    ...run,
+    status: "completed",
+    conclusion: "success",
+    html_url: "u",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+  const { events } = await connect(githubRun(github({ [`repos/${repo}/actions/runs/5`]: done })));
+  const told = await events.subscribe({ name: "github.run", arguments: { repo, run_id: 5 }, delivery: "push" });
+  expect(await take(told, 1)).toEqual([
+    expect.objectContaining({ branch: null, workflow: null, conclusion: "success" }),
+  ]);
+  await told.cancel();
 });
 
 test("a subscription whose first read fails is refused and stops watching", async () => {

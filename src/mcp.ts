@@ -64,7 +64,7 @@ class Bell {
 /**
  * Offers `source` for push and poll. The SDK reads a stream on a timer, one read at a time and without a limit on how
  * long one takes, so a stream's read waits for the source's wake: an idle stream reads nothing, and one whose read
- * failed tries again only when something changes.
+ * failed tries again after `pollMs`, or sooner when something changes.
  */
 export function register<Schema extends z.ZodType<Record<string, unknown>>>(
   events: EventsExtension,
@@ -90,7 +90,10 @@ export function register<Schema extends z.ZodType<Record<string, unknown>>>(
       const bell = bells.get(subscriptionId);
       await bell?.take();
       if (signal.aborted) return { events: [], cursor };
-      const found = await source.check(args as z.infer<Schema>, cursor);
+      const found = await source.check(args as z.infer<Schema>, cursor).catch((error) => {
+        if (bell) setTimeout(bell.ring, source.pollMs).unref();
+        throw error;
+      });
       const events = found.events.slice(0, maxEvents);
       const last = events.length < found.events.length ? events.at(-1) : undefined;
       const hasMore = last !== undefined || found.hasMore === true;
@@ -386,8 +389,8 @@ const runInput = z
 type Run = {
   id: number;
   run_attempt: number;
-  name: string;
-  head_branch: string;
+  name: string | null;
+  head_branch: string | null;
   head_sha: string;
   event: string;
   status: string;
@@ -424,8 +427,8 @@ export function githubRun(read: Read = readGitHub): EventSource<typeof runInput>
       repo: z.string(),
       runId: z.number(),
       attempt: z.number(),
-      workflow: z.string(),
-      branch: z.string(),
+      workflow: z.string().nullable(),
+      branch: z.string().nullable(),
       headSha: z.string(),
       trigger: z.string(),
       conclusion: z.string().describe("success, failure, cancelled, skipped, timed_out, action_required or neutral"),
