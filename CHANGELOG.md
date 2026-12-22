@@ -13,6 +13,7 @@ verbatim.
 - **Use your MCP servers on every Claude account.** A server added or removed with `claude mcp add -s user` on one account is added or removed on the others when kiln next starts a Claude session.
 - **Get your sessions back after a slow shutdown.** Kiln offers a conversation again after a restart when it closed up to 15 minutes before the computer went down, up from two minutes.
 - **Carry on when Antigravity runs out of allowance.** Kiln reads the refusal from the conversation itself, so an interactive agy session that hits its quota is handed to another agent, and its history keeps the replies from before agy compacted it.
+- **Hear about it when a moved session needs you.** When a Claude session stops at the "This session belongs to another account" question after an account move, Kiln tells you and the session that started it, and a message sent to it says what it is waiting for.
 
 ## [0.46.4] - 2026-12-21
 

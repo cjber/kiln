@@ -33,6 +33,16 @@ export const autopilotSender = "kiln-autopilot";
 /** A spawned child's exit report carries this prefix; its process is gone, so a reply has nowhere to go. */
 export const spawnSender = "kiln-spawn";
 
+/** Claude's chooser when a conversation resumes on an account that did not start it; kiln never answers it. */
+export function accountTransferShown(output: string | undefined): boolean {
+  return Boolean(output?.includes("This session belongs to another account"));
+}
+
+/** What a session waiting at Claude's account transfer chooser needs the person to do. */
+export function accountTransferNotice(name: string): string {
+  return `${name} is waiting at Claude's "This session belongs to another account" account transfer prompt; open it in kiln and choose which account to continue on`;
+}
+
 /** Each child reports under its own name, so one busy parent can collect more than the per-sender send limit. */
 export const spawnReportSender = (child: string) => `${spawnSender}:${child}`;
 
@@ -432,6 +442,21 @@ function typingHold(name: string): string | undefined {
     : "someone is typing in its terminal; it is delivered once that prompt is sent or cleared";
 }
 
+/** Whether a waiting Claude session's pane shows its account transfer chooser. */
+function accountTransferPane(session: Session): boolean {
+  return (
+    session.agent === "claude" &&
+    session.activity === "waiting" &&
+    session.place.kind === "kiln" &&
+    accountTransferShown(screen(session.place.name)?.text)
+  );
+}
+
+/** Why a waiting Claude session is held, naming its account transfer chooser when the pane shows it. */
+function waitReason(session: Session, wait: string): string {
+  return accountTransferPane(session) ? accountTransferNotice(sessionIdentity(session)) : wait;
+}
+
 /**
  * Why a message for this session waits right now, in the words flush reports, when the wait ends by itself and flush
  * then delivers it. Nothing when it can go now, or when it never goes by itself: it is not running, it reads its
@@ -444,8 +469,9 @@ export function heldBecause(
 ): string | undefined {
   if (!reachable(session)) return undefined;
   const way = route(session, inboxExists, from);
-  if ("wait" in way) return way.wait;
+  if ("wait" in way) return waitReason(session, way.wait);
   if (!("push" in way)) return undefined;
+  if (accountTransferPane(session)) return accountTransferNotice(sessionIdentity(session));
   return way.push === "tmux" && session.place.kind === "kiln" ? typingHold(session.place.name) : undefined;
 }
 
@@ -506,8 +532,15 @@ export async function flush(
           }
           const way = route(session, options.inboxExists, message.from);
           if (!("push" in way)) {
-            if ("wait" in way) held = way.wait;
-            outcomes.set(message.id, { message, delivered: false, reason: routeReason(way) });
+            const reason = "wait" in way ? waitReason(session, way.wait) : routeReason(way);
+            if ("wait" in way) held = reason;
+            outcomes.set(message.id, { message, delivered: false, reason });
+            continue;
+          }
+          if (accountTransferPane(session)) {
+            const reason = accountTransferNotice(sessionIdentity(session));
+            held = reason;
+            outcomes.set(message.id, { message, delivered: false, reason });
             continue;
           }
           if (!claim(message.id, path)) continue;
