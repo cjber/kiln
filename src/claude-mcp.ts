@@ -1,4 +1,13 @@
-import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -31,6 +40,34 @@ const hash = (server: unknown) =>
 const statePath = () =>
   join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln", "claude-mcp.json");
 
+/** Whether kiln can lock and replace `path`, which both write to its folder. */
+function writable(path: string): boolean {
+  try {
+    accessSync(dirname(path), constants.W_OK);
+    accessSync(dirname(realpathSync(path)), constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Run `work` holding the config lock of every path in `paths`. */
+async function withLocks(paths: readonly string[], work: (owned: (path: string) => boolean) => void): Promise<void> {
+  const held = new Map<string, () => boolean>();
+  const lock = async ([path, ...rest]: readonly string[]): Promise<void> => {
+    if (!path) return work((at) => held.get(at)?.() ?? false);
+    await withConfigLock(
+      path,
+      (owned) => {
+        held.set(path, owned);
+        return lock(rest);
+      },
+      lockWaitMs,
+    );
+  };
+  await lock(paths);
+}
+
 /** Set each server in `wanted`, or remove it where its value is undefined, leaving the rest of the config as it is. */
 function writeServers(path: string, wanted: ReadonlyMap<string, unknown>, owned: () => boolean): void {
   const target = realpathSync(path);
@@ -50,8 +87,8 @@ function writeServers(path: string, wanted: ReadonlyMap<string, unknown>, owned:
  * tells a home that removed a server from one that never had it; when two homes changed the same synced server, the
  * one whose config was written last wins. A home that already defined a server differently when kiln first met it, as
  * two accounts with their own tokens do, keeps its own until an edit makes the definitions agree; removing its own
- * gives it the shared one, if there is one. A missing or malformed config is left alone, and a config kiln cannot
- * write now is tried again on the next launch.
+ * gives it the shared one, if there is one. A missing, malformed or read-only config is left alone, and while
+ * another process holds one kiln has to write, every config waits for the next launch.
  */
 export async function syncClaudeMcp(
   accounts: readonly Account[],
@@ -63,11 +100,11 @@ export async function syncClaudeMcp(
   ]);
   const state = (readJson(statePath()) ?? {}) as Record<string, Synced>;
   const homes = [...paths].flatMap((path) => {
-    const config = readJson(path);
+    const config = writable(path) ? readJson(path) : undefined;
     if (!config) return [];
     const servers = object(config.mcpServers) ?? {};
     // Claude keeps the key once it held a server, so a config without it is new or was recreated: it removed nothing.
-    const synced = (config.mcpServers !== undefined && state[path]) || { at: 0, servers: {}, own: {} };
+    const synced = { at: 0, servers: {}, own: {}, ...(config.mcpServers !== undefined && state[path]) };
     return [{ path, servers, synced, writtenAt: statSync(path).mtimeMs }];
   });
   if (homes.length < 2) return;
@@ -88,7 +125,7 @@ export async function syncClaudeMcp(
     let server: unknown;
     if (changed) server = changed.servers[name];
     else if (synced.length)
-      // A home that missed a sync, unreadable or locked then, never outvotes one that had it. One that just dropped
+      // A home that missed a sync, unreadable then, never outvotes one that had it. One that just dropped
       // its own definition says nothing about the shared one.
       server = sharing
         .filter((home) => !home.synced.own[name])
@@ -113,22 +150,14 @@ export async function syncClaudeMcp(
     }
   }
 
-  for (const { path, synced } of homes) {
-    const wanted = changes.get(path) as Map<string, unknown>;
-    const record = settled.get(path) as Synced;
-    try {
-      if (wanted.size) await withConfigLock(path, (owned) => writeServers(path, wanted, owned), lockWaitMs);
-    } catch {
-      // What this home still lacks keeps its old record, so the next launch sees it.
-      record.at = synced.at;
-      for (const name of wanted.keys()) {
-        delete record.servers[name];
-        if (synced.servers[name]) record.servers[name] = synced.servers[name];
-        if (synced.own[name]) record.own[name] = synced.own[name];
-      }
-    }
-    state[path] = record;
-  }
+  // Writing some homes and not others would leave no telling a change that did not spread from one that was undone, so
+  // kiln writes with every lock held or not at all. A write that still fails leaves the state as it was: the next
+  // launch sees the homes already written as changed, and finishes.
+  const writes = homes.filter(({ path }) => changes.get(path)?.size).map(({ path }) => path);
+  await withLocks(writes, (owned) => {
+    for (const path of writes) writeServers(path, changes.get(path) as Map<string, unknown>, () => owned(path));
+  });
+  for (const [path, record] of settled) state[path] = record;
   const saved = statePath();
   mkdirSync(dirname(saved), { recursive: true, mode: 0o700 });
   writeFileSync(`${saved}.${process.pid}`, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
