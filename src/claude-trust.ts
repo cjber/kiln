@@ -41,17 +41,35 @@ function git(dir: string, ...args: string[]): string | undefined {
   return result.exitCode === 0 ? result.stdout.toString() : undefined;
 }
 
+/** The nearest folder at or above `dir` that holds a `.git` entry, as Claude Code finds a repository. */
+function repositoryRoot(dir: string): string | undefined {
+  for (let at = dir; ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return at;
+    if (dirname(at) === at) return undefined;
+  }
+}
+
 /**
- * The folder whose trust covers `dir`, as Claude Code keys it: the main checkout of its git repository, which a
- * worktree shares, or `dir` itself outside one. Undefined for the home directory and the filesystem root.
+ * The folder whose trust covers `dir`, as Claude Code keys it: the nearest repository root, with a linked worktree
+ * mapped to its main checkout, or `dir` itself outside a repository. Claude Code stops at a folder's own `.git` entry,
+ * so a folder whose incomplete `.git` directory git itself ignores still keys trust there. Undefined for the home
+ * directory and the filesystem root.
  */
 export function claudeTrustKey(dir: string): string | undefined {
   const real = realpathSync(dir);
-  // The first entry `git worktree list` prints is always the main working tree, or the bare repository.
-  const [main, ...details] = git(real, "worktree", "list", "--porcelain")?.split("\n\n")[0]?.split("\n") ?? [];
-  const checkout =
-    main?.startsWith("worktree ") && !details.includes("bare") ? main.slice("worktree ".length) : undefined;
-  const key = checkout ?? git(real, "rev-parse", "--show-toplevel")?.trim() ?? real;
+  const repository = repositoryRoot(real);
+  let key = real;
+  if (repository) {
+    if (statSync(join(repository, ".git")).isDirectory()) key = repository;
+    else {
+      // The first entry `git worktree list` prints is always the main working tree, or the bare repository.
+      const [main, ...details] =
+        git(repository, "worktree", "list", "--porcelain")?.split("\n\n")[0]?.split("\n") ?? [];
+      const checkout =
+        main?.startsWith("worktree ") && !details.includes("bare") ? main.slice("worktree ".length) : undefined;
+      key = checkout ?? git(repository, "rev-parse", "--show-toplevel")?.trim() ?? repository;
+    }
+  }
   // Claude never saves trust for the home directory, and trust for the root would cover every folder on the machine.
   return key === realpathSync(homedir()) || key === "/" ? undefined : key;
 }

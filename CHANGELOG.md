@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Interactive Claude spawns start without the folder trust question in a folder with its own `.git` entry.** Kiln records trust under the nearest repository root Claude Code finds, so an incomplete `.git` directory that git itself ignores no longer sends the trust entry to the repository above it.
+
 ## [0.46.4] - 2026-12-21
 
 - **Close a session from Needs you.** Press `Tab` in the terminal orchestrator, select a row, press `x` and confirm with `y`. Kiln checks the session again before closing it.
