@@ -1,5 +1,15 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { syncClaudeMcp } from "./claude-mcp";
@@ -195,17 +205,28 @@ test("removing one definition of a server neither takes nor restores another", a
     await sync();
     expect(held("y")).toEqual([undefined, undefined, "own", "own"]);
 
-    // A server an account added while its config was locked is still removed when another account removes it.
-    write(b, { z: shared });
-    write(a, { w: shared });
-    mkdirSync(`${a}.lock`);
+    // While another process holds a config kiln has to write, no config changes; the next launch spreads every change.
+    for (const path of all) write(path, { u: shared, v: shared });
     await sync();
-    rmdirSync(`${a}.lock`);
-    expect(held("w")).toEqual(Array(4).fill("shared"));
-    write(b, { z: shared });
+    write(a, { u: { url: "edited" }, w: shared });
+    write(b, { u: shared, v: shared, z: shared });
+    const names = ["u", "v", "w", "z"];
+    const before = names.map(held);
+    for (const path of [a, b]) mkdirSync(`${path}.lock`);
+    await expect(sync()).rejects.toThrow("stayed held");
+    expect(names.map(held)).toEqual(before);
+    for (const path of [a, b]) rmdirSync(`${path}.lock`);
     await sync();
-    expect(held("w")).toEqual(Array(4).fill(undefined));
-    expect(held("z")).toEqual(Array(4).fill("shared"));
+    expect(names.map(held)).toEqual(["edited", undefined, "shared", "shared"].map((url) => Array(4).fill(url)));
+
+    // A config kiln cannot write is left out, and holds back no other.
+    chmodSync(homes[3] as string, 0o500);
+    write(a, { u: shared });
+    await sync();
+    expect(held("u")).toEqual(["shared", "shared", "shared", "edited"]);
+    chmodSync(homes[3] as string, 0o700);
+    await sync();
+    expect(held("u")).toEqual(Array(4).fill("shared"));
   } finally {
     if (stateHome === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = stateHome;
