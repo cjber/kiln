@@ -99,7 +99,7 @@ function mtime(path: string): number | undefined {
 /**
  * Run `work` holding the lock Claude Code takes for each write of `path`: proper-lockfile's `<path>.lock` directory,
  * which mkdir creates atomically, owned by whoever set its current mtime. A writer that holds it reads the file fresh,
- * so neither side loses the other's change. `work` is synchronous and far shorter than the stale time, so the lock
+ * so neither side loses the other's change. `work` is far shorter than the stale time, so the lock
  * needs no refresh while kiln holds it; a holder stalled past that time can still have been taken over, so `work`
  * asks `owned` before it commits, and kiln removes the lock only while it is still its own. A stall of the stale time
  * between that check and the next call is still a takeover kiln cannot see: the protocol is advisory, so no holder of
