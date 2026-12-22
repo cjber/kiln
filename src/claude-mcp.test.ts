@@ -103,6 +103,51 @@ test("Claude user-scope MCP servers stay in step across the default and configur
   }
 });
 
+test("a home that defines a server its own way keeps it, and overwrites no other home", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-mcp-own-"));
+  const stateHome = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(dir, "state");
+  try {
+    const accounts = ["a", "b", "c"].map((name) => ({ agent: "claude" as const, name, home: join(dir, name) }));
+    const [a, b, c] = accounts.map(({ home }) => join(home, ".claude.json")) as [string, string, string];
+    for (const { home } of accounts) mkdirSync(home);
+    const servers = (path: string) => JSON.parse(readFileSync(path, "utf8")).mcpServers;
+    const write = (path: string, mcpServers: unknown) => writeFileSync(path, JSON.stringify({ mcpServers }));
+    const token = (value: string) => ({ url: "https://example.test", headers: { Authorization: value } });
+    const sync = (count: number) => syncClaudeMcp(accounts.slice(1, count), a);
+
+    // Two homes in step, then an added account with an older definition of the same server and one of its own.
+    write(a, { x: token("current") });
+    write(b, {});
+    await sync(2);
+    write(c, { x: token("old"), y: token("y") });
+    await sync(3);
+    expect([a, b, c].map((path) => servers(path).x)).toEqual([token("current"), token("current"), token("old")]);
+    expect(servers(a).y).toEqual(token("y"));
+
+    // Removing the shared one does not spread the account's own, and an edit to its own stays there.
+    write(a, { y: token("y") });
+    write(c, { x: token("own"), y: token("y") });
+    await sync(3);
+    await sync(3);
+    expect([a, b, c].map((path) => servers(path).x)).toEqual([undefined, undefined, token("own")]);
+
+    // Homes that differ before the first sync both keep theirs, and share again once they agree.
+    write(a, { y: token("y"), z: token("a") });
+    write(b, { y: token("y"), z: token("b") });
+    await sync(3);
+    await sync(3);
+    expect([a, b, c].map((path) => servers(path).z)).toEqual([token("a"), token("b"), undefined]);
+    write(b, { y: token("y"), z: token("a") });
+    await sync(3);
+    expect(servers(c).z).toEqual(token("a"));
+  } finally {
+    if (stateHome === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = stateHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a Claude session routed to an account finds the servers the default login has", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kiln-mcp-route-"));
   const saved = { HOME: process.env.HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME };
@@ -120,6 +165,17 @@ test("a Claude session routed to an account finds the servers the default login 
     const route = await routeNew("claude", { ...defaults, accounts: [{ agent: "claude", name: "two", home }] });
     expect(route.name).toBe("two");
     expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).mcpServers).toEqual({ peon });
+
+    // Neither a config another process holds nor a state folder kiln cannot write stops or stalls the launch.
+    writeFileSync(join(home, ".claude.json"), "{}");
+    mkdirSync(join(home, ".claude.json.lock"));
+    rmSync(join(dir, "state"), { recursive: true });
+    writeFileSync(join(dir, "state"), "");
+    const started = Date.now();
+    expect((await routeNew("claude", { ...defaults, accounts: [{ agent: "claude", name: "two", home }] })).name).toBe(
+      "two",
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
   } finally {
     usage.mockRestore();
     for (const [name, value] of Object.entries(saved))
