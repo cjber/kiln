@@ -167,41 +167,48 @@ function saveAnswer(device: Remote, at: number, rows: string): void {
 /** One device's sessions, read at most every `refreshMs`. */
 function remoteSource(device: Remote, refreshMs: number, firstMs: number): () => Promise<Discovered> {
   let last = savedAnswer(device);
-  let latest: Discovered | undefined;
-  let pending: Promise<Discovered> | undefined;
+  let pending: Promise<void> | undefined;
+  let finished = false;
+  let failure = "";
   let nextRead = 0;
-  const kept = (problem: string): Discovered => ({
-    sessions:
-      last && Date.now() - last.at < statusesKeptMs
-        ? last.sessions
-        : (last?.sessions ?? []).map((session) => ({ ...session, activity: undefined, turnEnded: undefined })),
-    problem,
-    stale: true,
-    missing: { reason: problem },
-  });
-  const load = async (): Promise<Discovered> => {
+  const shown = (): Discovered => {
+    const current = last !== undefined && Date.now() - last.at < statusesKeptMs;
+    const problem =
+      failure ||
+      (finished && current
+        ? ""
+        : `${device.name} is slow to answer; ${last ? "showing its last list" : "its sessions show when it does"}`);
+    const sessions = last?.sessions ?? [];
+    return {
+      sessions: current
+        ? sessions
+        : sessions.map((session) => ({ ...session, activity: undefined, turnEnded: undefined })),
+      problem,
+      stale: problem !== "",
+      ...(problem ? { missing: { reason: problem } } : {}),
+    };
+  };
+  const load = async (): Promise<void> => {
     try {
       const rows = await runRemote(device, ["sessions", "--json"]);
       last = { at: Date.now(), sessions: decodeRows(rows, device) };
+      failure = "";
       saveAnswer(device, last.at, rows);
-      return { sessions: last.sessions, problem: "", stale: false };
     } catch {
-      return kept(`${device.name} unavailable; showing the last successful list`);
+      failure = `${device.name} unavailable; showing the last successful list`;
     }
+    finished = true;
+    nextRead = Date.now() + refreshMs;
+    pending = undefined;
   };
   return async () => {
-    if (!pending && latest && Date.now() < nextRead) return latest;
-    pending ??= load().then((found) => {
-      latest = found;
-      nextRead = Date.now() + refreshMs;
-      pending = undefined;
-      return found;
-    });
-    return (
-      (await within(pending, latest ? 1_000 : firstMs)) ??
-      latest ??
-      kept(`${device.name} is slow to answer; ${last ? "showing its last list" : "its sessions show when it does"}`)
-    );
+    if (pending || Date.now() >= nextRead) {
+      // Only the refresh that starts a read waits for it, so a device that hangs does not slow every one after it.
+      const wait = !pending || !finished;
+      pending ??= load();
+      if (wait) await within(pending, finished ? 1_000 : firstMs);
+    }
+    return shown();
   };
 }
 

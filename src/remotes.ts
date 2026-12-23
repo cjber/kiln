@@ -87,6 +87,12 @@ export function remoteCommand(remote: Remote, args: readonly string[], tty = fal
   return [...remote.transport, ...(tty ? ["--tty"] : []), remote.device, "--", "kiln", ...args];
 }
 
+const running = new Set<Bun.Subprocess>();
+// A command that stopped waiting for a slow device exits before its transport's timeout, which then never fires.
+process.once("exit", () => {
+  for (const child of running) child.kill();
+});
+
 export async function runRemote(
   remote: Remote,
   args: readonly string[],
@@ -99,7 +105,9 @@ export async function runRemote(
     timeout,
   });
   const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  running.add(child);
   const code = await child.exited;
+  running.delete(child);
   // A transport's own child can hold the pipes open after the timeout has killed the transport.
   if (child.signalCode) throw new Error(`${remote.name}: no answer, transport stopped by ${child.signalCode}`);
   const [stdout, stderr] = await output;

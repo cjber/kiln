@@ -63,7 +63,12 @@ try:
         device("shell", "am", "start", "-W", "-n", "com.cjber.kiln/.ScreenshotActivity", "--es", "screen", screen)
         for _ in range(15):
             device("shell", "uiautomator", "dump", "/sdcard/kiln-screenshot.xml")
-            hierarchy = device("shell", "cat", "/sdcard/kiln-screenshot.xml")
+            try:
+                hierarchy = device("shell", "cat", "/sdcard/kiln-screenshot.xml")
+            except subprocess.CalledProcessError:
+                # uiautomator exits 0 without writing a file until the screen is idle.
+                time.sleep(1)
+                continue
             ready = device("logcat", "-d", "-s", "KilnScreenshot:I", "*:S")
             if marker in hierarchy and "KILN_SCREENSHOT_READY" in ready:
                 break

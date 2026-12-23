@@ -248,7 +248,8 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
     const args = Bun.argv.slice(2).join(" ");
     appendFileSync(${JSON.stringify(calls)}, args + "\\n");
     const answers = {
-      "device-one -- kiln sessions --json": ${JSON.stringify([row])},
+      "device-one -- kiln --version": "kiln",
+      "device-one -- kiln sessions --json": ${JSON.stringify([{ ...row, activity: "idle" }])},
       "device-one -- kiln msg view --json --cursor=7 -- claude:shared": { items: [{ id: "1", kind: "agent", text: "All done" }] },
       "device-one -- kiln msg interrupt --json -- claude:shared": { name: "claude:shared", interrupted: true },
       "device-one -- kiln msg send --json -- claude:shared -": [{ to: "claude:shared", delivered: true }],
@@ -285,6 +286,11 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
     expect(output()).toBe("agent: All done");
     await runMsgCli(["interrupt", "work/claude:shared"]);
     expect(output()).toBe("work/claude:shared: interrupted");
+
+    writeFileSync(transport, "process.exit(255);");
+    await runMsgCli(["send", "--as", "@tester", "work/claude:shared", "still there?"]);
+    expect(output()).toContain("work/claude:shared: queued");
+    expect(mailbox.pending().map((message) => message.body)).toEqual(["still there?"]);
   } finally {
     printed.mockRestore();
     loaded.mockRestore();
