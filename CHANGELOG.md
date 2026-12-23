@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.47.2] - 2026-12-23
+
 - **What you type on your phone reaches Claude on your other computers as your own words.** Kiln passed it on without saying it came from you, so Claude took it for another session's message and refused it as an approval. It is now typed at Claude's prompt, as on this computer, and waits here while Claude is working. Both computers need this version.
 
 ## [0.47.1] - 2026-12-23
