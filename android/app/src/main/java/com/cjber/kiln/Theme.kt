@@ -116,6 +116,7 @@ fun agentColor(agent: Agent): Color =
         Agent.PI -> Tui.purple
         Agent.MUSE -> Tui.yellow
         Agent.AGY -> Tui.peach
+        Agent.NEBULA -> Tui.tealBright
     }
 
 fun agentName(agent: Agent): String =
@@ -127,6 +128,7 @@ fun agentName(agent: Agent): String =
         Agent.PI -> "Pi"
         Agent.MUSE -> "Muse"
         Agent.AGY -> "Agy"
+        Agent.NEBULA -> "Nebula"
     }
 
 fun activityName(activity: Activity): String =

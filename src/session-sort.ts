@@ -4,6 +4,11 @@ import { nestSessions, type Session, sessionDirectory, sessionRepository } from 
 export const sessionSorts = ["last_active", "age", "harness", "directory", "project"] as const;
 export type SessionSort = (typeof sessionSorts)[number];
 
+/** What a session sorts by among the groups: a Nebula run's Channel, another cloud task's title, or its directory. */
+function groupName(session: Session, directory: string): string {
+  return session.place.kind === "cloud" ? (session.place.nebula?.group ?? session.place.title) : directory;
+}
+
 export function sortSessions(sessions: readonly Session[], order: SessionSort): Session[] {
   const compare = (left: Session, right: Session): number => {
     switch (order) {
@@ -14,12 +19,10 @@ export function sortSessions(sessions: readonly Session[], order: SessionSort): 
       case "harness":
         return left.agent.localeCompare(right.agent);
       case "directory":
-        return (left.place.kind === "cloud" ? left.place.title : sessionDirectory(left)).localeCompare(
-          right.place.kind === "cloud" ? right.place.title : sessionDirectory(right),
-        );
+        return groupName(left, sessionDirectory(left)).localeCompare(groupName(right, sessionDirectory(right)));
       case "project":
-        return (left.place.kind === "cloud" ? left.place.title : basename(sessionRepository(left))).localeCompare(
-          right.place.kind === "cloud" ? right.place.title : basename(sessionRepository(right)),
+        return groupName(left, basename(sessionRepository(left))).localeCompare(
+          groupName(right, basename(sessionRepository(right))),
         );
     }
   };

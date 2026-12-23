@@ -167,7 +167,8 @@ private fun demo(
             Agent.OPENCODE,
             Agent.PI,
             Agent.MUSE,
-            Agent.AGY -> null
+            Agent.AGY,
+            Agent.NEBULA -> null
         },
         when (agent) {
             Agent.CODEX -> "Open ChatGPT, then choose this thread"
@@ -177,6 +178,7 @@ private fun demo(
             Agent.PI -> "Open this Pi session in kiln on your computer"
             Agent.MUSE -> "Open this Muse session in kiln on your computer"
             Agent.AGY -> "Open this agy session in kiln on your computer"
+            Agent.NEBULA -> "Open in Nebula"
         },
         agent != Agent.CODEX,
         parent,
@@ -282,8 +284,43 @@ private val demoRows =
                     label = "This job has finished; attach to it in kiln on your computer",
                     branch = "cb/release-notes",
                 ),
+            demo(
+                    "nebula:turn",
+                    Agent.NEBULA,
+                    "Check the nightly build",
+                    "",
+                    Activity.WORKING,
+                    3,
+                    12,
+                    "",
+                )
+                .copy(
+                    where = Place.CLOUD,
+                    computer = "cloud",
+                    nebula = NebulaRun("#releases", "Nebula · Reading the build log"),
+                ),
+            demo(
+                    "claude:rpc",
+                    Agent.CLAUDE,
+                    "Bump the pinned toolchain",
+                    "",
+                    Activity.WAITING,
+                    4,
+                    9,
+                    "",
+                )
+                .copy(
+                    where = Place.CLOUD,
+                    computer = "work-pc",
+                    label = "Open in Nebula",
+                    nebula = NebulaRun("#releases", "Builder · Waiting for approval"),
+                ),
         )
-        .map { it.copy(computer = if (it.id in demoRemote) "cloud-dev" else "laptop") }
+        .map {
+            it.copy(
+                computer = it.computer ?: if (it.id in demoRemote) "cloud-dev" else "laptop"
+            )
+        }
         .map { row ->
             demoProgress[row.id]?.let { (stage, pr) ->
                 // One session opened two more pull requests, in other repositories.

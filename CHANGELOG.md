@@ -9,6 +9,9 @@ verbatim.
 
 ## [Unreleased]
 
+- **See your Nebula agents' runs in kiln.** With the `nebula-ai` CLI installed and signed in, the terminal list, the phone and the web app show every run working or waiting for you, in the cloud or on any of your computers. Each row names its computer, Channel, agent and current step, and opens the run's thread. A run kiln already lists as a session appears once. Set `nebula = false` to leave runs out.
+- **The Android app keeps working when a newer kiln lists an agent it does not know.** It leaves that row out instead of refusing the whole list.
+
 ## [0.47.0] - 2026-12-23
 
 - **Balance new sessions between this computer and a remote device.** With `balance = true` on a `[[remotes]]` entry, a new session in a clean git checkout starts on whichever computer has the most available memory, as long as the other one has the same directory, clean and on the same branch. Everything else starts here as before, including pinned directories and resumed or spawned sessions.

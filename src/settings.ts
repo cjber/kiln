@@ -26,12 +26,14 @@ export type Settings = {
   zoxide: boolean;
   /** Enable provider-native remote control when launching desktop sessions. */
   remoteControl: boolean;
-  /** Include read-only cloud sessions; `claudeCloud` opts into the Claude source. */
+  /** Include read-only cloud sessions: Nebula runs with `nebula`, and the Claude source `claudeCloud` opts into. */
   cloud: boolean;
   /** Native desktop notifications when a top-level session turns from working to needs input, ready or completed. */
   notifications: boolean;
   /** Opt into Claude Code's internal cloud-listing API using its existing login. */
   claudeCloud: boolean;
+  /** List the signed-in person's Nebula runs, in the cloud and on every computer, through the `nebula-ai` CLI. */
+  nebula: boolean;
   /** The native TUI command for each agent; [] hides an agent from the picker. */
   agents: Record<Agent, string[]>;
   /** Let paired phones start sessions and send prompts. Off by default: a phone that can do so can run code here. */
@@ -60,7 +62,16 @@ export const defaults: Settings = {
   cloud: true,
   notifications: true,
   claudeCloud: false,
-  agents: { claude: ["claude"], codex: ["codex"], opencode: ["opencode"], pi: ["pi"], muse: ["muse"], agy: ["agy"] },
+  nebula: true,
+  agents: {
+    claude: ["claude"],
+    codex: ["codex"],
+    opencode: ["opencode"],
+    pi: ["pi"],
+    muse: ["muse"],
+    agy: ["agy"],
+    nebula: [],
+  },
   phoneWrite: false,
   prMessages: false,
   editMessages: true,
@@ -90,7 +101,7 @@ zoxide = true
 # Enable the provider's own remote control for native desktop sessions.
 remote_control = true
 
-# Include read-only cloud sessions (see claude_cloud), refreshed at most once a minute.
+# Include read-only cloud sessions (see nebula and claude_cloud).
 cloud = true
 
 # Notify when a turn finishes (requires notify-send and a desktop notification service).
@@ -99,6 +110,10 @@ notifications = true
 # Opt into Claude cloud listing through its internal API using the existing login.
 # Enter opens the session on claude.ai. This API can change between CLI versions.
 claude_cloud = false
+
+# List your Nebula agent runs, in the cloud and on any computer, when the nebula-ai CLI is
+# installed and signed in. Enter opens the run's thread.
+nebula = true
 
 # kiln serve messages an agent when its pull request's checks fail, it has merge conflicts,
 # it gets a review or it merges. Needs the GitHub CLI and kiln serve running (kiln setup).
@@ -297,6 +312,10 @@ export function parseSettings(source: string, path = settingsPath()): Settings {
       case "claude_cloud":
         if (typeof value !== "boolean") fail(path, "claude_cloud must be true or false");
         settings.claudeCloud = value;
+        break;
+      case "nebula":
+        if (typeof value !== "boolean") fail(path, "nebula must be true or false");
+        settings.nebula = value;
         break;
       case "notifications":
         if (typeof value !== "boolean") fail(path, "notifications must be true or false");

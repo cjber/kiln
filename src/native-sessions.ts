@@ -37,6 +37,7 @@ import {
   type Session,
   SessionDiscoveryUnavailable,
   sessionIdentity,
+  sessionParents,
 } from "./sessions";
 import { loadSettings } from "./settings";
 import { panes, screen, sessionsHidden } from "./tmux";
@@ -959,7 +960,7 @@ export async function listNativeSessions({
       : session,
   );
   // Name accounts from each process before saving rows, so a stopped session resumes in the account it ran on.
-  const accounted = withAccounts(listed);
+  const accounted = withEnvironment(listed);
   let stopped: Session[] = [];
   let problem = "";
   try {
@@ -976,17 +977,16 @@ export async function listNativeSessions({
   const found = attachParents([...accounted, ...stopped]);
   rememberParents(found);
   const missing = claude.kept ? { reason: "claude agents failed or timed out", agent: "claude" as const } : undefined;
-  return { sessions: await closeFinishedChildren(found), problem, missing };
+  return { sessions: await closeFinishedChildren(ownNebulaRuns(found)), problem, missing };
 }
 
-/** Name the account each running session was started on, read from its process's environment. */
-function withAccounts(sessions: Session[]): Session[] {
-  let accounts: ReturnType<typeof loadSettings>["accounts"];
+/** Name the account and the Nebula run each running session was started for, read from its process's environment. */
+function withEnvironment(sessions: Session[]): Session[] {
+  let accounts: ReturnType<typeof loadSettings>["accounts"] = [];
   try {
     accounts = loadSettings().accounts;
   } catch {
     // A settings file that does not load is reported by the list itself; sessions just show no account.
-    return sessions;
   }
   return sessions.map((session) => {
     if (session.pid === undefined) return session;
@@ -997,11 +997,23 @@ function withAccounts(sessions: Session[]): Session[] {
           .map((entry) => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)]),
       );
       const account = accountOf(session.agent, environment, accounts);
-      return account ? { ...session, account } : session;
+      const nebulaRun = environment.NEBULA_RUN_ID;
+      return { ...session, ...(account ? { account } : {}), ...(nebulaRun ? { nebulaRun } : {}) };
     } catch {
       // The process is gone or not ours to read: no account to show.
       return session;
     }
+  });
+}
+
+/** An agent a Nebula run starts inherits the run's id with the rest of its environment, but is not the run. */
+export function ownNebulaRuns(sessions: Session[]): Session[] {
+  const parents = sessionParents(sessions);
+  return sessions.map((session) => {
+    if (session.nebulaRun === undefined) return session;
+    for (let parent = parents.get(session); parent; parent = parents.get(parent))
+      if (parent.nebulaRun === session.nebulaRun) return { ...session, nebulaRun: undefined };
+    return session;
   });
 }
 
