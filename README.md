@@ -307,9 +307,21 @@ Claude cloud listing is opt-in because it uses Claude's internal API. It reads a
 
 ## Remote devices
 
-Install kiln, tmux and your agent CLIs on the Nebula device, and sign in to the agents there.
-Install a version of `nebula-ai` with `devices ssh` on your computer. Put your projects on the
-device before starting sessions. Add a route to your computer's kiln settings:
+Install kiln, tmux and your agent CLIs on the other computer, and sign in to the agents there. Put
+your projects on it before starting sessions. Kiln reaches it over SSH, or as a Nebula device
+through a version of `nebula-ai` with `devices ssh`. Add a route to your computer's kiln settings:
+
+```toml
+[[remotes]]
+name = "work"
+ssh = "work-pc" # a host from your SSH config, or user@host
+# ssh_config = "~/.config/kiln/ssh.conf" # read this file in place of ~/.ssh/config
+paths = ["~/projects"]
+remote_root = "/home/me/projects"
+```
+
+SSH must sign in with a key, without asking anything, and `ssh work-pc kiln --version` must find
+kiln. For a Nebula device, name it with `device` instead:
 
 ```toml
 [[remotes]]

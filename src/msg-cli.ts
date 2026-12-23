@@ -85,7 +85,7 @@ async function observe(
   const settings = loadSettings();
   const named = name === undefined ? undefined : namedRemote(name, settings);
   const remotes = everywhere ? settings.remotes : named ? [named] : [];
-  const found = await discovery()({ kitty: false, remotes });
+  const found = await discovery(undefined, 20_000)({ kitty: false, remotes });
   return { sessions: found.sessions.filter(reachable), missing: found.missing, problem: found.problem };
 }
 

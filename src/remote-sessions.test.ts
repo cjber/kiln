@@ -6,6 +6,58 @@ import type { Remote } from "./remotes";
 import { sessionComputer, sessionRows, sessionTitle } from "./session-list";
 import { answersTo, discovery, sessionIdentity, sessionParents } from "./sessions";
 
+test("a device slow to list its sessions keeps their last statuses and does not hold up the list", async () => {
+  const fixture = mkdtempSync(join(tmpdir(), "kiln-slow-remote-"));
+  try {
+    const transport = join(fixture, "transport.ts");
+    const rows = join(fixture, "rows.json");
+    const slow = join(fixture, "slow");
+    writeFileSync(
+      transport,
+      `import { existsSync } from "node:fs";
+while (existsSync(${JSON.stringify(slow)})) await Bun.sleep(20);
+process.stdout.write(await Bun.file(${JSON.stringify(rows)}).text());
+`,
+    );
+    const row = { name: "codex:one", agent: "codex", cwd: "/p", repository: "/p", startedAt: 1, activity: "working" };
+    writeFileSync(rows, JSON.stringify([row]));
+    writeFileSync(slow, "");
+    const remote: Remote = {
+      name: "work",
+      device: "work",
+      paths: [],
+      remoteRoot: "",
+      transport: [process.execPath, transport],
+    };
+    const discover = discovery(0, 50);
+    const read = async () => {
+      const found = await discover({ kitty: false, remotes: [remote] });
+      return {
+        ...found,
+        activity: found.sessions.filter((session) => session.remote).map((session) => session.activity),
+      };
+    };
+    const first = await read();
+    expect(first.activity).toEqual([]);
+    expect(first.problem).toContain("work is slow to answer");
+
+    rmSync(slow);
+    let answered = await read();
+    for (let tries = 0; !answered.activity.length && tries < 100; tries++) answered = await read();
+    expect(answered.activity).toEqual(["working"]);
+
+    writeFileSync(slow, "");
+    writeFileSync(rows, JSON.stringify([{ ...row, activity: "idle" }]));
+    // The read already under way may have answered before the device slowed down, so read past it.
+    await read();
+    const kept = await read();
+    expect(kept.activity).toEqual(["working"]);
+    expect(kept.stale).toBe(false);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}, 20_000);
+
 test("device discovery scopes identities and retains only the failing device's last rows", async () => {
   const fixture = mkdtempSync(join(tmpdir(), "kiln-remote-sessions-"));
   try {

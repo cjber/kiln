@@ -112,7 +112,26 @@ function decodeRows(text: string, device: Remote): Session[] {
   });
 }
 
-export function remoteSources(refreshMs: number) {
+/** What `read` gives within `ms`, or undefined while it still runs. */
+async function within<T>(read: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read,
+      new Promise<undefined>((done) => {
+        timer = setTimeout(() => done(undefined), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Each device's sessions. A device busy enough to take many seconds over its list keeps the statuses it last gave
+ * until it answers, and never holds up the rest of the list: only its first answer is waited for, up to `firstMs`.
+ */
+export function remoteSources(refreshMs: number, firstMs: number) {
   const sources = new Map<string, () => Promise<Discovered>>();
   return (remotes: readonly Remote[]): Promise<Discovered[]> => {
     const active = new Set(remotes.map((remote) => JSON.stringify(remote)));
@@ -123,23 +142,25 @@ export function remoteSources(refreshMs: number) {
         let read = sources.get(key);
         if (!read) {
           const load = keepLast(
-            async () => decodeRows(await runRemote(remote, ["sessions", "--json"], { timeout: 5_000 }), remote),
+            async () => decodeRows(await runRemote(remote, ["sessions", "--json"]), remote),
             remote.name,
           );
           let pending: Promise<Discovered> | undefined;
           let cached: Discovered | undefined;
           let nextRead = 0;
           read = async () => {
-            if (pending) return pending;
-            if (cached && Date.now() < nextRead) return cached;
-            pending = load();
-            try {
-              cached = await pending;
+            if (!pending && cached && Date.now() < nextRead) return cached;
+            pending ??= load().then((found) => {
+              cached = found;
               nextRead = Date.now() + refreshMs;
-              return cached;
-            } finally {
               pending = undefined;
-            }
+              return found;
+            });
+            const reason = `${remote.name} is slow to answer; its sessions show when it does`;
+            return (
+              (await within(pending, cached ? 1_000 : firstMs)) ??
+              cached ?? { sessions: [], problem: reason, stale: true, missing: { reason } }
+            );
           };
           sources.set(key, read);
         }

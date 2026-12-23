@@ -2,13 +2,17 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { availableMemory, cleanCheckout } from "./room";
 import { isFullName } from "./sessions";
 import type { Settings } from "./settings";
+import { shellCommand } from "./tmux";
 
 export type Remote = {
   name: string;
   device: string;
   paths: string[];
   remoteRoot: string;
-  transport: string[];
+  /** A command that takes `[--tty] DEVICE -- kiln ARG...`, or "ssh" for kiln's own connection to the SSH host `device`. */
+  transport: string[] | "ssh";
+  /** An SSH config file to use in place of the user's own. */
+  sshConfig?: string;
   balance?: boolean;
 };
 
@@ -63,6 +67,23 @@ export async function balancedDirectory(
 }
 
 export function remoteCommand(remote: Remote, args: readonly string[], tty = false): string[] {
+  if (remote.transport === "ssh") {
+    // Machine commands share one connection, so a refresh every few seconds does not sign in each time. The fallback
+    // directory is private too: another user could listen on a socket whose name they can guess in /tmp.
+    const socket = `${process.env.XDG_RUNTIME_DIR || "~/.ssh"}/kiln-%C`;
+    const machine = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15"].concat(
+      "ControlMaster=auto",
+      `ControlPath=${socket}`,
+      "ControlPersist=5m",
+    );
+    return [
+      "ssh",
+      ...(remote.sshConfig ? ["-F", remote.sshConfig] : []),
+      ...(tty ? ["-tt"] : ["-T", ...machine.flatMap((option) => ["-o", option])]),
+      remote.device,
+      shellCommand(["kiln", ...args]),
+    ];
+  }
   return [...remote.transport, ...(tty ? ["--tty"] : []), remote.device, "--", "kiln", ...args];
 }
 
