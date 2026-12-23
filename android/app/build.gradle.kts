@@ -12,8 +12,8 @@ android {
         applicationId = "com.cjber.kiln"
         minSdk = 26
         targetSdk = 37
-        versionCode = 115
-        versionName = "0.46.4"
+        versionCode = 116
+        versionName = "0.46.5"
     }
     buildFeatures { compose = true }
     compileOptions {
