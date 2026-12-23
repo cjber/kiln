@@ -224,15 +224,14 @@ async function capture(
   expected: readonly string[],
   initial: string,
   rows: number,
-  columns = cols,
 ) {
-  const setup = createTestApp({ view: app.view, keys: app.keys, columns, rows });
+  const setup = createTestApp({ view: app.view, keys: app.keys, columns: cols, rows });
   const path = join(scratch, `${name}.svg`);
   try {
     app.start?.(() => setup.frame.redraw());
     await reach(setup, name, [], [initial]);
     await reach(setup, name, keys, expected);
-    await Bun.write(path, svg(setup, rows, columns));
+    await Bun.write(path, svg(setup, rows, cols));
   } finally {
     app.stop?.();
   }
