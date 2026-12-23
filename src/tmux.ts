@@ -33,12 +33,16 @@ function pidNamespace(): string | undefined {
 }
 
 /**
- * Whether this process namespace is a whole system rather than a sandbox: a WSL distribution runs in a namespace of its
- * own with systemd as its first process, and its sessions live in there too. `NSpid` lists one id per namespace below
- * the one `/proc` shows, so a second id means that first process belongs to the system outside.
+ * Whether this process is in a WSL distribution rather than a sandbox: WSL gives each one a process namespace of its
+ * own, with systemd or WSL's `init(<name>)` first, and its sessions live in there too. `NSpid` lists one id per
+ * namespace below the one `/proc` shows, so a second id means that first process is outside a sandbox.
  */
-export function bootedNamespace(init = procText("/proc/1/comm"), status = procText("/proc/self/status")): boolean {
-  return init.trim() === "systemd" && /^NSpid:\s+\d+$/m.test(status);
+export function inWslSystem(
+  kernel = procText("/proc/sys/kernel/osrelease"),
+  init = procText("/proc/1/comm"),
+  status = procText("/proc/self/status"),
+): boolean {
+  return /microsoft/i.test(kernel) && /^(systemd\n?$|init\()/.test(init) && /^NSpid:\s+\d+$/m.test(status);
 }
 
 function procText(path: string): string {
@@ -75,9 +79,9 @@ function connectError(socket: string): Promise<string | undefined> {
 export async function sessionsHidden(
   namespace = pidNamespace(),
   socket = tmuxSocket(),
-  booted = bootedNamespace(),
+  wsl = inWslSystem(),
 ): Promise<string | undefined> {
-  if (namespace !== undefined && namespace !== hostPidNamespace && !booted)
+  if (namespace !== undefined && namespace !== hostPidNamespace && !wsl)
     return "kiln runs in a process namespace of its own (sandboxed?), so it cannot see the sessions running outside it";
   const code = await connectError(socket);
   // No socket, or none listening, is a kiln with no sessions; a refusal is a kiln this process may not reach.

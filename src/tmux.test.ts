@@ -12,7 +12,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bootedNamespace, panes, sessionsHidden, tmuxSocket, zombieStatus } from "./tmux";
+import { inWslSystem, panes, sessionsHidden, tmuxSocket, zombieStatus } from "./tmux";
 import { killServer } from "./tmux-server";
 
 const host = "pid:[4026531836]";
@@ -24,11 +24,16 @@ test("a process in a namespace of its own cannot see the sessions, and says so",
 });
 
 test("a WSL distribution is a system of its own, not a sandbox", async () => {
-  expect(bootedNamespace("systemd\n", "Name:\tbun\nNSpid:\t3922\nNSpgid:\t3922\n")).toBe(true);
+  const kernel = "6.18.58.1-microsoft-standard-WSL2\n";
+  expect(inWslSystem(kernel, "systemd\n", "Name:\tbun\nNSpid:\t3922\nNSpgid:\t3922\n")).toBe(true);
+  // With systemd off, WSL's own init is first, its name cut to the 15 characters the kernel keeps.
+  expect(inWslSystem(kernel, "init(archlinux)\n", "NSpid:\t391\n")).toBe(true);
   expect(await sessionsHidden("pid:[4026532184]", "/nonexistent/kiln", true)).toBeUndefined();
-  // A sandbox's first process is its own launcher; one that kept the host's /proc shows an id in each namespace.
-  expect(bootedNamespace("bwrap\n", "NSpid:\t2\n")).toBe(false);
-  expect(bootedNamespace("systemd\n", "NSpid:\t3922\t2\n")).toBe(false);
+  // A sandbox's first process is its own launcher; one that kept the system's /proc shows an id in each namespace.
+  expect(inWslSystem(kernel, "bwrap\n", "NSpid:\t2\n")).toBe(false);
+  expect(inWslSystem(kernel, "systemd\n", "NSpid:\t3922\t2\n")).toBe(false);
+  // A container that boots systemd elsewhere can share kiln's state while the host's processes stay hidden.
+  expect(inWslSystem("7.3.9-1-cachyos\n", "systemd\n", "NSpid:\t391\n")).toBe(false);
 });
 
 test("a refused tmux socket is reported, and a missing or listening one is a kiln it can reach", async () => {
