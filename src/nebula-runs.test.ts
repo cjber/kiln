@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { isNebulaRun, loadNebulaRuns, parseNebulaRuns, withoutListedRuns } from "./nebula-runs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GhShare } from "./gh-shared";
+import { isNebulaRun, loadNebulaRuns, parseNebulaRuns, sharedNebulaRuns, withoutListedRuns } from "./nebula-runs";
 import { sessionComputer, sessionRows } from "./session-list";
 import type { Session } from "./sessions";
 
@@ -100,8 +104,8 @@ test("a run whose own session is listed is dropped, on this computer or a remote
 test("a signed-out or older CLI has no runs, and any other failure says why", async () => {
   const error = (code: string, message: string) => JSON.stringify({ error: { code, message } });
   expect(await loadNebulaRuns(print(JSON.stringify([run]), 0, "stdout"))).toHaveLength(1);
-  expect(await loadNebulaRuns(print(error("auth_required", "Sign in"), 3))).toEqual([]);
-  expect(await loadNebulaRuns(print(error("usage", "Unknown command"), 2))).toEqual([]);
+  expect(await loadNebulaRuns(print(error("auth_required", "Sign in"), 3))).toBeUndefined();
+  expect(await loadNebulaRuns(print(error("usage", "Unknown command"), 2))).toBeUndefined();
   expect(loadNebulaRuns(print(`warning\n${error("network", "Could not reach Nebula")}`, 1))).rejects.toThrow(
     "Nebula runs unavailable: Could not reach Nebula",
   );
@@ -110,4 +114,50 @@ test("a signed-out or older CLI has no runs, and any other failure says why", as
   expect(Date.now() - started).toBeLessThan(10_000);
   expect(() => parseNebulaRuns("{}")).toThrow("invalid run list");
   expect(() => parse({ id: "x" })).toThrow("invalid run");
+});
+
+test("kiln processes share one answer, asked for less often while nothing runs or nobody is signed in", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-nebula-"));
+  try {
+    let clock = Date.now();
+    let calls = 0;
+    let answer: () => Promise<Session[] | undefined> = async () => parse(run);
+    const read = () =>
+      sharedNebulaRuns(
+        () => {
+          calls++;
+          return answer();
+        },
+        new GhShare(dir),
+        "cli",
+        () => clock,
+      );
+    const callsAfter = async (ms: number) => {
+      clock += ms;
+      await read().catch(() => {});
+      return calls;
+    };
+
+    // The second process finds the first one asking and does not ask as well.
+    const [first, second] = await Promise.all([read(), read()]);
+    expect([first.length, second.length, calls]).toEqual([1, 0, 1]);
+    expect(await read()).toEqual(first);
+    expect(await callsAfter(29_000)).toBe(1);
+
+    answer = async () => [];
+    expect(await callsAfter(2_000)).toBe(2);
+    expect(await callsAfter(59_000)).toBe(2);
+    answer = async () => undefined;
+    expect(await callsAfter(2_000)).toBe(3);
+    expect(await callsAfter(299_000)).toBe(3);
+
+    answer = async () => {
+      throw new Error("offline");
+    };
+    expect(await callsAfter(2_000)).toBe(4);
+    expect(read()).rejects.toThrow("offline");
+    expect(await callsAfter(59_000)).toBe(4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

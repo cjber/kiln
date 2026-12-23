@@ -1,10 +1,20 @@
+import { join } from "node:path";
 import { cloudCache } from "./cloud";
+import { GhShare } from "./gh-shared";
 import type { Session } from "./sessions";
+import { statusCacheDir } from "./status-cache";
 
-/** One command lists every run in every workspace, and costs over a second of processor time. */
-const refreshMs = 20_000;
-/** A computer under heavy load takes many seconds to start the command. */
-const timeoutMs = 45_000;
+/**
+ * How long one answer serves every kiln process on the computer. Asking starts the CLI, over a second of processor
+ * time, so it is asked less while nothing runs and least while there is nobody to ask for.
+ */
+const workingMs = 30_000;
+const idleMs = 60_000;
+const signedOutMs = 5 * 60_000;
+/** How often a process looks at the shared answer, which is one small file. */
+const lookMs = 3_000;
+/** A computer under heavy load takes many seconds to start the command. A claim on the answer lasts 30 seconds. */
+const timeoutMs = 25_000;
 
 /** The harnesses kiln also starts itself; a run on any other harness, or on Nebula's own engine, reads as Nebula. */
 const harnessAgents: Record<string, Session["agent"]> = {
@@ -63,9 +73,9 @@ export function parseNebulaRuns(output: string): Session[] {
 
 /**
  * Runs the CLI and reads its answer. With nobody signed in there are no runs to list, and a CLI from before
- * `runs list` has none to give, so neither is a problem to show on every refresh.
+ * `runs list` has none to give, so neither is a problem to show on every refresh: both answer undefined.
  */
-export async function loadNebulaRuns(command: string[], timeout = timeoutMs): Promise<Session[]> {
+export async function loadNebulaRuns(command: string[], timeout = timeoutMs): Promise<Session[] | undefined> {
   // Its own process group: the installed command is a launcher, and killing it alone leaves the CLI holding the pipes.
   const child = Bun.spawn(command, { stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   let late = false;
@@ -92,19 +102,63 @@ export async function loadNebulaRuns(command: string[], timeout = timeoutMs): Pr
       // Anything but the CLI's own error line, such as a warning.
     }
   }
-  if (failure?.code === "auth_required" || failure?.code === "usage") return [];
+  if (failure?.code === "auth_required" || failure?.code === "usage") return undefined;
   throw new Error(
     `Nebula runs unavailable: ${text(failure?.message)?.split("\n")[0] ?? `nebula-ai exited with ${code}`}`,
   );
 }
 
+type Answer = { sessions: Session[]; problem?: string; forMs: number };
+
+async function ask(load: () => Promise<Session[] | undefined>): Promise<Answer> {
+  try {
+    const sessions = await load();
+    return { sessions: sessions ?? [], forMs: !sessions ? signedOutMs : sessions.length ? workingMs : idleMs };
+  } catch (error) {
+    return { sessions: [], problem: error instanceof Error ? error.message : String(error), forMs: idleMs };
+  }
+}
+
+/** The runs every kiln process on the computer shares: one of them asks, and the others read its answer. */
+export async function sharedNebulaRuns(
+  load: () => Promise<Session[] | undefined>,
+  share: GhShare,
+  key: string,
+  now = Date.now,
+): Promise<Session[]> {
+  const current = () => {
+    const last = share.read<Answer>(key);
+    return last?.value && now() - last.at < last.value.forMs ? last.value : undefined;
+  };
+  let answer = current();
+  if (!answer) {
+    const release = share.claim(key);
+    if (release) {
+      try {
+        answer = current();
+        if (!answer) {
+          answer = await ask(load);
+          share.write(key, answer, now());
+        }
+      } finally {
+        release();
+      }
+    } else answer = share.read<Answer>(key)?.value;
+  }
+  if (answer?.problem) throw new Error(answer.problem);
+  return answer?.sessions ?? [];
+}
+
 const snapshot = cloudCache(
   async () => {
     const cli = Bun.which("nebula-ai");
-    return cli ? loadNebulaRuns([cli, "runs", "list", "--json"]) : [];
+    if (!cli) return [];
+    const share = new GhShare(join(statusCacheDir(), "nebula"));
+    const key = `${cli}\0${process.env.NEBULA_HOME ?? ""}`;
+    return sharedNebulaRuns(() => loadNebulaRuns([cli, "runs", "list", "--json"]), share, key);
   },
   Date.now,
-  refreshMs,
+  lookMs,
 );
 
 export const nebulaRunsSnapshot = () => snapshot();

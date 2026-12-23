@@ -308,7 +308,7 @@ Set an agent command to `[]` to hide it from the new-session picker. `detach_key
 
 `sort` accepts `project`, `directory`, `last_active`, `age` and `harness`. `project` groups sessions by git repository, with linked worktrees under the repository that owns them; a directory outside git is its own group. Within a group, sessions are ordered by their most recent provider update, and the time since that update fades from green to grey as it ages. Branches are reread from the session directory on refresh.
 
-Claude cloud listing is opt-in because it uses Claude's internal API. It reads an existing OAuth login and never accepts arbitrary API origins. Cloud reads are cached and refreshed asynchronously, Claude at most once per minute and Nebula every 20 seconds; provider failures retain the last successful list and show an error. `nebula = false` leaves Nebula runs out, and `cloud = false` leaves out both.
+Claude cloud listing is opt-in because it uses Claude's internal API. It reads an existing OAuth login and never accepts arbitrary API origins. Cloud reads are cached and refreshed asynchronously, Claude at most once per minute, and Nebula every 30 seconds while a run is listed or every minute otherwise, once for every kiln on the computer; provider failures retain the last successful list and show an error. `nebula = false` leaves Nebula runs out, and `cloud = false` leaves out both.
 
 ## Remote devices
 
