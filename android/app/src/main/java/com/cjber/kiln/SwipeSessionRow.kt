@@ -23,6 +23,7 @@ fun SwipeSessionRow(
     hide: () -> Unit,
     restore: () -> Unit,
     progress: Boolean = false,
+    showComputer: Boolean = false,
 ) {
     val action by rememberUpdatedState(if (hidden) restore else hide)
     val label = if (hidden) "Restore" else "Hide"
@@ -61,7 +62,7 @@ fun SwipeSessionRow(
                 }
         },
     ) {
-        if (progress) ProgressCard(item.row, now, open, details)
-        else SessionCard(item, now, expanded, open, details, toggle)
+        if (progress) ProgressCard(item.row, now, open, details, showComputer)
+        else SessionCard(item, now, expanded, open, details, toggle, showComputer)
     }
 }

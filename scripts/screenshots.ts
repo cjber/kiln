@@ -10,13 +10,11 @@
 
 import "./demo-home";
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppOptions, type Color, createTestApp } from "tui";
 import { createApp } from "../src/app";
-import type { DashboardRow, DashboardSnapshot, PullRequest } from "../src/dashboard";
-import type { RepoActivity, RepoPr } from "../src/dashboard-repos";
 import type { Ledger } from "../src/edits";
 import { createEditsView } from "../src/edits-view";
 import type { QuotaAccount } from "../src/quota";
@@ -25,6 +23,18 @@ import { defaults } from "../src/settings";
 import type { Skill } from "../src/skills";
 import { createSkillsView } from "../src/skills-view";
 import { color } from "../src/tui";
+
+// The pc column shows this computer's name, so draw under a fixed one in a private UTS namespace.
+if (hostname() !== "laptop") {
+  const command = 'hostname laptop && exec "$@"';
+  const drawn = Bun.spawnSync(
+    ["unshare", "-r", "--uts", "sh", "-c", command, "sh", process.execPath, ...Bun.argv.slice(1)],
+    {
+      stdio: ["inherit", "inherit", "inherit"],
+    },
+  );
+  process.exit(drawn.exitCode);
+}
 
 const cols = 92;
 const rows = 17;
@@ -439,283 +449,14 @@ async function shootEdits(
   await capture(view, name, keys, expected, initial, rows + 4);
 }
 
-async function shootDashboard(): Promise<void> {
-  const now = Date.now();
-  const minutesAgo = (minutes: number) => now - minutes * 60_000;
-  const ownerOf = (repository: string) =>
-    ["nebula", "nebula-desktop", "fastbrowse", "parallax"].includes(repository) ? "agent-labs-dev" : "cjber";
-  const pull = (
-    repository: string,
-    number: number,
-    mode: "green" | "checks" | "failing" | "conflict" | "draft" | "done",
-    title = `Pull request ${number}`,
-  ): PullRequest => ({
-    number,
-    url: `https://github.com/${ownerOf(repository)}/${repository}/pull/${number}`,
-    state: mode === "done" ? "MERGED" : "OPEN",
-    draft: mode === "draft",
-    additions: 84,
-    deletions: 17,
-    queued: false,
-    checks: {
-      passed: mode === "failing" ? 2 : 4,
-      failed: mode === "failing" ? 1 : 0,
-      running: mode === "checks" ? 2 : 0,
-    },
-    repository,
-    title,
-    createdAt: now - number * 9 * 60_000,
-    mergeable: mode === "conflict" ? "CONFLICTING" : "MERGEABLE",
-  });
-  const row = (
-    title: string,
-    agent: string,
-    activity: Session["activity"],
-    project: string,
-    options: { prs?: PullRequest[]; lastActiveAt?: number } = {},
-  ): DashboardRow => ({
-    title,
-    agent,
-    activity,
-    project,
-    lastActiveAt: options.lastActiveAt ?? minutesAgo(1),
-    prs: options.prs ?? [],
-  });
-  const rows: DashboardRow[] = [
-    row("Addon releases, quest XP, asset rules", "Claude", "working", "tweaks-forever", {
-      lastActiveAt: minutesAgo(0),
-    }),
-    row("Quest XP on the XP bar", "OpenCode", "working", "tweaks-forever"),
-    row("Pre-Legion asset age check", "OpenCode", "working", "forever-core"),
-    row("Minimap button replaces micro button", "OpenCode", "working", "forever-core", {
-      prs: [pull("forever-core", 388, "checks")],
-    }),
-    row("Hunter aspect WeakAura", "Claude", "waiting", "tweaks-forever", {
-      prs: [pull("tweaks-forever", 412, "checks")],
-      lastActiveAt: minutesAgo(4),
-    }),
-    row("Nameplate arrows, micro glyph", "OpenCode", "working", "adventure-guide-forever"),
-    row("Journal filter, tier frame recolour", "OpenCode", "waiting", "field-guide-forever"),
-    row("Fix the tray icon", "Claude", "working", "nebula", { lastActiveAt: minutesAgo(8) }),
-    row("Land the share sheet", "Claude", "waiting", "nebula", {
-      prs: [pull("nebula", 224, "green")],
-      lastActiveAt: minutesAgo(12),
-    }),
-    row("Reduce the cold start", "Claude", "working", "nebula", {
-      prs: [pull("nebula", 221, "green")],
-      lastActiveAt: minutesAgo(16),
-    }),
-    row("Window chrome follows the system", "Codex", "waiting", "nebula-desktop", { lastActiveAt: minutesAgo(12) }),
-    row("Offline queue for messages", "OpenCode", "working", "nebula-mobile"),
-    row("Refresh the shared skill list", "Pi", "idle", "skills", { lastActiveAt: minutesAgo(74) }),
-  ];
-
-  // Thirty days of merged and closed pull requests across the fixture's repositories, the same every run.
-  const names = [
-    "tweaks-forever",
-    "forever-core",
-    "nebula",
-    "adventure-guide-forever",
-    "field-guide-forever",
-    "kiln",
-    "skills",
-    "nebula-desktop",
-    "skillup-forever",
-    "legacy-forever",
-    "fastbrowse",
-    "keeper",
-    "dotfiles",
-    "parallax",
-  ];
-  const repoPrs: RepoPr[] = [];
-  for (let day = 0; day < 30; day++)
-    for (let index = 0; index < 6 + ((day * 7) % 11); index++) {
-      const which = (day * 3 + index * 5) % names.length;
-      const closedAt = now - day * 86_400_000 - index * 47 * 60_000;
-      repoPrs.push({
-        repository: `${ownerOf(names[which] ?? "")}/${names[which]}`,
-        number: 900 - day * 20 - index,
-        title:
-          ["Quest XP on the XP bar", "Minimap button replaces micro button", "Reconnect after sleep", "Journal filter"][
-            index % 4
-          ] ?? "",
-        openedAt: closedAt - (10 + ((index * 13) % 50)) * 60_000,
-        closedAt,
-        merged: index % 9 !== 8,
-        additions: 40 + ((day * 37 + index * 91) % 900),
-        deletions: 5 + ((day * 17 + index * 53) % 300),
-      });
-    }
-  // Repositories with nothing merged for over a week sit as chips along the bottom.
-  for (const [index, name] of ["oxide", "gantry", "shrike", "mayhem-fm"].entries()) {
-    const closedAt = now - (9 + index * 5) * 86_400_000;
-    repoPrs.push({
-      repository: `cjber/${name}`,
-      number: 40 + index,
-      title: "Tidy the README",
-      openedAt: closedAt - 3_600_000,
-      closedAt,
-      merged: true,
-      additions: 12,
-      deletions: 4,
-    });
-  }
-  const repos: RepoActivity = { prs: repoPrs, missing: 0, days: 30 };
-  const snapshot: DashboardSnapshot = {
-    updatedAt: now,
-    problem: "",
-    checking: 0,
-    rows,
-    openPrs: [
-      pull("nebula", 230, "conflict", "Reconnect after sleep"),
-      pull("nebula", 224, "green", "Land the share sheet"),
-      pull("nebula", 221, "green", "Reduce the cold start"),
-      pull("kiln", 77, "failing", "Journal filter for the edits view"),
-      pull("skillup-forever", 52, "failing", "Recipe tooltips show skill-up odds"),
-      pull("nebula-desktop", 118, "green", "Window chrome follows the system"),
-      pull("fastbrowse", 64, "green", "Keep downloads in the profile"),
-      pull("tweaks-forever", 412, "checks", "Hunter aspect WeakAura"),
-      pull("forever-core", 388, "checks", "Minimap button replaces micro button"),
-      pull("skills", 31, "draft", "Refresh the shared skill list"),
-    ],
-  };
-
-  // The page reads the browser's clock, so pin it to the fixture's.
-  const page = readFileSync(join(import.meta.dir, "..", "src", "dashboard.html"), "utf8").replace(
-    "<script>",
-    `<script>Date.now = () => ${now};`,
-  );
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    idleTimeout: 0,
-    fetch(request) {
-      const path = new URL(request.url).pathname;
-      if (path === "/")
-        return new Response(page, {
-          headers: { "Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8" },
-        });
-      if (path === "/v1/repos") return Response.json(repos);
-      if (path === "/v1/events") {
-        const stream = new ReadableStream<string>({
-          start(controller) {
-            controller.enqueue(`data: ${JSON.stringify(snapshot)}\n\n`);
-          },
-        });
-        return new Response(stream, { headers: { "Cache-Control": "no-store", "Content-Type": "text/event-stream" } });
-      }
-      return new Response("Not found\n", { status: 404 });
-    },
-  });
-  try {
-    const chrome = ["google-chrome-stable", "google-chrome", "chromium"].map((name) => Bun.which(name)).find(Boolean);
-    if (!chrome) {
-      console.log("skipped assets/dashboard.png: Chrome is not installed");
-      return;
-    }
-    const output = join(out, "dashboard.png");
-    const profile = join(scratch, "chrome");
-    const debugPortPath = join(profile, "DevToolsActivePort");
-    const stderr = Bun.file(join(scratch, "chrome.stderr"));
-    const browser = Bun.spawn(
-      [
-        chrome,
-        "--headless=new",
-        "--no-sandbox",
-        "--disable-gpu",
-        "--hide-scrollbars",
-        "--force-dark-mode",
-        "--window-size=1440,760",
-        "--remote-debugging-port=0",
-        `--user-data-dir=${profile}`,
-        `http://127.0.0.1:${server.port}/`,
-      ],
-      { stdout: "ignore", stderr },
-    );
-    try {
-      let port = 0;
-      for (let tries = 0; tries < 100 && !port; tries++) {
-        if (browser.exitCode !== null || browser.signalCode !== null) break;
-        try {
-          port = Number(readFileSync(debugPortPath, "utf8").split("\n")[0]);
-        } catch {
-          // Chrome creates the port file once it is ready for debug connections.
-        }
-        if (!port) await Bun.sleep(50);
-      }
-      if (!port) {
-        const exit = browser.signalCode ?? browser.exitCode;
-        const reason = exit === null ? "startup timed out" : `process exited (${exit})`;
-        const diagnostic = (await stderr.text()).trim();
-        throw new Error(
-          `Chrome did not open its debug port: ${reason} (TMPDIR: ${tmpdir()})${diagnostic ? `\n${diagnostic}` : ""}`,
-        );
-      }
-      let target: { webSocketDebuggerUrl?: string } | undefined;
-      for (let tries = 0; tries < 100 && !target; tries++) {
-        const targets = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as {
-          type: string;
-          url: string;
-          webSocketDebuggerUrl?: string;
-        }[];
-        target = targets.find((entry) => entry.type === "page" && entry.url.startsWith("http://127.0.0.1"));
-        if (!target) await Bun.sleep(50);
-      }
-      if (!target?.webSocketDebuggerUrl) throw new Error("Chrome opened no dashboard page");
-      const socket = new WebSocket(target.webSocketDebuggerUrl);
-      await new Promise<void>((resolve, reject) => {
-        socket.onopen = () => resolve();
-        socket.onerror = () => reject(new Error("Chrome debug socket failed"));
-      });
-      const waiting = new Map<number, (message: { result?: Record<string, unknown> }) => void>();
-      let next = 0;
-      socket.onmessage = (event) => {
-        const message = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown> };
-        if (message.id !== undefined) waiting.get(message.id)?.(message);
-        if (message.id !== undefined) waiting.delete(message.id);
-      };
-      const send = (method: string, params: object = {}) =>
-        new Promise<{ result?: Record<string, unknown> }>((resolve) => {
-          const id = ++next;
-          waiting.set(id, resolve);
-          socket.send(JSON.stringify({ id, method, params }));
-        });
-      // The first event stream frame draws the repository rows; wait for it before taking the picture.
-      for (let tries = 0; ; tries++) {
-        const evaluated = await send("Runtime.evaluate", {
-          expression: "document.querySelectorAll('.lr').length",
-          returnByValue: true,
-        });
-        const result = evaluated.result as { result?: { value?: number } } | undefined;
-        if ((result?.result?.value ?? 0) > 0) break;
-        if (tries === 99) throw new Error("Dashboard did not render any repository rows");
-        await Bun.sleep(50);
-      }
-      await Bun.sleep(250);
-      const shot = await send("Page.captureScreenshot", { format: "png", fromSurface: true });
-      const data = (shot.result as { data?: string } | undefined)?.data;
-      if (!data) throw new Error("Chrome captured no dashboard image");
-      await Bun.write(output, Buffer.from(data, "base64"));
-      socket.close();
-    } finally {
-      browser.kill();
-      await browser.exited;
-    }
-    console.log("assets/dashboard.png");
-  } finally {
-    server.stop(true);
-  }
-}
-
 try {
-  await shoot("list", ["j"], ["Codex · fix/retry-backoff", "[cloud-dev] Cache map tiles"]);
+  await shoot("list", ["j"], ["Codex · fix/retry-backoff", "cloud-dev", "Cache map tiles"]);
   await shoot("unavailable", [], ["status unavailable from provider"]);
   await shoot("archive", ["j", "x"], ["archive Codex in ~/code/atlas? y to confirm"]);
   await shoot("new", ["n", "l", "l"], ["[Codex]", "h/l or j/k pick agent"]);
   await shoot("skills", ["p"], ["kiln skills · project"], "kiln skills");
   await shootEdits("edits", [], ["f follow newest edit"]);
   await shootEdits("edits-file", ["enter"], ["]/[ next change"]);
-  await shootDashboard();
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

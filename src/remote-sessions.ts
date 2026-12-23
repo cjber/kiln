@@ -1,10 +1,11 @@
-import { isAbsolute } from "node:path";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
 import { type Remote, runRemote } from "./remotes";
 import {
   agents,
   type Discovered,
   isFullName,
-  keepLast,
   listSessions,
   openable,
   remoteIdentity,
@@ -112,7 +113,110 @@ function decodeRows(text: string, device: Remote): Session[] {
   });
 }
 
-export function remoteSources(refreshMs: number) {
+/** What `read` gives within `ms`, or undefined while it still runs. */
+async function within<T>(read: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read,
+      new Promise<undefined>((done) => {
+        timer = setTimeout(() => done(undefined), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** How long a device's last statuses stand for it while it does not answer; after that they show as unknown. */
+const statusesKeptMs = 5 * 60_000;
+
+type Answer = { at: number; sessions: Session[] };
+
+const savedPath = (device: Remote) =>
+  join(
+    process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"),
+    "kiln",
+    "remote-sessions",
+    `${Bun.hash(JSON.stringify(device)).toString(16)}.json`,
+  );
+
+/** The rows a device last gave any kiln here, so a list just opened shows them before the device answers. */
+function savedAnswer(device: Remote): Answer | undefined {
+  try {
+    const { at, rows } = JSON.parse(readFileSync(savedPath(device), "utf8"));
+    return typeof at === "number" ? { at, sessions: decodeRows(rows, device) } : undefined;
+  } catch {
+    // Never saved, or written by a kiln whose rows this one cannot read.
+    return undefined;
+  }
+}
+
+function saveAnswer(device: Remote, at: number, rows: string): void {
+  const path = savedPath(device);
+  const temporary = `${path}.${crypto.randomUUID()}`;
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileSync(temporary, JSON.stringify({ at, rows }), { mode: 0o600, flag: "wx" });
+    renameSync(temporary, path);
+  } catch {
+    // Only the next launch's first list needs it.
+  }
+}
+
+/** One device's sessions, read at most every `refreshMs`. */
+function remoteSource(device: Remote, refreshMs: number, firstMs: number): () => Promise<Discovered> {
+  let last = savedAnswer(device);
+  let pending: Promise<void> | undefined;
+  let finished = false;
+  let failure = "";
+  let nextRead = 0;
+  const shown = (): Discovered => {
+    const current = last !== undefined && Date.now() - last.at < statusesKeptMs;
+    const problem =
+      failure ||
+      (finished && current
+        ? ""
+        : `${device.name} is slow to answer; ${last ? "showing its last list" : "its sessions show when it does"}`);
+    const sessions = last?.sessions ?? [];
+    return {
+      sessions: current
+        ? sessions
+        : sessions.map((session) => ({ ...session, activity: undefined, turnEnded: undefined })),
+      problem,
+      stale: problem !== "",
+      ...(problem ? { missing: { reason: problem } } : {}),
+    };
+  };
+  const load = async (): Promise<void> => {
+    try {
+      const rows = await runRemote(device, ["sessions", "--json"]);
+      last = { at: Date.now(), sessions: decodeRows(rows, device) };
+      failure = "";
+      saveAnswer(device, last.at, rows);
+    } catch {
+      failure = `${device.name} unavailable; showing the last successful list`;
+    }
+    finished = true;
+    nextRead = Date.now() + refreshMs;
+    pending = undefined;
+  };
+  return async () => {
+    if (pending || Date.now() >= nextRead) {
+      // Only the refresh that starts a read waits for it, so a device that hangs does not slow every one after it.
+      const wait = !pending || !finished;
+      pending ??= load();
+      if (wait) await within(pending, finished ? 1_000 : firstMs);
+    }
+    return shown();
+  };
+}
+
+/**
+ * Each device's sessions. A device busy enough to take many seconds over its list keeps the rows it last gave until
+ * it answers, and never holds up the rest of the list: only its first answer is waited for, up to `firstMs`.
+ */
+export function remoteSources(refreshMs: number, firstMs: number) {
   const sources = new Map<string, () => Promise<Discovered>>();
   return (remotes: readonly Remote[]): Promise<Discovered[]> => {
     const active = new Set(remotes.map((remote) => JSON.stringify(remote)));
@@ -120,29 +224,8 @@ export function remoteSources(refreshMs: number) {
     return Promise.all(
       remotes.map((remote) => {
         const key = JSON.stringify(remote);
-        let read = sources.get(key);
-        if (!read) {
-          const load = keepLast(
-            async () => decodeRows(await runRemote(remote, ["sessions", "--json"], { timeout: 5_000 }), remote),
-            remote.name,
-          );
-          let pending: Promise<Discovered> | undefined;
-          let cached: Discovered | undefined;
-          let nextRead = 0;
-          read = async () => {
-            if (pending) return pending;
-            if (cached && Date.now() < nextRead) return cached;
-            pending = load();
-            try {
-              cached = await pending;
-              nextRead = Date.now() + refreshMs;
-              return cached;
-            } finally {
-              pending = undefined;
-            }
-          };
-          sources.set(key, read);
-        }
+        const read = sources.get(key) ?? remoteSource(remote, refreshMs, firstMs);
+        sources.set(key, read);
         return read();
       }),
     );

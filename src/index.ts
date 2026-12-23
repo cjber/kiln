@@ -15,8 +15,6 @@ try {
 }
 
 const skillProblems = syncBundledSkills();
-// A missing browser or a typo in dashboard_window must not stop kiln, so a failed spawn is dropped.
-void import("./dashboard-open").then(({ openDashboard }) => openDashboard(settings.dashboardWindow)).catch(() => {});
 const { runKilnApp } = await import("./app");
 const { quit, done } = runKilnApp({
   initialSettings: settings,

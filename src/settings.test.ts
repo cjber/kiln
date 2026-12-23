@@ -45,6 +45,11 @@ test("phones stay read-only unless [phone] write is on", () => {
   expect(() => parseSettings('pr_messages = "on"\n', "config.toml")).toThrow("pr_messages must be true or false");
 });
 
+test("a retired dashboard_window setting is ignored rather than failing startup", () => {
+  expect(parseSettings('dashboard_window = ["google-chrome", "--app={url}"]\n', "config.toml")).toEqual(defaults);
+  expect(parseSettings("dashboard_window = []\n")).toEqual(defaults);
+});
+
 test("the README settings example matches the shipped defaults", async () => {
   const readme = await Bun.file(new URL("../README.md", import.meta.url)).text();
   const example = readme.match(/```toml\n([\s\S]*?)```/);

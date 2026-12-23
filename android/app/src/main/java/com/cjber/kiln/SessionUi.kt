@@ -102,6 +102,7 @@ fun SessionScreen(
         }
     val needsInput = rows.count { it.activity == Activity.WAITING && it.id !in hiddenIds }
     val readyCount = rows.count { it.activity == Activity.IDLE && it.id !in hiddenIds }
+    val showComputer = showsComputerColumn(rows)
     val snackbar = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val progress = scope == SessionScope.PROGRESS
@@ -306,6 +307,7 @@ fun SessionScreen(
                     scrollTo = scrollTo,
                     // Room for the last row to scroll clear of the new-session button.
                     bottom = if (onNewSession != null) 88.dp else 12.dp,
+                    showComputer = showComputer,
                     header = {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             ErrorNotice(error, onDismissError)
@@ -453,6 +455,7 @@ fun SessionListView(
     bottom: androidx.compose.ui.unit.Dp = 12.dp,
     state: androidx.compose.foundation.lazy.LazyListState? = null,
     progress: Boolean = false,
+    showComputer: Boolean = false,
 ) {
     val list = state ?: rememberLazyListState()
     LaunchedEffect(scrollTo, items.isNotEmpty()) {
@@ -522,6 +525,7 @@ fun SessionListView(
                         { hide(item.row) },
                         { restore(item.row) },
                         progress,
+                        showComputer,
                     )
             }
         }

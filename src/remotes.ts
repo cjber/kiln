@@ -2,13 +2,17 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { availableMemory, cleanCheckout } from "./room";
 import { isFullName } from "./sessions";
 import type { Settings } from "./settings";
+import { shellCommand } from "./tmux";
 
 export type Remote = {
   name: string;
   device: string;
   paths: string[];
   remoteRoot: string;
-  transport: string[];
+  /** A command that takes `[--tty] DEVICE -- kiln ARG...`, or "ssh" for kiln's own connection to the SSH host `device`. */
+  transport: string[] | "ssh";
+  /** An SSH config file to use in place of the user's own. */
+  sshConfig?: string;
   balance?: boolean;
 };
 
@@ -63,8 +67,31 @@ export async function balancedDirectory(
 }
 
 export function remoteCommand(remote: Remote, args: readonly string[], tty = false): string[] {
+  if (remote.transport === "ssh") {
+    // Machine commands share one connection, so a refresh every few seconds does not sign in each time. The fallback
+    // directory is private too: another user could listen on a socket whose name they can guess in /tmp.
+    const socket = `${process.env.XDG_RUNTIME_DIR || "~/.ssh"}/kiln-%C`;
+    const machine = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15"].concat(
+      "ControlMaster=auto",
+      `ControlPath=${socket}`,
+      "ControlPersist=1h",
+    );
+    return [
+      "ssh",
+      ...(remote.sshConfig ? ["-F", remote.sshConfig] : []),
+      ...(tty ? ["-tt"] : ["-T", ...machine.flatMap((option) => ["-o", option])]),
+      remote.device,
+      shellCommand(["kiln", ...args]),
+    ];
+  }
   return [...remote.transport, ...(tty ? ["--tty"] : []), remote.device, "--", "kiln", ...args];
 }
+
+const running = new Set<Bun.Subprocess>();
+// A command that stopped waiting for a slow device exits before its transport's timeout, which then never fires.
+process.once("exit", () => {
+  for (const child of running) child.kill();
+});
 
 export async function runRemote(
   remote: Remote,
@@ -78,7 +105,9 @@ export async function runRemote(
     timeout,
   });
   const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  running.add(child);
   const code = await child.exited;
+  running.delete(child);
   // A transport's own child can hold the pipes open after the timeout has killed the transport.
   if (child.signalCode) throw new Error(`${remote.name}: no answer, transport stopped by ${child.signalCode}`);
   const [stdout, stderr] = await output;

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { autopilot, pullEvents } from "./autopilot";
-import type { PullRequest } from "./dashboard";
+import type { PullRequest } from "./pull-requests";
 import type { Session } from "./sessions";
 
 const pr = (extra: Partial<PullRequest> = {}): PullRequest => ({

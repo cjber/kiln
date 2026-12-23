@@ -284,7 +284,8 @@ export function interruption(session: Session): Interruption {
 export async function interrupt(session: Session): Promise<boolean> {
   const way = interruption(session);
   if ("unsupported" in way) throw new Error(`cannot interrupt ${sessionIdentity(session)}: ${way.unsupported}`);
-  if (session.activity !== "working") return false;
+  // The device knows what its session is doing now; the status here can be an earlier one.
+  if (way.via !== "remote" && session.activity !== "working") return false;
   switch (way.via) {
     case "remote": {
       if (!session.remote) throw new Error("no remote device for the session");
@@ -375,6 +376,11 @@ const transports: Transports = {
   remote: async (session, _text, message) => {
     if (!session.remote) throw new NotNow("no remote device for the session");
     const { device, name } = session.remote;
+    // A message that failed to go may have arrived, so it is never sent twice. Ask first whether the device answers at
+    // all: the list can still show the sessions of one that is asleep, and a message for those waits.
+    await runRemote(device, ["--version"], { timeout: 15_000 }).catch((error: Error) => {
+      throw new NotNow(error.message);
+    });
     // A single hyphen is the remote CLI's stdin marker. Supply stdin to preserve that message too.
     const output = await runRemote(device, ["msg", "send", "--json", "--", name, "-"], { input: message.body });
     const [result] = JSON.parse(output) as { to: string; delivered: boolean; reason?: string }[];

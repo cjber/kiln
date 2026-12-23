@@ -22,8 +22,3 @@ declare module "*web.css" {
   const text: string;
   export default text;
 }
-
-declare module "*dashboard.html" {
-  const text: string;
-  export default text;
-}

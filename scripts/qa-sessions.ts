@@ -40,6 +40,22 @@ export const short: Session[] = [
     place: { kind: "kiln", name: "finished" },
   },
   {
+    agent: "claude",
+    id: "r7e8",
+    title: "Index the search logs",
+    cwd: "/srv/atlas",
+    branch: "main",
+    activity: "working",
+    startedAt: now - 25 * minute,
+    lastActiveAt: now - 3 * minute,
+    place: { kind: "remote" },
+    remote: {
+      device: { name: "cloud-dev", device: "dev", paths: [], remoteRoot: "/srv/atlas", transport: [] },
+      name: "claude:r7e8",
+      repository: "/srv/atlas",
+    },
+  },
+  {
     agent: "opencode",
     id: "ses_4f2a",
     title: "Draft terminal tools post",

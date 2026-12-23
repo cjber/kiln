@@ -29,6 +29,7 @@ import { isCodexExec } from "./native-sessions";
 import { archiveOpencodeSession } from "./opencode";
 import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
 import { recordClosed } from "./saved-sessions";
+import { sessionComputer } from "./session-list";
 import {
   agentName,
   type Discovered,
@@ -51,7 +52,7 @@ import {
   watchSpawnExit,
 } from "./spawn";
 import { sessionsHidden } from "./tmux";
-import { tilde } from "./tui";
+import { displayWidth, padToWidth, tilde } from "./tui";
 
 const usage = `usage: kiln msg list [--json]          the sessions you can message
        kiln msg send <name|@peer|--all> <text|-> [--as <@peer>] [--json]
@@ -84,7 +85,7 @@ async function observe(
   const settings = loadSettings();
   const named = name === undefined ? undefined : namedRemote(name, settings);
   const remotes = everywhere ? settings.remotes : named ? [named] : [];
-  const found = await discovery()({ kitty: false, remotes });
+  const found = await discovery(undefined, 20_000)({ kitty: false, remotes });
   return { sessions: found.sessions.filter(reachable), missing: found.missing, problem: found.problem };
 }
 
@@ -252,6 +253,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
           name: sessionIdentity(session),
           aliases: sessionAliases(session),
           agent: session.agent,
+          computer: sessionComputer(session),
           title: session.title,
           directory: sessionDirectory(session),
           activity: session.activity,
@@ -264,12 +266,15 @@ export async function runMsgCli(args: string[]): Promise<void> {
         };
       });
       if (values.json) console.log(JSON.stringify(rows, null, 2));
-      else
+      else {
+        const showComputer = loadSettings().remotes.length > 0 || found.some((session) => session.remote);
+        const computerWidth = Math.max(0, ...rows.map((row) => displayWidth(row.computer ?? "")));
         for (const row of rows)
           console.log(
             [
               `${"  ".repeat(row.depth)}${row.name}${row.you ? " (you)" : ""}`,
               agentName(row.agent),
+              ...(showComputer ? [padToWidth(row.computer ?? "", computerWidth)] : []),
               // Claude counts a turn that ended with a background shell or subagent still running as working.
               row.paused ? "paused" : row.turnEnded ? `${row.activity}, turn ended` : (row.activity ?? "unknown"),
               tilde(row.directory),
@@ -277,6 +282,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
               `delivery: ${row.delivery}`,
             ].join("  "),
           );
+      }
       return;
     }
     case "send": {

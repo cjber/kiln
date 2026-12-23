@@ -60,6 +60,7 @@ fun SessionCard(
     open: () -> Unit,
     details: () -> Unit,
     toggle: () -> Unit,
+    showComputer: Boolean = false,
 ) {
     val row = item.row
     val status = activityColor(row.activity)
@@ -84,16 +85,28 @@ fun SessionCard(
             color = agentColor(row.agent),
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
-            modifier = Modifier.width(84.dp),
+            modifier = Modifier.width(84.dp).alignByBaseline(),
         )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (showComputer && row.computer != null)
+            Text(
+                row.computer,
+                color = Tui.fgDim,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(84.dp).padding(end = 8.dp).alignByBaseline(),
+            )
+        Column(
+            Modifier.weight(1f).alignByBaseline(),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             val highlighted = row.activity == Activity.IDLE || row.activity == Activity.WAITING
             Text(
                 (if (item.depth > 0) "↳ " else "") + row.title,
                 color = status,
                 fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(

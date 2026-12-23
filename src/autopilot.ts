@@ -1,6 +1,6 @@
-import { type PullRequest, stageOf } from "./dashboard";
 import { post } from "./mailbox";
 import { autopilotSender } from "./messages";
+import { type PullRequest, stageOf } from "./pull-requests";
 import { type Session, sessionIdentity } from "./sessions";
 
 /** What kiln tells an agent about one of its pull requests; `key` names the event, so it is sent once. */

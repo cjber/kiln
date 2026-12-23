@@ -12,9 +12,15 @@ verbatim.
 ## [0.47.0] - 2026-12-23
 
 - **Balance new sessions between this computer and a remote device.** With `balance = true` on a `[[remotes]]` entry, a new session in a clean git checkout starts on whichever computer has the most available memory, as long as the other one has the same directory, clean and on the same branch. Everything else starts here as before, including pinned directories and resumed or spawned sessions.
+- **Connect to another computer over plain SSH.** Set `ssh = "host"` on a `[[remotes]]` entry, with `ssh_config` to use an SSH config file of its own. Kiln keeps one connection open for its refreshes.
+- **Sessions on a busy computer keep their status.** A remote that takes many seconds to answer shows the statuses it last gave instead of "unknown", also after one failed read, and no longer holds up the rest of the list. Kiln remembers each computer's last list, so its sessions show as soon as kiln opens. A message to a computer that cannot be reached waits until it can.
+- **Listing sessions no longer waits on a busy disk.** Kiln forced its saved sessions to disk on most refreshes, which could take seconds and fail the whole list with "database is locked".
+- **Closing or crashing the terminal kiln was first opened in no longer stops your sessions.** On Linux with systemd, kiln starts its tmux server in a scope of its own.
 - **The orchestrator view is gone.** Kiln no longer has the terminal orchestrator, the `kiln orchestrator` command, the `O` key, the phone routes for it or its Android tab.
 - **Run kiln inside WSL.** Kiln took a WSL distribution for a sandbox and refused to list its sessions. It now lists them there, and a sandboxed command is still told that it cannot see them.
 - **Message sessions on your other computers.** `kiln msg list` now includes sessions on configured remote devices, and `kiln msg send`, `view` and `interrupt` work on them by the name the list shows, such as `work/claude:abc123`.
+- **A PC column names which computer each session runs on.** The terminal list and `kiln msg list` show a computer column when remotes are configured or listed, and the phone and web apps show one when the sessions listed run on more than one computer, replacing the `[device]` prefix on remote titles. Phone session rows carry `computer` in the API.
+- **The dashboard is gone.** Kiln no longer has `kiln dashboard`, its browser page or the `dashboard_window` setting, which older configs can still set without failing to start.
 
 ## [0.46.5] - 2026-12-23
 

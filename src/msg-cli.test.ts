@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as mailbox from "./mailbox";
 import { isPeer, peekUnread, peerName } from "./mailbox";
 import { runMsgCli } from "./msg-cli";
+import { localComputerName } from "./session-list";
 import * as sessions from "./sessions";
 import * as settings from "./settings";
 import * as tmux from "./tmux";
@@ -247,7 +248,8 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
     const args = Bun.argv.slice(2).join(" ");
     appendFileSync(${JSON.stringify(calls)}, args + "\\n");
     const answers = {
-      "device-one -- kiln sessions --json": ${JSON.stringify([row])},
+      "device-one -- kiln --version": "kiln",
+      "device-one -- kiln sessions --json": ${JSON.stringify([{ ...row, activity: "idle" }])},
       "device-one -- kiln msg view --json --cursor=7 -- claude:shared": { items: [{ id: "1", kind: "agent", text: "All done" }] },
       "device-one -- kiln msg interrupt --json -- claude:shared": { name: "claude:shared", interrupted: true },
       "device-one -- kiln msg send --json -- claude:shared -": [{ to: "claude:shared", delivered: true }],
@@ -284,6 +286,11 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
     expect(output()).toBe("agent: All done");
     await runMsgCli(["interrupt", "work/claude:shared"]);
     expect(output()).toBe("work/claude:shared: interrupted");
+
+    writeFileSync(transport, "process.exit(255);");
+    await runMsgCli(["send", "--as", "@tester", "work/claude:shared", "still there?"]);
+    expect(output()).toContain("work/claude:shared: queued");
+    expect(mailbox.pending().map((message) => message.body)).toEqual(["still there?"]);
   } finally {
     printed.mockRestore();
     loaded.mockRestore();
@@ -369,5 +376,65 @@ test("msg send tells the sender when a waiting Claude session shows its account 
     if (state === undefined) delete Bun.env.XDG_STATE_HOME;
     else Bun.env.XDG_STATE_HOME = state;
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("msg list adds a computer field to --json and a computer column when remotes exist", async () => {
+  const local: sessions.Session = {
+    agent: "claude",
+    id: "local-1",
+    title: "Fix alpha",
+    cwd: "/repo/a",
+    startedAt: 1,
+    activity: "idle",
+    place: { kind: "elsewhere" },
+  };
+  const remote: sessions.Session = {
+    agent: "codex",
+    id: "remote-1",
+    title: "Fix beta",
+    cwd: "/srv/a",
+    startedAt: 2,
+    activity: "idle",
+    place: { kind: "remote" },
+    remote: {
+      device: { name: "work", device: "device-one", paths: [], remoteRoot: "/srv", transport: [] },
+      name: "codex:remote-1",
+      repository: "/srv/a",
+    },
+  };
+  const device = remote.remote?.device;
+  if (!device) throw new Error("expected remote device");
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
+  const loaded = spyOn(settings, "loadSettings").mockReturnValue({
+    ...settings.defaults,
+    remotes: [device],
+  });
+  const discovery = spyOn(sessions, "discovery").mockImplementation(
+    () => async () => ({ sessions: [local, remote], missing: [] }) as never,
+  );
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await runMsgCli(["list", "--json"]);
+    const json = JSON.parse(String(printed.mock.calls.at(-1)?.[0]));
+    expect(json.map((row: { computer: string }) => row.computer)).toEqual([localComputerName(), "work"]);
+    expect(json[1]).toMatchObject({ name: "work/codex:remote-1", agent: "codex", title: "Fix beta" });
+
+    await runMsgCli(["list"]);
+    const lines = printed.mock.calls.slice(-2).map(([line]) => String(line));
+    expect(lines[0]).toContain(`  ${localComputerName()}`);
+    expect(lines[1]).toMatch(/\swork\s+idle\s/);
+
+    loaded.mockReturnValue({ ...settings.defaults, remotes: [] });
+    discovery.mockImplementation(() => async () => ({ sessions: [local], missing: [] }) as never);
+    await runMsgCli(["list"]);
+    expect(String(printed.mock.calls.at(-1)?.[0])).not.toContain(localComputerName());
+    await runMsgCli(["list", "--json"]);
+    expect(JSON.parse(String(printed.mock.calls.at(-1)?.[0]))[0].computer).toBe(localComputerName());
+  } finally {
+    hidden.mockRestore();
+    loaded.mockRestore();
+    discovery.mockRestore();
+    printed.mockRestore();
   }
 });

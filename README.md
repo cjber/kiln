@@ -90,7 +90,7 @@ sessions kiln did not start, cannot be interrupted. A message sent afterwards ar
 session is idle, so `interrupt` followed by `send` redirects an agent mid-task.
 
 `kiln msg spawn` starts an agent headless in kiln's tmux server, records the caller as its parent
-and prints the child's kiln id. The child nests under its parent in the list, the dashboard and
+and prints the child's kiln id. The child nests under its parent in the list and
 `kiln msg list`, and a child messages its parent when it finishes. `--model M` passes the model
 to the provider's headless command, `--effort E` its reasoning effort (each agent's own flag: Claude and Antigravity `--effort`, Codex `-c model_reasoning_effort`, Pi `--thinking`, Muse `--reasoning-effort`; not OpenCode, which takes a `--model provider/model#variant`), and `--account NAME` pins one of several logins (see `[[accounts]]`
 in the config; `kiln login <agent> <name>` signs in to one, `kiln login <agent> default` signs in to the agent's own default login, and `kiln login pi <name> <provider>` signs in a Pi account). Without it kiln picks the account with the most headroom, and `kiln accounts` prints each account's usage and whether a run can start on it. An interactive session that stops on its usage limit is restarted on another account, or handed to the provider with the most allowance left, with its provider transcript when kiln can read one. When a child's process exits, kiln messages its parent with
@@ -169,6 +169,8 @@ Anything else, and a message whose recipient never becomes idle, waits for `kiln
 
 With `pr_messages = true` in `config.toml`, `kiln serve` (the service `kiln setup` installs) watches each session's pull requests and sends its agent a kiln message when its checks fail, naming the failed checks; when it has merge conflicts; when it gets a new review; and when it merges. A pull request's messages go to the session that opened it, or else to the most recently active session on its branch. Each message is sent once, failures and conflicts once per commit, and follows the same delivery rules as other messages. A review message names the reviewer and verdict but never quotes them, since anyone can review a public pull request. Messages come from `kiln-autopilot`, which takes no replies. Pull requests are looked up once a minute with the GitHub CLI while this is on, whether or not a phone is open. OpenCode sessions keep their history in a database kiln does not scan, so only the pull request for their branch counts.
 
+A session's pull requests are the one for its branch and every one it opened with `gh pr create`, read from a Claude, Codex or Pi session's transcript. A pull request labelled for the MergeLoop queue (the `label` in `.mergepatrol/mergepatrol.yml`, `mergepatrol` by default) is marked queued. A session on `main` or `master` has no branch pull request, only the ones it opened. Its stage is Working with no pull request or a closed one, PR failing when a check failed, PR checks running, PR green, and Done once it is merged. The terminal list shows the most urgent pull request's number and stage dot in a `pr` column when a session has one, and its checks in the details line; the phone has a progress tab.
+
 ### Events for Claude Code
 
 `kiln mcp` is an MCP server on stdio that offers events a Claude Code session can subscribe to, so an agent waits for a message or a pull request instead of polling for it. Register it once for every session:
@@ -186,35 +188,6 @@ Claude Code subscribes in an interactive session with `CLAUDE_CODE_EXPERIMENTAL_
 | `github.run` | `repo`, and `run_id` or `workflow` (with optional `branch`) | A workflow run finishes: that one run, or each run of the workflow from now on. GitHub pushes no run events, so it reads once a minute. |
 
 GitHub reads go through `ghp` when it is installed and share kiln's rate-limit hold-off.
-
-## Dashboard
-
-```sh
-kiln dashboard            # serves http://127.0.0.1:7438/
-kiln dashboard --open     # and opens it in your browser
-kiln dashboard --port 8000
-```
-
-A web page that fits every repository you work in on one screen, sorted by what each one needs from you. A repository counts when you have a pull request open in it or merged or closed one there in the last 30 days. Each row has a strip of merges per day over the last 14 days, its open pull requests counted by stage (conflict, failing checks, changes requested, ready, pending, draft), when it last changed, and a dot when a session is working there. The lanes:
-
-- **Needs you:** a pull request has a merge conflict, a failing check or a review requesting changes. The most urgent one's title shows under the repository.
-- **Ready to merge:** a pull request is mergeable with every check passed.
-- **In flight:** only drafts and pull requests still pending: checks running, or GitHub has not yet said they merge cleanly.
-- **Shipped · 7 days:** nothing open, something merged or closed this week.
-
-Repositories quiet for longer sit as chips along the bottom. The header counts repositories, those active this week, open pull requests and merges over 30 days.
-
-History comes from GitHub search, one day at a time. Past days are kept for six hours and today for five minutes, shared by every kiln process on the machine, and searches only run while the page is open.
-
-<img src="assets/dashboard.png" alt="kiln dashboard with every repository in four lanes: needs you, ready to merge, in flight and shipped this week, and quiet repositories as chips" />
-
-`dashboard_window` in the config (see [Settings](#settings)) opens the page in its own window when kiln starts on a desktop and no window already shows it, starting the server if none is running.
-
-A session's project is the repository its directory belongs to, so worktrees count as their repository. A session's pull requests are the one for its branch and every one it opened with `gh pr create`, read from a Claude, Codex or Pi session's transcript. Its stage comes from the most urgent of them: Working with no pull request or a closed one, PR failing when a check failed, PR checks running, PR green, and Done once it is merged. A pull request labelled for the MergeLoop queue (the `label` in `.mergepatrol/mergepatrol.yml`, `mergepatrol` by default) is marked queued. A session on `main` or `master` has no branch pull request, only the ones it opened.
-
-The terminal list and the phone show the same stages: the list adds a `pr` column with the most urgent pull request's number, `+3` when the session has three more, coloured by stage, and each one's checks in the details line under the list; the phone has a progress tab.
-
-The page updates itself over a server-sent event stream: session status every two seconds while it is open, uncommitted files every ten seconds, and pull requests at most once a minute per branch or pull request, fetched in the background with the GitHub CLI (`gh`). It keeps six hours of history, one sample at most every 30 seconds, for the charts and its lanes. Nothing is read while no page is open. The server listens on 127.0.0.1 only, answers only requests addressed to that name, and is separate from the phone server and its tunnel.
 
 ## Cloud agents and peer programs
 
@@ -241,7 +214,7 @@ Peer access trusts the local operating-system user: any program running as that 
 | `j` `k`, arrows | Select a session |
 | `Enter` | Open a session or cloud task |
 | `n` | Choose an agent, then a directory through fzf |
-| `/` | Filter titles, directories, agent names and status |
+| `/` | Filter titles, computers, directories, agent names and status |
 | `Space` `Tab` `←` `→` | Expand or collapse children |
 | `e` | Review what the session edited |
 | `f` | Follow the session's edits as it makes them |
@@ -257,6 +230,8 @@ Peer access trusts the local operating-system user: any program running as that 
 `kiln close` lists the sessions `x` can close, and `kiln close <name...>` closes them without the list: a kiln session's terminal closes, an OpenCode or Codex daemon conversation is archived, a Claude background job is stopped and removed and a stopped row is forgotten. A name is the whole `agent:id` or a unique prefix of it or of the id. It exits 1 and says why when one could not be closed.
 
 Directory headings are orange. Sessions needing permission are yellow, ready sessions have a bright green dot, and working sessions use subdued text. The header counts input requests even when children are collapsed. Open a yellow session to answer in the provider TUI.
+
+When `[[remotes]]` is configured or a remote session is listed, a `pc` column names each session's computer: this computer's short hostname for local rows and the configured device name for remote rows. It sizes to the longest computer name and drops on narrow terminals like the other optional columns.
 
 Each session row carries a dim line with its repository, worktree, branch, pull request and count of changed files. An expanded session shows `⌄` in place of `›` and its children under it, each with the same line.
 
@@ -300,17 +275,13 @@ While any session is working, `kiln serve` holds a systemd sleep lock (`systemd-
 
 ## Settings
 
-Press `s` to edit `~/.config/kiln/config.toml` (`$XDG_CONFIG_HOME` when set). Unknown keys are errors. Each agent command launches that agent's native TUI.
+Press `s` to edit `~/.config/kiln/config.toml` (`$XDG_CONFIG_HOME` when set). Unknown keys are errors, apart from the retired `dashboard_window` key, which is ignored so an older config still starts. Each agent command launches that agent's native TUI.
 
 ```toml
 sort = "project"
 detach_key = "C-q"
 status_bar = true
 zoxide = true
-# Opens the kiln dashboard when kiln starts on a desktop and no window shows it yet,
-# starting its server if none runs. {url} is the dashboard's address; [] never opens it.
-# dashboard_window = ["google-chrome-stable", "--app={url}", "--user-data-dir=~/.local/share/kiln/dashboard-chrome"]
-dashboard_window = []
 cloud = true
 notifications = true
 claude_cloud = false
@@ -336,9 +307,21 @@ Claude cloud listing is opt-in because it uses Claude's internal API. It reads a
 
 ## Remote devices
 
-Install kiln, tmux and your agent CLIs on the Nebula device, and sign in to the agents there.
-Install a version of `nebula-ai` with `devices ssh` on your computer. Put your projects on the
-device before starting sessions. Add a route to your computer's kiln settings:
+Install kiln, tmux and your agent CLIs on the other computer, and sign in to the agents there. Put
+your projects on it before starting sessions. Kiln reaches it over SSH, or as a Nebula device
+through a version of `nebula-ai` with `devices ssh`. Add a route to your computer's kiln settings:
+
+```toml
+[[remotes]]
+name = "work"
+ssh = "work-pc" # a host from your SSH config, or user@host
+# ssh_config = "~/.config/kiln/ssh.conf" # read this file in place of ~/.ssh/config
+paths = ["~/projects"]
+remote_root = "/home/me/projects"
+```
+
+SSH must sign in with a key, without asking anything, and `ssh work-pc kiln --version` must find
+kiln. For a Nebula device, name it with `device` instead:
 
 ```toml
 [[remotes]]
@@ -369,8 +352,10 @@ the phone, a resumed conversation and a `kiln msg spawn`. Claude asks whether to
 time it runs there on each computer.
 
 The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
-rows show the configured name and use names such as `work/claude:abc123` for `kiln attach`,
-`kiln close`, `kiln resume`, and `kiln msg send`, `view` and `interrupt`. `kiln msg list` includes them.
+rows use names such as `work/claude:abc123` for `kiln attach`,
+`kiln close`, `kiln resume`, and `kiln msg send`, `view` and `interrupt`. `kiln msg list` includes them, with the computer in its own text column when remotes are configured or listed and in `computer` in `--json`.
+
+On clients that show a computer column, a local session names this computer's short hostname and a remote one its configured device name, separate from the title. The terminal list and `kiln msg list` show it when `[[remotes]]` is configured or a remote row is listed; the phone app and web client show it on each row when the sessions listed run on more than one computer, and phone session rows carry `computer` in the API. Session details name the computer where the session runs.
 The device supplies activity and account information. Kiln keeps the last rows if a device is unreachable, with activity unknown until
 the next successful read. Disconnecting leaves the device's sessions running.
 

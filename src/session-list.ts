@@ -1,14 +1,35 @@
+import { hostname } from "node:os";
 import { basename } from "node:path";
 import { type SessionSort, sortSessions } from "./session-sort";
 import { agentName, type Session, sessionDirectory, sessionIdentity, sessionRepository, treeParents } from "./sessions";
 
 export function sessionTitle(session: Session): string {
   const title = session.place.kind === "cloud" ? session.place.title : session.title;
-  const task =
+  return (
     title?.replace(/\s+/g, " ").trim() ||
     session.id ||
-    `${agentName(session.agent)}${session.pid ? ` · pid ${session.pid}` : ""}`;
-  return session.remote ? `[${session.remote.device.name}] ${task}` : task;
+    `${agentName(session.agent)}${session.pid ? ` · pid ${session.pid}` : ""}`
+  );
+}
+
+/** This computer's short hostname, without any domain suffix. */
+export function localComputerName(): string {
+  const name = hostname();
+  return name.split(".")[0] || name;
+}
+
+/**
+ * The computer a session runs on: a remote device's configured name, or this computer's short hostname. A
+ * cloud task runs on none.
+ */
+export function sessionComputer(session: Session): string | undefined {
+  if (session.place.kind === "cloud") return undefined;
+  return session.remote ? session.remote.device.name : localComputerName();
+}
+
+/** A title for an alert, which has no computer column: a session on another computer names it. */
+export function alertTitle(title: string, remote: string | undefined): string {
+  return remote ? `${title} (${remote})` : title;
 }
 
 export type Tone = "active" | "attention" | "ready" | "done" | "muted";
@@ -59,7 +80,7 @@ export function sessionRows(
   const needle = filter.trim().toLowerCase();
   const matches = (session: Session): boolean =>
     !needle ||
-    `${sessionTitle(session)} ${session.agent} ${sessionDirectory(session)} ${session.branch ?? ""} ${session.lifecycle ?? session.activity ?? ""} ${sessionStatus(session).label} ${session.place.kind}`
+    `${sessionTitle(session)} ${sessionComputer(session) ?? ""} ${session.agent} ${sessionDirectory(session)} ${session.branch ?? ""} ${session.lifecycle ?? session.activity ?? ""} ${sessionStatus(session).label} ${session.place.kind}`
       .toLowerCase()
       .includes(needle);
   const matching = new Set(ordered.filter(matches));
