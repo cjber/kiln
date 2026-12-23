@@ -10,6 +10,7 @@ verbatim.
 ## [Unreleased]
 
 - **Balance new sessions between this computer and a remote device.** With `balance = true` on a `[[remotes]]` entry, a new session in a clean git checkout starts on whichever computer has the most available memory, as long as the other one has the same directory, clean and on the same branch. Everything else starts here as before, including pinned directories and resumed or spawned sessions.
+- **The orchestrator view is gone.** Kiln no longer has the terminal orchestrator, the `kiln orchestrator` command, the `O` key, the phone routes for it or its Android tab.
 - **Run kiln inside WSL.** Kiln took a WSL distribution for a sandbox and refused to list its sessions. It now lists them there, and a sandboxed command is still told that it cannot see them.
 - **Message sessions on your other computers.** `kiln msg list` now includes sessions on configured remote devices, and `kiln msg send`, `view` and `interrupt` work on them by the name the list shows, such as `work/claude:abc123`.
 

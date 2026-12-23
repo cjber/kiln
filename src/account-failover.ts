@@ -13,7 +13,7 @@ import { accountTransferNotice, accountTransferShown, spawnReportSender } from "
 import { museLimit } from "./muse-limit";
 import { forgetReads, type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { fallbackAgents, routeAfterLimit, routeNew, withProviderFallback } from "./routing";
-import { rebindOrchestrator, spawnRecord } from "./saved-sessions";
+import { spawnRecord } from "./saved-sessions";
 import { type Agent, agentName, type Session, sessionIdentity, sessionParents } from "./sessions";
 import type { Settings } from "./settings";
 import {
@@ -401,10 +401,6 @@ export async function failOverLimited(
       const finalTo = next.route.name ?? defaultAccount;
       if (typeof moved === "object" && moved !== null) {
         const handoff = moved as { child: string; receipt?: string };
-        rebindOrchestrator(
-          { identity: sessionIdentity(session), pane: place.name },
-          { identity: handoff.child, pane: null, agent: next.agent, account: finalTo, startedAt: now },
-        );
         events.push({
           kind: "handoff-started",
           agent: next.agent,
@@ -413,7 +409,6 @@ export async function failOverLimited(
           ...handoff,
         });
       } else if (moved === true) {
-        rebindOrchestrator({ identity: sessionIdentity(session), pane: place.name }, { account: finalTo });
         if (session.agent === "claude" && accountTransferShown(paneOutput(place.name))) {
           if (!transfer(session, finalTo, at)) events.push({ kind: "moved", session, to: finalTo });
         } else events.push({ kind: "moved", session, to: finalTo });
