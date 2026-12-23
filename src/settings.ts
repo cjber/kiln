@@ -144,12 +144,15 @@ agy = ["agy"]
 # agent = "codex"
 # account = "work"
 
-# Run sessions from these directories on a Nebula device.
+# Run sessions from these directories on a Nebula device. With balance = true, a new session in
+# a clean git checkout outside these paths runs on the balancing device with the most available
+# memory when it has more than this computer; paths and remote_root may then be left out.
 # [[remotes]]
 # name = "work"
 # device = "my-device"
 # paths = ["~/projects"]
 # remote_root = "/root/projects"
+# balance = false
 # transport = ["nebula-ai", "devices", "ssh"]
 
 # Let paired phones start sessions in your directories and send prompts to running ones.
@@ -222,18 +225,33 @@ function parsePin(path: string, entry: unknown): Pin {
 function parseRemote(path: string, entry: unknown): Remote {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail(path, "each [[remotes]] must be a table");
   for (const key of Object.keys(entry))
-    if (!["name", "device", "paths", "remote_root", "transport"].includes(key))
+    if (!["name", "device", "paths", "remote_root", "transport", "balance"].includes(key))
       fail(path, `unknown setting "remotes.${key}"`);
-  const { name, device, paths, remote_root, transport } = entry as Record<string, unknown>;
+  const { name, device, paths, remote_root, transport, balance } = entry as Record<string, unknown>;
   if (typeof name !== "string" || !/^[\w.-]+$/.test(name))
     fail(path, 'remotes.name must be letters, digits, ".", "_" or "-"');
   if (typeof device !== "string" || !device.trim() || device.startsWith("-") || device.includes("\0"))
     fail(path, "remotes.device must name a device");
-  const directories = stringList(path, "remotes.paths", paths).map(expandHome);
-  if (!directories.length || directories.some((dir) => !isAbsolute(dir) || dir.includes("\0")))
-    fail(path, 'remotes.paths must contain absolute directories, or ones under "~"');
-  if (typeof remote_root !== "string" || !isAbsolute(remote_root) || remote_root.includes("\0"))
+  if (balance !== undefined && typeof balance !== "boolean") fail(path, "remotes.balance must be true or false");
+  const balanced = balance === true;
+  if (balanced && (paths === undefined) !== (remote_root === undefined))
+    fail(path, `remotes.${paths === undefined ? "paths" : "remote_root"} is required when the other is given`);
+  let directories: string[] = [];
+  let root = "";
+  if (paths !== undefined) {
+    directories = stringList(path, "remotes.paths", paths).map(expandHome);
+    if (!directories.length || directories.some((dir) => !isAbsolute(dir) || dir.includes("\0")))
+      fail(path, 'remotes.paths must contain absolute directories, or ones under "~"');
+  } else if (!balanced) {
+    fail(path, "remotes.paths must be a list of strings");
+  }
+  if (remote_root !== undefined) {
+    if (typeof remote_root !== "string" || !isAbsolute(remote_root) || remote_root.includes("\0"))
+      fail(path, "remotes.remote_root must be an absolute directory on the device");
+    root = resolve(remote_root);
+  } else if (!balanced) {
     fail(path, "remotes.remote_root must be an absolute directory on the device");
+  }
   const command = transport === undefined ? nebulaTransport : stringList(path, "remotes.transport", transport);
   if (!command[0]?.trim() || command.some((arg) => arg.includes("\0")))
     fail(path, "remotes.transport must start with an executable");
@@ -241,8 +259,9 @@ function parseRemote(path: string, entry: unknown): Remote {
     name,
     device,
     paths: directories.map((dir) => resolve(dir)),
-    remoteRoot: resolve(remote_root),
+    remoteRoot: root,
     transport: command,
+    ...(balanced ? { balance: true } : {}),
   };
 }
 

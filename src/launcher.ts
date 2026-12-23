@@ -12,7 +12,7 @@ import { focus } from "./kitty";
 import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
-import { type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
+import { balancedDirectory, type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
 import {
   type AgentChoice,
   autoChain,
@@ -512,7 +512,8 @@ export async function startSession(
   local = false,
 ): Promise<Outcome> {
   try {
-    const target = local ? undefined : remoteDirectory(settings, cwd);
+    let target = local ? undefined : remoteDirectory(settings, cwd);
+    if (!local && !target && account === undefined) target = await balancedDirectory(settings, cwd);
     if (target) {
       const output = await runRemote(
         target.remote,
