@@ -84,22 +84,7 @@ fun ProgressCard(
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Text(
-            agentName(row.agent),
-            color = agentColor(row.agent),
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            modifier = Modifier.width(84.dp).alignByBaseline(),
-        )
-        if (showComputer && row.computer != null)
-            Text(
-                row.computer,
-                color = Tui.fgDim,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(84.dp).padding(end = 8.dp).alignByBaseline(),
-            )
+        AgentColumn(row, showComputer, Modifier.alignByBaseline())
         Column(
             Modifier.weight(1f).alignByBaseline(),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -108,7 +93,7 @@ fun ProgressCard(
                 row.title,
                 color = if (row.activity == Activity.WAITING) Tui.yellow else Tui.fgBright,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {

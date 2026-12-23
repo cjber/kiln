@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { conversationReader, endedConversationReader } from "./conversation";
+import { conversationReader, namedConversationReader } from "./conversation";
 import { museConversationReader } from "./muse-conversation";
 
 const sessionId = "01a22f93-35fb-7093-b1fb-f75c2a8a44b8";
@@ -208,7 +208,7 @@ test("only a Muse session id under museDataHome is read", () => {
     place: { kind: "kiln", name: "fixture" },
   });
   expect(live?.().items.length).toBeGreaterThan(0);
-  expect(endedConversationReader(`muse:${sessionId}`)?.()).toEqual(live?.());
+  expect(namedConversationReader(`muse:${sessionId}`)?.()).toEqual(live?.());
   expect(museConversationReader(sessionId)?.().items.map((item) => item.text)).toEqual(["ok"]);
   expect(museConversationReader(`../${sessionId}`)).toBeUndefined();
   expect(museConversationReader("not-a-uuid")).toBeUndefined();

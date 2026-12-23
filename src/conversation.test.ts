@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   codexItems,
-  endedConversationReader,
+  namedConversationReader,
   piItems,
   readConversation,
   readOpencodeConversation,
@@ -289,7 +289,7 @@ test("a session that has ended is read by its full name from the transcript its 
       { type: "event_msg", payload: { type: "task_complete", last_agent_message: "Hello!" } },
     ]);
     expect(
-      endedConversationReader(`codex:${thread}`)?.().items.map((item) => item.kind === "agent" && item.text),
+      namedConversationReader(`codex:${thread}`)?.().items.map((item) => item.kind === "agent" && item.text),
     ).toContain("Hello!");
 
     // A Claude child's transcript is filed under its directory, which the name does not carry.
@@ -297,7 +297,7 @@ test("a session that has ended is read by its full name from the transcript its 
     write(join(root, "CLAUDE_CONFIG_DIR", "projects", "-work-repo", `${claude}.jsonl`), [
       { type: "assistant", uuid: "a1", message: { content: [{ type: "text", text: "claude answer" }] } },
     ]);
-    expect(endedConversationReader(`claude:${claude}`)?.().items).toEqual([
+    expect(namedConversationReader(`claude:${claude}`)?.().items).toEqual([
       { id: "a1:0", at: undefined, kind: "agent", text: "claude answer" },
     ]);
 
@@ -305,7 +305,7 @@ test("a session that has ended is read by its full name from the transcript its 
     write(join(root, "PI_CODING_AGENT_DIR", "sessions", "--work-repo--", `2026-11-16_${pi}.jsonl`), [
       { type: "message", id: "p1", message: { role: "assistant", content: [{ type: "text", text: "pi answer" }] } },
     ]);
-    expect(endedConversationReader(`pi:${pi}`)?.().items.at(-1)).toMatchObject({ kind: "agent", text: "pi answer" });
+    expect(namedConversationReader(`pi:${pi}`)?.().items.at(-1)).toMatchObject({ kind: "agent", text: "pi answer" });
 
     mkdirSync(join(root, "XDG_DATA_HOME", "opencode"), { recursive: true });
     const db = new Database(join(root, "XDG_DATA_HOME", "opencode", "opencode.db"));
@@ -314,7 +314,7 @@ test("a session that has ended is read by its full name from the transcript its 
       JSON.stringify({ time: { created: 1, completed: 2 }, content: [{ type: "text", text: "opencode answer" }] }),
     ]);
     db.close();
-    expect(endedConversationReader("opencode:ses_done")?.().items.at(-1)).toMatchObject({ text: "opencode answer" });
+    expect(namedConversationReader("opencode:ses_done")?.().items.at(-1)).toMatchObject({ text: "opencode answer" });
 
     // Only a full provider id names a transcript: not a missing one, a process name or a prefix.
     for (const name of [
@@ -327,7 +327,7 @@ test("a session that has ended is read by its full name from the transcript its 
       "nobody:x",
       "codex:",
     ])
-      expect(endedConversationReader(name)).toBeUndefined();
+      expect(namedConversationReader(name)).toBeUndefined();
   } finally {
     names.forEach((name, index) => {
       const value = previous[index];
