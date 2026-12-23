@@ -83,7 +83,10 @@ function bootId(): string | undefined {
 
 const databases = new Map<string, Database>();
 
-/** The list, the phone server and `kiln status` all write here, so every change is one transaction. */
+/**
+ * The list, the phone server and `kiln status` all write here, so every change is one transaction. Most listings change
+ * a row, so a commit must not wait for the disk: on a busy one that held the lock until other listings gave up.
+ */
 function open(path: string): Database {
   let db = databases.get(path);
   if (!db) {
@@ -91,7 +94,7 @@ function open(path: string): Database {
     db = new Database(path, { create: true, strict: true });
     chmodSync(path, 0o600);
     db.exec(
-      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, handoffReceipt TEXT, replacedSessions TEXT, continuationDigest TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, paneId TEXT, PRIMARY KEY (agent, id)); CREATE TABLE IF NOT EXISTS closed (boot TEXT NOT NULL, server INTEGER NOT NULL, serverStart INTEGER NOT NULL, pane TEXT NOT NULL, PRIMARY KEY (boot, server, serverStart, pane));",
+      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, handoffReceipt TEXT, replacedSessions TEXT, continuationDigest TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, paneId TEXT, PRIMARY KEY (agent, id)); CREATE TABLE IF NOT EXISTS closed (boot TEXT NOT NULL, server INTEGER NOT NULL, serverStart INTEGER NOT NULL, pane TEXT NOT NULL, PRIMARY KEY (boot, server, serverStart, pane));",
     );
     // Read and alter inside one immediate transaction, so two processes opening an old database at once
     // cannot both see a column missing and the second fail adding it.

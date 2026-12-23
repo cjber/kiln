@@ -74,7 +74,7 @@ export function remoteCommand(remote: Remote, args: readonly string[], tty = fal
     const machine = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15"].concat(
       "ControlMaster=auto",
       `ControlPath=${socket}`,
-      "ControlPersist=5m",
+      "ControlPersist=1h",
     );
     return [
       "ssh",

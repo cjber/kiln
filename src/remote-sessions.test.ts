@@ -1,10 +1,21 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Remote } from "./remotes";
 import { sessionComputer, sessionRows, sessionTitle } from "./session-list";
 import { answersTo, discovery, sessionIdentity, sessionParents } from "./sessions";
+
+const stateHome = process.env.XDG_STATE_HOME;
+const state = mkdtempSync(join(tmpdir(), "kiln-remote-state-"));
+beforeAll(() => {
+  process.env.XDG_STATE_HOME = state;
+});
+afterAll(() => {
+  if (stateHome === undefined) delete process.env.XDG_STATE_HOME;
+  else process.env.XDG_STATE_HOME = stateHome;
+  rmSync(state, { recursive: true, force: true });
+});
 
 test("a device slow to list its sessions keeps their last statuses and does not hold up the list", async () => {
   const fixture = mkdtempSync(join(tmpdir(), "kiln-slow-remote-"));
@@ -53,6 +64,11 @@ process.stdout.write(await Bun.file(${JSON.stringify(rows)}).text());
     const kept = await read();
     expect(kept.activity).toEqual(["working"]);
     expect(kept.stale).toBe(false);
+
+    // A kiln opened now has read nothing yet, and shows what the device last gave.
+    const opened = await discovery(0, 50)({ kitty: false, remotes: [remote] });
+    expect(opened.sessions.filter((session) => session.remote).map((session) => session.activity)).toEqual(["working"]);
+    expect(opened.problem).toContain("work is slow to answer; showing its last list");
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
@@ -121,12 +137,22 @@ process.stdout.write(await Bun.file(new URL(device + ".json", import.meta.url)).
     const refreshed = await discover(options);
     expect(refreshed.stale).toBe(true);
     expect(refreshed.problem).toContain("first unavailable");
-    expect(remoteRows(refreshed.sessions).map((row) => [sessionIdentity(row), row.activity])).toEqual([
+    const activities = (found: typeof refreshed) =>
+      remoteRows(found.sessions).map((row) => [sessionIdentity(row), row.activity]);
+    expect(activities(refreshed)).toEqual([
+      ["first/codex:shared", "idle"],
+      ["first/codex:child", "working"],
+      ["second/codex:shared", "waiting"],
+    ]);
+
+    setSystemTime(new Date(Date.now() + 10 * 60_000));
+    expect(activities(await discover(options))).toEqual([
       ["first/codex:shared", undefined],
       ["first/codex:child", undefined],
       ["second/codex:shared", "waiting"],
     ]);
   } finally {
+    setSystemTime();
     rmSync(fixture, { recursive: true, force: true });
   }
 });
