@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { agyConversationReader } from "./agy-conversation";
 import { claudeConfigDir, claudeTranscript } from "./claude-inbox";
 import { museConversationReader } from "./muse-conversation";
+import { type Remote, runRemote } from "./remotes";
 import { present, type SharedFile, sentFiles, textFiles } from "./session-files";
 import { type Agent, agents, type Session } from "./sessions";
 
@@ -542,6 +543,17 @@ function conversationSource(session: Session): Source | undefined {
   };
 }
 
+/** A page of a conversation another computer holds. Its files are on that computer, so only web images are kept. */
+export async function remoteConversation(remote: Remote, name: string, cursor?: string, timeout?: number) {
+  const args = ["msg", "view", "--json", ...(cursor === undefined ? [] : [`--cursor=${cursor}`]), "--", name];
+  const page = JSON.parse(await runRemote(remote, args, { timeout })) as Page;
+  const items = page.items.map(({ files, ...item }) => {
+    const web = files?.filter((file) => file.via === "web");
+    return web?.length ? { ...item, files: web } : item;
+  });
+  return { ...page, items } as Page;
+}
+
 /** A page as the phone gets it: only the files that are on this computer now. */
 function shown(page: Page): Page {
   const items = page.items.map((item) => {
@@ -596,11 +608,11 @@ export function namedFiles(session: Session): Promise<ReadonlyMap<string, Shared
 }
 
 /**
- * Read a session that is no longer running by its full name (`agent:id`), from the transcript its provider keeps. A
- * headless child is not listed once its process exits, but its parent still needs its answer. kiln keeps no copy, so
- * the conversation stays readable for as long as the provider keeps its transcript.
+ * Read a session by its full name (`agent:id`), from the transcript its provider keeps, without listing the sessions:
+ * on a busy computer a listing takes many seconds, and a phone polls this. It also finds a headless child that has
+ * exited and so is not listed. kiln keeps no copy, so a conversation stays readable for as long as its transcript.
  */
-export function endedConversationReader(name: string): ((cursor?: string) => Page) | undefined {
+export function namedConversationReader(name: string): ((cursor?: string) => Page) | undefined {
   const separator = name.indexOf(":");
   const agent = name.slice(0, separator) as Agent;
   const id = name.slice(separator + 1);
@@ -609,7 +621,7 @@ export function endedConversationReader(name: string): ((cursor?: string) => Pag
     case "claude": {
       // Claude files a transcript under its directory, which the name does not carry; the id is unique on its own.
       const path = sessionFile(join(claudeConfigDir(), "projects"), `*/${id}.jsonl`);
-      return path ? (cursor) => readConversation(path, cursor, undefined, recordItems) : undefined;
+      return path ? (cursor) => shown(readConversation(path, cursor, undefined, recordItems)) : undefined;
     }
     case "opencode": {
       const path = opencodeDatabase();
@@ -620,7 +632,7 @@ export function endedConversationReader(name: string): ((cursor?: string) => Pag
       } finally {
         db.close();
       }
-      return (cursor) => readOpencodeConversation(path, id, cursor);
+      return (cursor) => shown(readOpencodeConversation(path, id, cursor));
     }
     case "codex":
     case "pi":

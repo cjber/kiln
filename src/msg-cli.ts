@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { conversationReader, endedConversationReader, type Page } from "./conversation";
+import { conversationReader, namedConversationReader, type Page, remoteConversation } from "./conversation";
 import {
   acknowledge,
   handoffBox,
@@ -27,7 +27,7 @@ import {
 } from "./messages";
 import { isCodexExec } from "./native-sessions";
 import { archiveOpencodeSession } from "./opencode";
-import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
+import { isRemoteName, type Remote, remoteDirectory } from "./remotes";
 import { recordClosed } from "./saved-sessions";
 import { sessionComputer } from "./session-list";
 import {
@@ -127,31 +127,14 @@ function delivery(session: Session): string {
   return "wait" in way ? `when idle (${way.wait})` : "inbox" in way ? `inbox (${way.inbox})` : `none (${way.refused})`;
 }
 
-/** A running session by any of its names, or one that has ended by its full name. */
+/** Any session by its full name, or a running one by any of its names. */
 async function transcriptReader(name: string): Promise<(cursor?: string) => Page | Promise<Page>> {
   const remote = namedRemote(name);
   // The device holds the transcript, and also finds a conversation that has ended there.
-  if (remote)
-    return async (cursor) =>
-      JSON.parse(
-        await runRemote(remote, [
-          "msg",
-          "view",
-          "--json",
-          ...(cursor === undefined ? [] : [`--cursor=${cursor}`]),
-          "--",
-          name.slice(remote.name.length + 1),
-        ]),
-      ) as Page;
-  let session: Session;
-  try {
-    session = await recipient(name);
-  } catch (error) {
-    const ended = endedConversationReader(name);
-    if (ended) return ended;
-    throw error;
-  }
-  const reader = conversationReader(session);
+  if (remote) return (cursor) => remoteConversation(remote, name.slice(remote.name.length + 1), cursor);
+  const named = namedConversationReader(name);
+  if (named) return named;
+  const reader = conversationReader(await recipient(name));
   if (!reader) throw new Error("this session has no readable transcript");
   return reader;
 }

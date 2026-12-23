@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as conversation from "./conversation";
 import * as mailbox from "./mailbox";
 import { isPeer, peekUnread, peerName } from "./mailbox";
 import { runMsgCli } from "./msg-cli";
@@ -298,6 +299,25 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
     if (state === undefined) delete Bun.env.XDG_STATE_HOME;
     else Bun.env.XDG_STATE_HOME = state;
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a session named in full is read without listing the sessions", async () => {
+  const listed = spyOn(sessions, "discovery");
+  const read = spyOn(conversation, "namedConversationReader").mockReturnValue(() => ({
+    items: [{ id: "1", at: 1, kind: "agent", text: "All done" }],
+    cursor: "1",
+    reset: true,
+  }));
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await runMsgCli(["view", "claude:shared"]);
+    expect(printed.mock.calls.at(-1)?.[0]).toBe("agent: All done");
+    expect(listed).not.toHaveBeenCalled();
+  } finally {
+    printed.mockRestore();
+    read.mockRestore();
+    listed.mockRestore();
   }
 });
 

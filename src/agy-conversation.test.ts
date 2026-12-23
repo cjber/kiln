@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyConversationLimit, agyConversationReader } from "./agy-conversation";
-import { conversationReader, endedConversationReader } from "./conversation";
+import { conversationReader, namedConversationReader } from "./conversation";
 
 const directories: string[] = [];
 let previousHome: string | undefined;
@@ -234,7 +234,7 @@ test("reads actual user text and visible replies, ignoring reasoning, tools, pri
     place: { kind: "kiln", name: "fixture" },
   });
   expect(live?.().items.length).toBeGreaterThan(0);
-  expect(endedConversationReader(`agy:${id}`)?.()).toEqual(live?.());
+  expect(namedConversationReader(`agy:${id}`)?.()).toEqual(live?.());
   const first = read();
   expect(first).toEqual({
     reset: true,

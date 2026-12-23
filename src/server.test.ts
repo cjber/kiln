@@ -1037,3 +1037,80 @@ test("a session serves only the files its own conversation names, downscaled whe
     else Bun.env.CLAUDE_CONFIG_DIR = config;
   }
 });
+
+test("a session on another computer opens on the phone", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-remote-view-"));
+  const transport = join(root, "transport.ts");
+  const page = {
+    items: [
+      {
+        id: "1",
+        at: 1,
+        kind: "agent",
+        text: "All done",
+        files: [{ ref: "/root/out.png", name: "out.png", image: true, via: "host" }],
+      },
+    ],
+    cursor: "9:7",
+    reset: true,
+  };
+  const answer = (args: string) =>
+    writeFileSync(
+      transport,
+      `if (Bun.argv.slice(2).join(" ") !== ${JSON.stringify(args)}) process.exit(2);
+       console.log(${JSON.stringify(JSON.stringify(page))});`,
+    );
+  const pairing = new Pairing(join(root, "pairing.db"));
+  const session: Session = {
+    agent: "claude",
+    id: "shared",
+    cwd: "/root/projects",
+    startedAt: 1,
+    activity: "idle",
+    place: { kind: "remote" },
+    remote: {
+      device: {
+        name: "work",
+        device: "device-one",
+        paths: [],
+        remoteRoot: "/root",
+        transport: [process.execPath, transport],
+      },
+      name: "claude:shared",
+      repository: "/root/projects",
+    },
+  };
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    settings: () => ({ ...defaults, zoxide: false, phoneWrite: true }),
+    discover: async () => ({ sessions: [session], problem: "", stale: false }),
+  });
+  try {
+    const paired = pairing.exchange(pairing.invite(), "test");
+    if (!paired) throw new Error("pairing failed");
+    const headers = { Authorization: `Bearer ${paired.token}` };
+    const view = `http://127.0.0.1:${server.port}/v1/sessions/${encodeURIComponent("work/claude:shared")}/view`;
+    await Bun.sleep(40);
+    answer("device-one -- kiln msg view --json -- claude:shared");
+    expect(await (await fetch(view, { headers })).json()).toMatchObject({
+      abilities: { read: true },
+      // Its files are on the other computer, so the phone is not offered them.
+      items: [{ id: "1", at: 1, kind: "agent", text: "All done" }],
+      cursor: "9:7",
+      reset: true,
+    });
+    answer("device-one -- kiln msg view --json --cursor=9:7 -- claude:shared");
+    expect((await fetch(`${view}?cursor=9:7`, { headers })).status).toBe(200);
+    writeFileSync(transport, "process.exit(255);");
+    const failed = await fetch(view, { headers });
+    expect(failed.status).toBe(504);
+    expect(await failed.json()).toEqual({ error: "work could not send this conversation; trying again" });
+  } finally {
+    server.stop();
+    pairing.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
