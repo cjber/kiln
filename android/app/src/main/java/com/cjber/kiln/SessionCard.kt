@@ -96,7 +96,10 @@ fun SessionCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(84.dp).padding(end = 8.dp).alignByBaseline(),
             )
-        Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(
+            Modifier.weight(1f).alignByBaseline(),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             val highlighted = row.activity == Activity.IDLE || row.activity == Activity.WAITING
             Text(
                 (if (item.depth > 0) "↳ " else "") + row.title,

@@ -100,7 +100,10 @@ fun ProgressCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(84.dp).padding(end = 8.dp).alignByBaseline(),
             )
-        Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            Modifier.weight(1f).alignByBaseline(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
                 row.title,
                 color = if (row.activity == Activity.WAITING) Tui.yellow else Tui.fgBright,
