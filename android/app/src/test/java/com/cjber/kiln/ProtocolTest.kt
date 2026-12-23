@@ -158,7 +158,17 @@ class ProtocolTest {
         assertNull(runs("https://app.nebula.gg.example.com/workspace").first().url)
         assertNull(runs("https://claude.ai/code/session_1").first().url)
         val items =
-            sessionItems(rows, SessionOrder.PROJECT, "", emptySet(), SessionScope.LIVE, 3, null, null, emptySet())
+            sessionItems(
+                rows,
+                SessionOrder.PROJECT,
+                "",
+                emptySet(),
+                SessionScope.LIVE,
+                3,
+                null,
+                null,
+                emptySet(),
+            )
         assertEquals(1, items.filterIsInstance<SessionItem.Header>().size)
         assertTrue(showsComputerColumn(rows))
     }

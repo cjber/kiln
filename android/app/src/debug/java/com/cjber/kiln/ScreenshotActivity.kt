@@ -317,9 +317,7 @@ private val demoRows =
                 ),
         )
         .map {
-            it.copy(
-                computer = it.computer ?: if (it.id in demoRemote) "cloud-dev" else "laptop"
-            )
+            it.copy(computer = it.computer ?: if (it.id in demoRemote) "cloud-dev" else "laptop")
         }
         .map { row ->
             demoProgress[row.id]?.let { (stage, pr) ->
