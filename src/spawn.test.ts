@@ -42,7 +42,7 @@ import {
   reportSpawnExit,
   settleClaudeTrust,
   spawnAgent,
-  spawnedCodexThread,
+  spawnedConversation,
   spawnGrants,
   spawnOptions,
   spawnUsage,
@@ -1655,7 +1655,7 @@ test("a spawned Codex run is named by the thread whose writer lock it holds", as
   // Codex opens the lock a moment after it starts, once it has chosen the thread.
   const run = Bun.spawn(["sh", "-c", 'sleep 0.2; exec 3>"$1"; sleep 10', "sh", join(locks, `${thread}.lock`)]);
   try {
-    expect(await spawnedCodexThread(run.pid)).toBe(thread);
+    expect(await spawnedConversation(run.pid, nativeSessions.codexThreadId)).toBe(thread);
   } finally {
     run.kill();
   }
@@ -1663,7 +1663,7 @@ test("a spawned Codex run is named by the thread whose writer lock it holds", as
   const quit = Bun.spawn(["sh", "-c", "exit 1"]);
   await quit.exited;
   const started = Date.now();
-  expect(await spawnedCodexThread(quit.pid, 10_000)).toBeUndefined();
+  expect(await spawnedConversation(quit.pid, nativeSessions.codexThreadId, 10_000)).toBeUndefined();
   expect(Date.now() - started).toBeLessThan(1_000);
 });
 
