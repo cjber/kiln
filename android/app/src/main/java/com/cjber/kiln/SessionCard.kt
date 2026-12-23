@@ -85,7 +85,7 @@ fun SessionCard(
             color = agentColor(row.agent),
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
-            modifier = Modifier.width(84.dp),
+            modifier = Modifier.width(84.dp).alignByBaseline(),
         )
         if (showComputer && row.computer != null)
             Text(
@@ -94,16 +94,16 @@ fun SessionCard(
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(84.dp).padding(end = 8.dp),
+                modifier = Modifier.width(84.dp).padding(end = 8.dp).alignByBaseline(),
             )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val highlighted = row.activity == Activity.IDLE || row.activity == Activity.WAITING
             Text(
                 (if (item.depth > 0) "↳ " else "") + row.title,
                 color = status,
                 fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(
