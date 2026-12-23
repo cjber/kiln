@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { conversationReader, endedConversationReader, type Page } from "./conversation";
+import { conversationReader, namedConversationReader, type Page, remoteConversation } from "./conversation";
 import {
   acknowledge,
   handoffBox,
@@ -20,14 +20,16 @@ import {
   findRecipient,
   flush,
   frame,
+  heldBecause,
   interrupt,
+  phoneSender,
   reachable,
   route,
   terminal,
 } from "./messages";
 import { isCodexExec } from "./native-sessions";
 import { archiveOpencodeSession } from "./opencode";
-import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
+import { isRemoteName, type Remote, remoteDirectory } from "./remotes";
 import { recordClosed } from "./saved-sessions";
 import { sessionComputer } from "./session-list";
 import {
@@ -127,31 +129,14 @@ function delivery(session: Session): string {
   return "wait" in way ? `when idle (${way.wait})` : "inbox" in way ? `inbox (${way.inbox})` : `none (${way.refused})`;
 }
 
-/** A running session by any of its names, or one that has ended by its full name. */
+/** Any session by its full name, or a running one by any of its names. */
 async function transcriptReader(name: string): Promise<(cursor?: string) => Page | Promise<Page>> {
   const remote = namedRemote(name);
   // The device holds the transcript, and also finds a conversation that has ended there.
-  if (remote)
-    return async (cursor) =>
-      JSON.parse(
-        await runRemote(remote, [
-          "msg",
-          "view",
-          "--json",
-          ...(cursor === undefined ? [] : [`--cursor=${cursor}`]),
-          "--",
-          name.slice(remote.name.length + 1),
-        ]),
-      ) as Page;
-  let session: Session;
-  try {
-    session = await recipient(name);
-  } catch (error) {
-    const ended = endedConversationReader(name);
-    if (ended) return ended;
-    throw error;
-  }
-  const reader = conversationReader(session);
+  if (remote) return (cursor) => remoteConversation(remote, name.slice(remote.name.length + 1), cursor);
+  const named = namedConversationReader(name);
+  if (named) return named;
+  const reader = conversationReader(await recipient(name));
   if (!reader) throw new Error("this session has no readable transcript");
   return reader;
 }
@@ -222,11 +207,16 @@ export async function runMsgCli(args: string[]): Promise<void> {
       peek: { type: "boolean" },
       wait: { type: "string" },
       cursor: { type: "string" },
+      // Another kiln passes on the words of a person at a phone paired with it. Not in the usage: agents cannot use it.
+      phone: { type: "string" },
     },
   });
   const [command, ...rest] = positionals;
   const as = values.as === undefined ? undefined : peerName(values.as);
   const me = as ?? callerIdentity();
+  if (values.phone !== undefined && (command !== "send" || me || agentAncestor()))
+    throw new Error("--phone is for another computer's kiln passing on a message from its paired phone");
+  const from = values.phone === undefined ? (me ?? terminal) : phoneSender(values.phone);
   switch (command) {
     case "whoami":
       if (rest.length || values.all || as) break;
@@ -320,7 +310,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
       ).filter((session) => sessionIdentity(session) !== me);
       // A message that no transport can ever hand to a run is refused, not queued for a reader that never comes.
       const refusals = chosen.flatMap((session) => {
-        const way = route(session, undefined, me ?? terminal);
+        const way = route(session, undefined, from);
         return "refused" in way
           ? [{ to: sessionIdentity(session), delivered: false as const, reason: way.refused }]
           : [];
@@ -330,12 +320,19 @@ export async function runMsgCli(args: string[]): Promise<void> {
         throw new Error(
           `${only.to} cannot receive messages: ${only.reason}. Its exit report reaches its parent when it ends; resume it then to continue`,
         );
+      // The kiln that passed it on keeps it and tries again, since none may be running here to deliver it later.
+      const [target] = chosen;
+      const reason = values.phone !== undefined && target ? heldBecause(target, undefined, from) : undefined;
+      if (target && reason) {
+        console.log(JSON.stringify([{ to: sessionIdentity(target), delivered: false, held: true, reason }]));
+        return;
+      }
       const recipients =
         peer !== undefined
           ? [peer]
           : chosen.map(sessionIdentity).filter((recipient) => !refusals.some((refusal) => refusal.to === recipient));
       if (!recipients.length && !refusals.length) throw new Error("there is no other session to message");
-      const sent = recipients.map((recipient) => post(me ?? terminal, recipient, body));
+      const sent = recipients.map((recipient) => post(from, recipient, body));
       const outcomes = peer === undefined ? await flush(found, { recipients: new Set(recipients) }) : [];
       const results = sent.map((message) => {
         const outcome = outcomes.find((item) => item.message.id === message.id);

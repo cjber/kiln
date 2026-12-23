@@ -8,7 +8,7 @@ import { accountRows } from "./accounts-cli";
 import { autopilot } from "./autopilot";
 import { codexRemoteHost } from "./codex";
 import { collisionWatch, warn } from "./collisions";
-import { conversationReader, namedFiles } from "./conversation";
+import { conversationReader, namedFiles, remoteConversation } from "./conversation";
 import { ledgers, turnSummaries } from "./edits";
 import { closeSession, isStopped, remoteTerminal, resumeStopped, startFromPhone } from "./launcher";
 import { pending, post } from "./mailbox";
@@ -43,6 +43,7 @@ import {
   answersTo,
   type Discovered,
   discovery,
+  isFullName,
   type Place,
   type Session,
   sessionDirectory,
@@ -128,7 +129,7 @@ export function sessionAbilities(session: Session): {
 } {
   const way = route(session);
   return {
-    read: conversationReader(session) !== undefined,
+    read: session.remote ? isFullName(session.remote.name) : conversationReader(session) !== undefined,
     // A reply the agent can never take is refused; a reachable session may still wait in the mailbox.
     reply: !reachable(session)
       ? "kiln can only write to a running session that reports its id"
@@ -464,7 +465,7 @@ export function startServer({
     if (!session) throw new Refusal(404, "That session is not listed");
     return { turns: turnSummaries(edits.of(session)) };
   };
-  const viewSession = (id: string, cursor: string | null) => {
+  const viewSession = async (id: string, cursor: string | null) => {
     const session = listedSession(id);
     const abilities = sessionAbilities(session);
     const prompt = waitingOn(session) ?? null;
@@ -474,6 +475,15 @@ export function startServer({
       .map(({ id: messageId, from, body, createdAt }) => ({ id: messageId, from, text: body, at: createdAt }));
     // Why they wait, so the phone can say they send by themselves; read only while something waits.
     const waiting = queued.length ? (heldBecause(session, undefined, queued[0]?.from) ?? null) : null;
+    if (session.remote && abilities.read) {
+      const { device, name } = session.remote;
+      try {
+        const page = await remoteConversation(device, name, cursor ?? undefined, 15_000);
+        return { abilities, prompt, queued, waiting, ...page };
+      } catch {
+        throw new Refusal(504, `${device.name} could not send this conversation; trying again`);
+      }
+    }
     const read = conversationReader(session);
     try {
       if (read) return { abilities, prompt, queued, waiting, ...read(cursor ?? undefined) };
@@ -664,7 +674,9 @@ export function startServer({
         if (action?.[1] && action[2] === "resume" && request.method === "POST")
           return response(await resumeSession(decodeURIComponent(action[1])));
         if (action?.[1] && action[2] === "view" && request.method === "GET")
-          return response(viewSession(decodeURIComponent(action[1]), new URL(request.url).searchParams.get("cursor")));
+          return response(
+            await viewSession(decodeURIComponent(action[1]), new URL(request.url).searchParams.get("cursor")),
+          );
         if (action?.[1] && action[2] === "file" && request.method === "GET")
           return await sessionFile(decodeURIComponent(action[1]), new URL(request.url).searchParams.get("ref"));
         if (action?.[1] && action[2] === "interrupt" && request.method === "POST")

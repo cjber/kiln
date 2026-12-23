@@ -12,6 +12,16 @@ verbatim.
 - **See your Nebula agents' runs in kiln.** With the `nebula-ai` CLI installed and signed in, the terminal list, the phone and the web app show every run working or waiting for you, in the cloud or on any of your computers. Each row names its computer, Channel, agent and current step, and opens the run's thread. A run kiln already lists as a session appears once. Set `nebula = false` to leave runs out.
 - **The Android app keeps working when a newer kiln lists an agent it does not know.** It leaves that row out instead of refusing the whole list.
 
+## [0.47.2] - 2026-12-23
+
+- **What you type on your phone reaches Claude on your other computers as your own words.** Kiln passed it on without saying it came from you, so Claude took it for another session's message and refused it as an approval. It is now typed at Claude's prompt, as on this computer, and waits here while Claude is working. Both computers need this version.
+
+## [0.47.1] - 2026-12-23
+
+- **Sessions on your other computers open on the phone.** Opening one in the phone or web app showed no conversation. It now reads it from that computer, which needs this version of Kiln too. Files and terminal questions there are not shown yet.
+- **Reading a session by its full name is quick on a busy computer.** `kiln msg view claude:<id>` reads the transcript without listing every session first.
+- **Phone session titles have their full width back.** The computer's name sits under the agent's instead of beside it, and titles can run to three lines.
+
 ## [0.47.0] - 2026-12-23
 
 - **Balance new sessions between this computer and a remote device.** With `balance = true` on a `[[remotes]]` entry, a new session in a clean git checkout starts on whichever computer has the most available memory, as long as the other one has the same directory, clean and on the same branch. Everything else starts here as before, including pinned directories and resumed or spawned sessions.

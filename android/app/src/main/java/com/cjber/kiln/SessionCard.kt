@@ -52,6 +52,31 @@ fun lastActive(active: Long, started: Long, now: Long): String =
 
 fun tildePath(path: String): String = path.replace(Regex("^/(home|Users)/[^/]+(?=/|$)"), "~")
 
+/**
+ * A row's left column: its agent, and its computer beneath, so naming the computer takes no width
+ * from the title.
+ */
+@Composable
+fun AgentColumn(row: Row, showComputer: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier.width(84.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            agentName(row.agent),
+            color = agentColor(row.agent),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+        )
+        if (showComputer && row.computer != null)
+            Text(
+                row.computer,
+                color = Tui.fgDim,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 8.dp),
+            )
+    }
+}
+
 @Composable
 fun SessionCard(
     item: SessionItem.Entry,
@@ -81,22 +106,7 @@ fun SessionCard(
                 .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Text(
-            agentName(row.agent),
-            color = agentColor(row.agent),
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            modifier = Modifier.width(84.dp).alignByBaseline(),
-        )
-        if (showComputer && row.computer != null)
-            Text(
-                row.computer,
-                color = Tui.fgDim,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(84.dp).padding(end = 8.dp).alignByBaseline(),
-            )
+        AgentColumn(row, showComputer, Modifier.alignByBaseline())
         Column(
             Modifier.weight(1f).alignByBaseline(),
             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -107,7 +117,7 @@ fun SessionCard(
                 color = status,
                 fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(
