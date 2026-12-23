@@ -68,7 +68,7 @@ Any running session kiln lists can message another one:
 ```sh
 kiln msg list                       # names, status, directory and how a message would arrive
 kiln msg send codex:019a "Run the API tests on cb/login and tell me what fails"
-kiln msg send --all -               # every other session, text from stdin
+kiln msg send --all -               # every other session on this device, text from stdin
 kiln msg inbox                      # messages kiln could not type into this session
 kiln msg send @nebula "..." --as @nebula-cli   # a peer with its own mailbox, not a session
 kiln msg inbox --as @nebula-cli     # ...or the ones addressed to a peer
@@ -369,14 +369,14 @@ with an account chosen on the phone, a resumed conversation and a `kiln msg spaw
 
 The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
 rows show the configured name and use names such as `work/claude:abc123` for `kiln attach`,
-`kiln close`, `kiln resume` and `kiln msg send`. The device supplies activity and account
-information. Kiln keeps the last rows if a device is unreachable, with activity unknown until
+`kiln close`, `kiln resume`, and `kiln msg send`, `view` and `interrupt`. `kiln msg list` includes them.
+The device supplies activity and account information. Kiln keeps the last rows if a device is unreachable, with activity unknown until
 the next successful read. Disconnecting leaves the device's sessions running.
 
 A spawn that crosses machines starts a top-level session on the device. Its parent links
 and exit reports stay on the machine that owns the run. Attach to read the device's native
 session. The local client does not mirror transcripts, edit history, phone file uploads or
-provider handoff links for remote rows. Keep a kiln list or `kiln serve` running on the device if
+provider handoff links for remote rows; `kiln msg view` reads a transcript from the device. Keep a kiln list or `kiln serve` running on the device if
 you rely on automatic account failover or want kiln to deliver queued messages between
 connections.
 

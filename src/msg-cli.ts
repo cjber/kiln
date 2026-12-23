@@ -27,7 +27,7 @@ import {
 } from "./messages";
 import { isCodexExec } from "./native-sessions";
 import { archiveOpencodeSession } from "./opencode";
-import { isRemoteName, remoteDirectory } from "./remotes";
+import { isRemoteName, type Remote, remoteDirectory, runRemote } from "./remotes";
 import { recordClosed } from "./saved-sessions";
 import {
   agentName,
@@ -67,17 +67,25 @@ const usage = `usage: kiln msg list [--json]          the sessions you can messa
        kiln msg whoami [--json]        your own name and, in JSON, sessions Kiln replaced on quota failover
        ${spawnUsage.slice("usage: ".length)}`;
 
+/** The configured device a `device/agent:id` name points at. */
+function namedRemote(name: string, settings = loadSettings()): Remote | undefined {
+  return isRemoteName(name) ? settings.remotes.find((remote) => name.startsWith(`${remote.name}/`)) : undefined;
+}
+
 /** The sessions that can be written to, and why a running one may be absent from them. */
-async function observe(name?: string): Promise<Pick<Discovered, "sessions" | "missing">> {
+async function observe(
+  name?: string,
+  everywhere = false,
+): Promise<Pick<Discovered, "sessions" | "missing" | "problem">> {
   // A process that cannot see the sessions would list none and call each one gone, so it says why instead.
   const hidden = await sessionsHidden();
   if (hidden) throw new Error(hidden);
   // Kitty windows are only for focusing; a message never goes through one.
   const settings = loadSettings();
-  const remotes =
-    name && isRemoteName(name) ? settings.remotes.filter((remote) => name.startsWith(`${remote.name}/`)) : [];
+  const named = name === undefined ? undefined : namedRemote(name, settings);
+  const remotes = everywhere ? settings.remotes : named ? [named] : [];
   const found = await discovery()({ kitty: false, remotes });
-  return { sessions: found.sessions.filter(reachable), missing: found.missing };
+  return { sessions: found.sessions.filter(reachable), missing: found.missing, problem: found.problem };
 }
 
 const sessions = async () => (await observe()).sessions;
@@ -119,7 +127,21 @@ function delivery(session: Session): string {
 }
 
 /** A running session by any of its names, or one that has ended by its full name. */
-async function transcriptReader(name: string): Promise<(cursor?: string) => Page> {
+async function transcriptReader(name: string): Promise<(cursor?: string) => Page | Promise<Page>> {
+  const remote = namedRemote(name);
+  // The device holds the transcript, and also finds a conversation that has ended there.
+  if (remote)
+    return async (cursor) =>
+      JSON.parse(
+        await runRemote(remote, [
+          "msg",
+          "view",
+          "--json",
+          ...(cursor === undefined ? [] : [`--cursor=${cursor}`]),
+          "--",
+          name.slice(remote.name.length + 1),
+        ]),
+      ) as Page;
   let session: Session;
   try {
     session = await recipient(name);
@@ -212,7 +234,8 @@ export async function runMsgCli(args: string[]): Promise<void> {
       return;
     case "list": {
       if (rest.length || values.all || as) break;
-      const found = await sessions();
+      const { sessions: found, problem } = await observe(undefined, true);
+      if (problem) console.error(problem);
       const parents = treeParents(found);
       const depth = (session: Session): number => {
         let levels = 0;
@@ -284,7 +307,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
         console.log(values.json ? JSON.stringify([result], null, 2) : `${result.to}: queued; ${result.reason}.`);
         return;
       }
-      const observed = peer === undefined ? await observe() : { sessions: [] };
+      const observed = peer === undefined ? await observe(name) : { sessions: [], missing: undefined };
       const found = observed.sessions;
       const chosen = (
         peer !== undefined ? [] : name === undefined ? found : [findRecipient(found, name, undefined, observed.missing)]
@@ -419,7 +442,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
     }
     case "view": {
       if (rest.length !== 1 || values.all || values.peek || values.wait !== undefined || as) break;
-      const page = (await transcriptReader(rest[0]))(values.cursor);
+      const page = await (await transcriptReader(rest[0]))(values.cursor);
       if (values.json) console.log(JSON.stringify(page, null, 2));
       else
         for (const item of page.items)

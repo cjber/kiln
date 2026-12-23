@@ -250,11 +250,10 @@ export function routeReason(way: Exclude<Route, { push: unknown }>): string {
   return "wait" in way ? way.wait : "inbox" in way ? way.inbox : way.refused;
 }
 
-export type Interruption = { via: "codex" | "opencode" | "tmux" } | { unsupported: string };
+export type Interruption = { via: "codex" | "opencode" | "tmux" | "remote" } | { unsupported: string };
 
 /** How kiln stops a session's turn in progress, or why it cannot. */
 export function interruption(session: Session): Interruption {
-  if (session.remote) return { unsupported: "stop the turn in the attached terminal" };
   // An exec run has no terminal input, even in a kiln pane, and is not on the shared daemon.
   if (session.codexExec) return { unsupported: "a codex exec run takes no input" };
   if (session.museExec) return { unsupported: "a muse exec run takes no input" };
@@ -262,6 +261,8 @@ export function interruption(session: Session): Interruption {
   // Muse never reports whether it is working, so Escape could land on an idle prompt and clear a draft.
   if (session.agent === "muse")
     return { unsupported: "Muse does not report when it is working, so kiln cannot tell a turn from an idle prompt" };
+  if (session.remote)
+    return reachable(session) ? { via: "remote" } : { unsupported: "its device has not reported a conversation yet" };
   // Escape is how an agent's own terminal ends a turn. OpenCode's TUI wants it twice, so its service stops it instead.
   if (session.place.kind === "kiln" && session.agent !== "opencode") return { via: "tmux" };
   switch (session.agent) {
@@ -289,6 +290,16 @@ export async function interrupt(session: Session): Promise<boolean> {
   if ("unsupported" in way) throw new Error(`cannot interrupt ${sessionIdentity(session)}: ${way.unsupported}`);
   if (session.activity !== "working") return false;
   switch (way.via) {
+    case "remote": {
+      if (!session.remote) throw new Error("no remote device for the session");
+      const { device, name } = session.remote;
+      // The device can refuse, as it does for a session kiln did not start there, and its reason reaches the caller.
+      const answer = JSON.parse(
+        await runRemote(device, ["msg", "interrupt", "--json", "--", name], { timeout: 15_000 }),
+      );
+      if (typeof answer?.interrupted !== "boolean") throw new Error(`${device.name}: invalid interrupt response`);
+      return answer.interrupted;
+    }
     case "codex":
       return interruptCodexSession(session.id ?? "");
     case "opencode":
