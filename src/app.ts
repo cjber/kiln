@@ -1,13 +1,13 @@
 import { type Color, type Frame, inset, type Key, paint, runApp, text } from "tui";
 import { availableAgain, failOverLimited, failoverNotice } from "./account-failover";
 import { type Account, accountDisabled } from "./accounts";
-import { type PullRequest, pullRequests, type Stage, stageOf } from "./dashboard";
 import { ledgers } from "./edits";
 import { agentColor, createEditsView } from "./edits-view";
 import { closeSession, createSession, type Outcome, openSession, sessionAction } from "./launcher";
 import { post } from "./mailbox";
 import { flushInBackground, reachable, route, terminal } from "./messages";
 import { nativeNotifications } from "./notifications";
+import { type PullRequest, pullRequests, type Stage, stageOf } from "./pull-requests";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
 import type { AgentChoice } from "./routing";
 import { type DetailPart, newestFirst, sessionDetail } from "./session-detail";
@@ -15,6 +15,7 @@ import {
   resolveSelection,
   type Selection,
   selectionAt,
+  sessionComputer,
   sessionRows,
   sessionStatus,
   sessionTitle,
@@ -674,9 +675,23 @@ export function createApp({
     );
     const anyAccount = sessions.some((session) => session.account !== undefined);
     const showAccount = width >= 60 && anyAccount;
+    // The pc column appears once remotes are configured or listed, sized to the longest computer name, and
+    // drops on narrow terminals like the account column so the title keeps its room.
+    const anyComputer = settings.remotes.length > 0 || sessions.some((session) => session.remote);
+    const showComputer = width >= 60 && anyComputer;
+    const computerWidth = Math.max(
+      4,
+      Math.min(20, Math.max(0, ...sessions.map((session) => displayWidth(sessionComputer(session)))) + 2),
+    );
     const statusWidth = 14;
     const titleWithStatus =
-      width - 26 - statusWidth + (showUpdated ? 0 : 8) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0);
+      width -
+      26 -
+      statusWidth +
+      (showUpdated ? 0 : 8) -
+      (showPr ? 8 : 0) -
+      (showAccount ? accountWidth : 0) -
+      (showComputer ? computerWidth : 0);
     const showStatus = titleWithStatus + 2 > "task".length;
     const titleWidth = Math.max(1, titleWithStatus + (showStatus ? 0 : statusWidth));
     const currentPr = current && pulls.get(sessionIdentity(current));
@@ -722,7 +737,7 @@ export function createApp({
     }
 
     if (visible.length) {
-      const prefix = `  ${"harness".padEnd(9)}${showAccount ? "account".padEnd(accountWidth) : ""}`;
+      const prefix = `  ${"harness".padEnd(9)}${showComputer ? "pc".padEnd(computerWidth) : ""}${showAccount ? "account".padEnd(accountWidth) : ""}`;
       const task = prefix.length + "task".length <= area.columns ? "task" : "";
       write(
         `${prefix}${task.padEnd(titleWidth + 2)}${showStatus ? "status".padEnd(statusWidth) : ""}${showPr ? "pr".padEnd(8) : ""}${showUpdated ? "updated".padStart(8) : ""}`,
@@ -758,6 +773,8 @@ export function createApp({
 
         write(active ? (open ? "⌄ " : "› ") : "  ", active ? color.peach : color.comment, bg);
         write(agentName(session.agent).padEnd(9), agentColor[session.agent], bg);
+        if (showComputer)
+          write(padToWidth(fit(sessionComputer(session), computerWidth - 1, "end"), computerWidth), color.fgDim, bg);
         if (showAccount)
           write(fit(session.account ?? "", accountWidth - 1, "end").padEnd(accountWidth), color.fgDim, bg);
         write(fitted, toneColor[status.tone], bg, emphasized);

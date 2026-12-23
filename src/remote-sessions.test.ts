@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Remote } from "./remotes";
-import { sessionRows, sessionTitle } from "./session-list";
+import { sessionComputer, sessionRows, sessionTitle } from "./session-list";
 import { answersTo, discovery, sessionIdentity, sessionParents } from "./sessions";
 
 test("device discovery scopes identities and retains only the failing device's last rows", async () => {
@@ -59,7 +59,8 @@ process.stdout.write(await Bun.file(new URL(device + ".json", import.meta.url)).
       ["working", undefined],
       [undefined, undefined],
     ]);
-    expect(sessionTitle(parentRow)).toBe("[first] Read logs");
+    expect(sessionTitle(parentRow)).toBe("Read logs");
+    expect(sessionComputer(parentRow)).toBe("first");
     const groups = sessionRows(rows, "project", "", new Set()).filter((row) => row.kind === "header");
     expect(groups).toHaveLength(2);
 

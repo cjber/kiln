@@ -15,6 +15,8 @@ verbatim.
 - **The orchestrator view is gone.** Kiln no longer has the terminal orchestrator, the `kiln orchestrator` command, the `O` key, the phone routes for it or its Android tab.
 - **Run kiln inside WSL.** Kiln took a WSL distribution for a sandbox and refused to list its sessions. It now lists them there, and a sandboxed command is still told that it cannot see them.
 - **Message sessions on your other computers.** `kiln msg list` now includes sessions on configured remote devices, and `kiln msg send`, `view` and `interrupt` work on them by the name the list shows, such as `work/claude:abc123`.
+- **A PC column names which computer each session runs on.** The terminal list and `kiln msg list` show a computer column when remotes are configured or listed, and the phone and web apps show one when the sessions listed run on more than one computer, replacing the `[device]` prefix on remote titles. Phone session rows carry `computer` in the API.
+- **The dashboard is gone.** Kiln no longer has `kiln dashboard`, its browser page or the `dashboard_window` setting, which older configs can still set without failing to start.
 
 ## [0.46.5] - 2026-12-23
 

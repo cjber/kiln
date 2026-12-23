@@ -9,7 +9,6 @@ import { autopilot } from "./autopilot";
 import { codexRemoteHost } from "./codex";
 import { collisionWatch, warn } from "./collisions";
 import { conversationReader, namedFiles } from "./conversation";
-import { type PullRequest, pullRequests, stageOf } from "./dashboard";
 import { ledgers, turnSummaries } from "./edits";
 import { closeSession, isStopped, remoteTerminal, resumeStopped, startFromPhone } from "./launcher";
 import { pending, post } from "./mailbox";
@@ -30,13 +29,14 @@ import { orphanedChildren } from "./orphans";
 import type { Pairing } from "./pairing";
 import { phoneHandoff } from "./phone-links";
 import { moves, parsePrompt } from "./prompt";
+import { type PullRequest, pullRequests, stageOf } from "./pull-requests";
 import { failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { remoteDirectory } from "./remotes";
 import type { AgentChoice } from "./routing";
 import { reparent } from "./saved-sessions";
 import { serveFile } from "./session-files";
-import { sessionTitle } from "./session-list";
+import { sessionComputer, sessionTitle } from "./session-list";
 import {
   agents,
   answersTo,
@@ -168,6 +168,8 @@ export function phoneSession(
     parentId: parent ? sessionIdentity(parent) : undefined,
     agent: session.agent,
     title: sessionTitle(session),
+    /** The computer the session runs on: this machine's short hostname, or a remote device's configured name. */
+    computer: sessionComputer(session),
     cwd: sessionDirectory(session),
     /** The repository a worktree belongs to, which the phone groups by as the list does. */
     repository: session.place.kind === "cloud" ? undefined : sessionRepository(session),

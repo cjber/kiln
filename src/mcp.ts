@@ -6,9 +6,9 @@ import { type EventResult, EventsError, EventsExtension } from "@modelcontextpro
 import { z } from "zod";
 import packageJson from "../package.json";
 import { claudeRecord } from "./claude-inbox";
-import { defaultShare, holdOffAfter, run } from "./dashboard";
 import { addressedAfter, mailboxPath, peerName } from "./mailbox";
 import { agentAncestor, callerIdentity } from "./messages";
+import { defaultShare, holdOffAfter, run } from "./pull-requests";
 
 /** GitHub is read no more often than this without an event to say something changed. */
 const GITHUB_POLL_MS = 60_000;

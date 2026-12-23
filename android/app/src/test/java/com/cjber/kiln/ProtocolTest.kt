@@ -150,6 +150,21 @@ class ProtocolTest {
     }
 
     @Test
+    fun rowsNameTheirComputerWhenTheServerSendsIt() {
+        fun row(extra: String) =
+            parseSnapshot(
+                    """{"version":1,"instance":"i","sequence":1,"updatedAt":1,"problem":"","sessions":[
+                    {"id":"claude:1","agent":"claude","title":"t","cwd":"/w","where":"kiln",
+                    "startedAt":1,"handoff":{"reason":"r"}$extra}]}"""
+                )
+                .rows
+                .single()
+        assertEquals("work", row(", \"computer\": \"work\"").computer)
+        assertNull(row("").computer)
+        assertNull(row(", \"computer\": \"\"").computer)
+    }
+
+    @Test
     fun freshnessUsesThePhoneClockWhenTheMachineLoadsAgain() {
         val first = Snapshot("i", 1, updated = 9_000_000, problem = "", rows = emptyList())
         assertEquals(500L, receivedAt(null, first, 0, 500))

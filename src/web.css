@@ -199,8 +199,18 @@ label {
 .sessions li.open button {
   background: var(--panel);
 }
+.sessions.with-computer li button {
+  grid-template-columns: 12px 88px minmax(0, 1fr) auto;
+}
 .sessions .title {
   color: var(--strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessions .computer {
+  color: var(--muted);
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

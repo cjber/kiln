@@ -66,7 +66,13 @@ fun checkCounts(pr: PullInfo) = buildAnnotatedString {
  * project and pull request underneath, with check counts and its age on the right.
  */
 @Composable
-fun ProgressCard(row: Row, now: Long, open: () -> Unit, details: () -> Unit) {
+fun ProgressCard(
+    row: Row,
+    now: Long,
+    open: () -> Unit,
+    details: () -> Unit,
+    showComputer: Boolean = false,
+) {
     val project =
         row.repository?.trimEnd('/')?.substringAfterLast('/')
             ?: row.cwd.trimEnd('/').substringAfterLast('/')
@@ -85,6 +91,15 @@ fun ProgressCard(row: Row, now: Long, open: () -> Unit, details: () -> Unit) {
             maxLines = 1,
             modifier = Modifier.width(84.dp),
         )
+        if (showComputer && row.computer != null)
+            Text(
+                row.computer,
+                color = Tui.fgDim,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(84.dp).padding(end = 8.dp),
+            )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 row.title,
