@@ -250,11 +250,11 @@ export function routeReason(way: Exclude<Route, { push: unknown }>): string {
   return "wait" in way ? way.wait : "inbox" in way ? way.inbox : way.refused;
 }
 
-export type Interruption = { via: "codex" | "opencode" | "tmux" } | { unsupported: string };
+export type Interruption = { via: "codex" | "opencode" | "tmux" | "remote" } | { unsupported: string };
 
 /** How kiln stops a session's turn in progress, or why it cannot. */
 export function interruption(session: Session): Interruption {
-  if (session.remote) return { unsupported: "stop the turn in the attached terminal" };
+  if (session.remote) return { via: "remote" };
   // An exec run has no terminal input, even in a kiln pane, and is not on the shared daemon.
   if (session.codexExec) return { unsupported: "a codex exec run takes no input" };
   if (session.museExec) return { unsupported: "a muse exec run takes no input" };
@@ -289,6 +289,13 @@ export async function interrupt(session: Session): Promise<boolean> {
   if ("unsupported" in way) throw new Error(`cannot interrupt ${sessionIdentity(session)}: ${way.unsupported}`);
   if (session.activity !== "working") return false;
   switch (way.via) {
+    case "remote": {
+      if (!session.remote) throw new Error("no remote device for the session");
+      const { device, name } = session.remote;
+      // The device can refuse, as it does for a session kiln did not start there, and its reason reaches the caller.
+      const answer = JSON.parse(await runRemote(device, ["msg", "interrupt", "--json", "--", name]));
+      return answer.interrupted === true;
+    }
     case "codex":
       return interruptCodexSession(session.id ?? "");
     case "opencode":

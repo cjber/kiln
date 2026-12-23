@@ -360,13 +360,13 @@ prefixes starts locally.
 
 The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
 rows show the configured name and use names such as `work/claude:abc123` for `kiln attach`,
-`kiln close`, `kiln resume` and `kiln msg send`. The device supplies activity and account
-information. Kiln keeps the last rows if a device is unreachable, with activity unknown until
+`kiln close`, `kiln resume`, and `kiln msg send`, `view` and `interrupt`. `kiln msg list` includes them.
+The device supplies activity and account information. Kiln keeps the last rows if a device is unreachable, with activity unknown until
 the next successful read. Disconnecting leaves the device's sessions running.
 
 A spawn that crosses machines starts a top-level session on the device. Its parent links
 and exit reports stay on the machine that owns the run. Attach to read the device's native
-session. The local client does not mirror transcripts, edit history, phone file uploads or
+session. The local client does not mirror edit history, phone file uploads or
 provider handoff links for remote rows. Keep a kiln list or `kiln serve` running on the device if
 you rely on automatic account failover or want kiln to deliver queued messages between
 connections.
