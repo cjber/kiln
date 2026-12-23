@@ -4,7 +4,6 @@ import { loadSettings } from "./settings";
 import { cachedStatus } from "./status-cache";
 
 const usage = `usage: kiln            open the session list
-       kiln orchestrator          open the single-orchestrator TUI (status + auto chat)
        kiln sessions --json       print this device's sessions as JSON
        kiln start <agent|auto> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json
        kiln status     print session counts (used by the in-session status bar)
@@ -41,17 +40,10 @@ const usage = `usage: kiln            open the session list
        agents: npx skills add cjber/kiln installs the kiln skill
        kiln --version`;
 
-/** Anything but the bare TUI (or `kiln orchestrator`) is handled here; an unknown argument is an error. */
-export async function runCli(args: string[]): Promise<number | "orchestrator" | undefined> {
+/** Anything but the bare TUI is handled here; an unknown argument is an error. */
+export async function runCli(args: string[]): Promise<number | undefined> {
   const [command] = args;
   if (command === undefined) return undefined;
-  if (command === "orchestrator") {
-    if (args.length !== 1) {
-      console.error("usage: kiln orchestrator");
-      return 2;
-    }
-    return "orchestrator";
-  }
   if (command === "sessions" || command === "start") {
     try {
       if (command === "start") {

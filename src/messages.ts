@@ -60,10 +60,6 @@ export function kilnNotice(text: string): boolean {
 export const phoneSender = (device: string) => `phone:${device}`;
 const fromPhone = (from: string) => from.startsWith(phoneSender(""));
 
-/** The name a human prompt typed in kiln's orchestrator view carries; delivered unframed as the person's own words. */
-export const orchestratorSender = "kiln-orchestrator";
-const fromHuman = (from: string) => fromPhone(from) || from === orchestratorSender;
-
 /** Each agent puts its own session id in the environment of the commands it runs. */
 const sessionVariables: Record<Agent, string> = {
   claude: "CLAUDE_CODE_SESSION_ID",
@@ -215,9 +211,9 @@ export function route(session: Session, inboxExists: (pid: number) => boolean = 
           ? { wait: "Codex is waiting" }
           : { push: "codex" };
     case "claude":
-      // Claude frames whatever its inbox takes as another session's message, so the person's own words from a phone or
-      // the orchestrator are typed at the prompt of a terminal kiln started, where Claude reads them as theirs.
-      if (from !== undefined && fromHuman(from) && session.place.kind === "kiln") return busy() ?? { push: "tmux" };
+      // Claude frames whatever its inbox takes as another session's message, so the person's own words from a phone
+      // are typed at the prompt of a terminal kiln started, where Claude reads them as theirs.
+      if (from !== undefined && fromPhone(from) && session.place.kind === "kiln") return busy() ?? { push: "tmux" };
       // Claude's inbox queues a message while a turn runs, as Codex's daemon does; a question waits for its answer.
       if (session.claudeInbox)
         return session.activity === "waiting" && !session.turnEnded
@@ -341,15 +337,15 @@ export function frame(message: Message, sender: Session | undefined, command = r
     message.from === terminal ||
     message.from === autopilotSender ||
     message.from.startsWith(spawnSender) ||
-    fromHuman(message.from)
+    fromPhone(message.from)
       ? ""
       : `\n\n[Reply with: ${quoted} msg send ${message.from} "<your reply>"]`;
   return `[kiln message from ${message.from}${where}]\n\n${message.body}${reply}`;
 }
 
-/** What a transport puts in front of the recipient: the person's own phone or orchestrator words as they wrote them. */
+/** What a transport puts in front of the recipient: the person's own phone words as they wrote them. */
 export function typedText(message: Message, sender: Session | undefined): string {
-  return fromHuman(message.from) ? message.body : frame(message, sender);
+  return fromPhone(message.from) ? message.body : frame(message, sender);
 }
 
 /** A transport throws this when it refused before sending anything, so the message can simply wait. */
@@ -557,7 +553,7 @@ export async function flush(
           if (!claim(message.id, path)) continue;
           try {
             const text =
-              way.push === "tmux" || message.from === orchestratorSender
+              way.push === "tmux"
                 ? typedText(message, byName.get(message.from))
                 : frame(message, byName.get(message.from));
             const reason = await (options.send ?? transports)[way.push](session, text, message);

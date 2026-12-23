@@ -9,6 +9,7 @@ verbatim.
 
 ## [Unreleased]
 
+- **The orchestrator view is gone.** Kiln no longer has the terminal orchestrator, the `kiln orchestrator` command, the `O` key, the phone routes for it or its Android tab.
 - **Run kiln inside WSL.** Kiln took a WSL distribution for a sandbox and refused to list its sessions. It now lists them there, and a sandboxed command is still told that it cannot see them.
 - **Message sessions on your other computers.** `kiln msg list` now includes sessions on configured remote devices, and `kiln msg send`, `view` and `interrupt` work on them by the name the list shows, such as `work/claude:abc123`.
 

@@ -83,12 +83,6 @@ fun SessionScreen(
     scrollTo: String? = null,
     /** The tab the screen opens on. */
     initialScope: SessionScope = SessionScope.LIVE,
-    orchestratorFeed: OrchestratorFeed? = null,
-    orchestratorCanWrite: Boolean = false,
-    orchestratorSending: Boolean = false,
-    orchestratorError: String = "",
-    onSendOrchestrator: (String, List<String>) -> Unit = { _, _ -> },
-    onScopeChanged: (SessionScope) -> Unit = {},
 ) {
     var machinesPage by rememberSaveable { mutableStateOf(false) }
     var scope by rememberSaveable { mutableStateOf(initialScope) }
@@ -111,8 +105,6 @@ fun SessionScreen(
     val snackbar = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val progress = scope == SessionScope.PROGRESS
-    val orchestrator = scope == SessionScope.ORCHESTRATOR
-    LaunchedEffect(scope) { onScopeChanged(scope) }
     // A machine running an older kiln lists its sessions without a stage.
     val oldServer = rows.any { it.where != Place.CLOUD } && rows.none { it.stage != null }
     val items =
@@ -170,7 +162,7 @@ fun SessionScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (onNewSession != null && !machinesPage && !orchestrator)
+            if (onNewSession != null && !machinesPage)
                 ExtendedFloatingActionButton(
                     onClick = onNewSession,
                     icon = { Icon(Icons.Default.Add, null) },
@@ -270,49 +262,6 @@ fun SessionScreen(
                     openNotificationSettings = openNotificationSettings,
                     pair = onPairAnother,
                     forget = { forget = true },
-                )
-            else if (orchestrator)
-                OrchestratorPanel(
-                    rows = rows,
-                    hiddenIds = hiddenIds,
-                    now = now,
-                    feed = orchestratorFeed,
-                    canWrite = orchestratorCanWrite,
-                    sending = orchestratorSending,
-                    sendError = orchestratorError,
-                    onSend = onSendOrchestrator,
-                    onOpenRow = open,
-                    modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-                    header = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ErrorNotice(error, onDismissError)
-                            if (problem.isNotBlank())
-                                ConnectionNotice("Discovery needs attention", problem, onReconnect)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                SessionScope.entries.forEach { value ->
-                                    TextButton(
-                                        modifier = Modifier.semantics { selected = scope == value },
-                                        onClick = {
-                                            scope = value
-                                            activity = null
-                                        },
-                                        colors =
-                                            ButtonDefaults.textButtonColors(
-                                                contentColor =
-                                                    if (scope == value) Tui.peach else Tui.comment
-                                            ),
-                                    ) {
-                                        Text(
-                                            value.label.lowercase(),
-                                            fontWeight =
-                                                if (scope == value) FontWeight.SemiBold
-                                                else FontWeight.Normal,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    },
                 )
             else
                 SessionListView(

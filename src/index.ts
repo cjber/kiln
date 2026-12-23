@@ -21,7 +21,6 @@ const { runKilnApp } = await import("./app");
 const { quit, done } = runKilnApp({
   initialSettings: settings,
   initialNotice: skillProblems.join("; "),
-  ...(cliResult === "orchestrator" ? { initialView: "orchestrator" as const } : {}),
 });
 process.once("SIGINT", () => quit());
 process.once("SIGTERM", () => quit());

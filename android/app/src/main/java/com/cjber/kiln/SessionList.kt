@@ -11,7 +11,6 @@ enum class SessionOrder(val label: String, val config: String) {
 
 enum class SessionScope(val label: String) {
     LIVE("Live"),
-    ORCHESTRATOR("Orchestrator"),
     PROGRESS("Progress"),
     HIDDEN("Hidden"),
 }
@@ -114,7 +113,6 @@ fun sessionItems(
                     null,
                     SessionScope.HIDDEN -> true
                     SessionScope.LIVE,
-                    SessionScope.ORCHESTRATOR,
                     SessionScope.PROGRESS -> isCurrentSession(row, now)
                 }) &&
                     (agent == null || row.agent == agent) &&

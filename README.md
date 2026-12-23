@@ -258,8 +258,6 @@ Peer access trusts the local operating-system user: any program running as that 
 
 Directory headings are orange. Sessions needing permission are yellow, ready sessions have a bright green dot, and working sessions use subdued text. The header counts input requests even when children are collapsed. Open a yellow session to answer in the provider TUI.
 
-Press `O` or run `kiln orchestrator` to steer sessions from one input box. The Android app has the same Orchestrator view. The numbered `needs you` list includes sessions ready for input. In the terminal, workers appear only when they ask for input. Independent forks stay visible. Press `Tab` to focus status, select a `needs you` row with `j` or `k`, then press `x` and confirm the displayed action with `y`. Only the selected session is affected. Working sessions cannot be closed here. Sessions waiting on running checks or a merge queue stay active unless they need intervention.
-
 Each session row carries a dim line with its repository, worktree, branch, pull request and count of changed files. An expanded session shows `⌄` in place of `›` and its children under it, each with the same line.
 
 New sessions run inside kiln's private tmux server. `Ctrl+Q` returns to the list and leaves the session running. Existing Kitty sessions can be focused; loaded Codex daemon threads and Claude background sessions can be attached through their native commands. Sessions in other terminals show their location.
