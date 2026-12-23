@@ -58,7 +58,8 @@ export function kilnNotice(text: string): boolean {
 
 /** The name a message typed on a paired phone carries. */
 export const phoneSender = (device: string) => `phone:${device}`;
-const fromPhone = (from: string) => from.startsWith(phoneSender(""));
+const phonePrefix = phoneSender("");
+const fromPhone = (from: string) => from.startsWith(phonePrefix);
 
 /** Each agent puts its own session id in the environment of the commands it runs. */
 const sessionVariables: Record<Agent, string> = {
@@ -181,16 +182,21 @@ export type Route =
 
 /** How a message reaches a session. Only an agent's own queue takes one while it works; typing waits until its turn ends. */
 export function route(session: Session, inboxExists: (pid: number) => boolean = isPiInbox, from?: string): Route {
-  // A headless run reads nothing but its brief, stopped or not, so it is refused before a pause could make it wait.
-  if (session.remote) return { push: "remote" };
-  const headless = headlessRun(session);
-  if (headless) return { refused: headless };
-  // Nothing a stopped process holds, its own queue included, is read until it continues.
-  if (session.paused) return { wait: "its process is stopped; it is delivered once the process continues" };
   const busy = () =>
     session.activity === "idle" || session.turnEnded
       ? undefined
       : { wait: session.activity ? `${agentName(session.agent)} is ${session.activity}` : "its status is unknown" };
+  if (session.remote) {
+    // The person's own words are typed once the turn ends, and this kiln holds them until then: nothing on the device
+    // has to be running to deliver a message left waiting there.
+    const typed = from !== undefined && fromPhone(from) && session.agent === "claude";
+    return typed && session.activity !== undefined ? (busy() ?? { push: "remote" }) : { push: "remote" };
+  }
+  // A headless run reads nothing but its brief, stopped or not, so it is refused before a pause could make it wait.
+  const headless = headlessRun(session);
+  if (headless) return { refused: headless };
+  // Nothing a stopped process holds, its own queue included, is read until it continues.
+  if (session.paused) return { wait: "its process is stopped; it is delivered once the process continues" };
   switch (session.agent) {
     case "opencode":
       return session.opencodeService
@@ -382,10 +388,14 @@ const transports: Transports = {
       throw new NotNow(error.message);
     });
     // A single hyphen is the remote CLI's stdin marker. Supply stdin to preserve that message too.
-    const output = await runRemote(device, ["msg", "send", "--json", "--", name, "-"], { input: message.body });
-    const [result] = JSON.parse(output) as { to: string; delivered: boolean; reason?: string }[];
+    const phone = fromPhone(message.from) ? ["--phone", message.from.slice(phonePrefix.length)] : [];
+    const output = await runRemote(device, ["msg", "send", "--json", ...phone, "--", name, "-"], {
+      input: message.body,
+    });
+    const [result] = JSON.parse(output) as { to: string; delivered: boolean; reason?: string; held?: boolean }[];
     if (!result || result.to !== name || typeof result.delivered !== "boolean")
       throw new Error(`${device.name}: invalid message response`);
+    if (result.held) throw new NotNow(`on ${device.name}: ${result.reason}`);
     if (!result.delivered) return `on ${device.name}: ${result.reason ?? "queued"}`;
   },
   claude: async (session, text) => {

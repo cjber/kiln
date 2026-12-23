@@ -157,6 +157,12 @@ test("the person's own phone message is typed into a kiln Claude as their prompt
   expect(route(session({ claudeInbox: true, place: { kind: "elsewhere" } }), undefined, phone)).toEqual({
     push: "claude",
   });
+  // On another computer it waits here for the turn to end, as nothing there may be running to deliver it later.
+  const device = { name: "work", device: "work", paths: [], remoteRoot: "/", transport: [] };
+  const remote = { place: { kind: "remote" }, remote: { device, name: "claude:a", repository: "/" } } as const;
+  expect(route(session({ ...remote, activity: "working" }), undefined, phone)).toEqual({ wait: "Claude is working" });
+  expect(route(session({ ...remote, activity: "idle" }), undefined, phone)).toEqual({ push: "remote" });
+  expect(route(session({ ...remote, activity: "working" }), undefined, "claude:other")).toEqual({ push: "remote" });
   expect(typedText({ ...message, from: phone }, undefined)).toBe("hi");
   expect(typedText({ ...message, from: "claude:other" }, undefined)).toBe(
     frame({ ...message, from: "claude:other" }, undefined),
