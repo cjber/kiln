@@ -7,7 +7,7 @@ const usage = `usage: kiln            open the session list
        kiln orchestrator          open the single-orchestrator TUI (status + auto chat)
        kiln sessions --json       print this device's sessions as JSON
        kiln start <agent|auto> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json
-       kiln room --json --dir PATH --branch NAME --at COMMIT
+       kiln room --json --dir PATH --branch NAME
                                    print available memory and whether PATH is ready to start in
        kiln status     print session counts (used by the in-session status bar)
        kiln resume <name...|--all> [--prompt TEXT]

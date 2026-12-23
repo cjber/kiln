@@ -325,7 +325,8 @@ if (command === "room") {
   const available = device === "far" ? 8000000000000000 : device === "near" ? 4000000000000000 : 9000000000000000;
   console.log(JSON.stringify({ available, ready: device !== "unready" }));
 }
-if (command === "start") console.log(JSON.stringify({ terminal: "pi-" + device }));
+if (command === "start")
+  console.log(JSON.stringify(device === "refusing" ? { refused: "pi is not on PATH" } : { terminal: "pi-" + device }));
 `,
     );
     const git = (...args: string[]) => {
@@ -365,19 +366,37 @@ if (command === "start") console.log(JSON.stringify({ terminal: "pi-" + device }
     const rooms = entries.filter((args) => args[3] === "room");
     expect(rooms).toHaveLength(2);
     for (const args of rooms)
-      expect(args).toEqual([
-        expect.any(String),
+      expect(args).toEqual([expect.any(String), "--", "kiln", "room", "--json", `--dir=${repo}`, "--branch=main"]);
+    expect(entries.filter((args) => args[3] === "start")).toEqual([
+      [
+        "far",
         "--",
         "kiln",
-        "room",
-        "--json",
+        "start",
+        "pi",
         `--dir=${repo}`,
+        "--json",
+        "--prompt=go",
+        "--phone",
         "--branch=main",
         `--at=${head}`,
-      ]);
-    expect(entries.filter((args) => args[3] === "start")).toEqual([
-      ["far", "--", "kiln", "start", "pi", `--dir=${repo}`, "--json", "--prompt=go", "--phone"],
+      ],
     ]);
+
+    writeFileSync(calls, "");
+    expect(await startFromPhone("pi", repo, "go", settings(balance("refusing")))).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^pi-/),
+    });
+    expect(logged().map((args) => args[3])).toEqual(["room", "start"]);
+
+    writeFileSync(calls, "");
+    const pins = [{ dir: root, agent: "pi" as const, account: "default" }];
+    expect(await startFromPhone("pi", repo, "go", { ...settings(balance("far")), pins })).toMatchObject({
+      kind: "notice",
+      text: expect.stringContaining("is pinned to it"),
+    });
+    expect(logged()).toEqual([]);
 
     writeFileSync(calls, "");
     expect(await startFromPhone("pi", plain, "go", settings(balance("far")))).toMatchObject({
