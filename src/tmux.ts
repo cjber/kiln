@@ -20,7 +20,7 @@ const tmux = () => ["tmux", "-L", tmuxServer()];
 export const tmuxSocket = (name = tmuxServer()) =>
   join(process.env.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid?.()}`, name);
 
-/** The kernel's own process namespace, `PROC_PID_INIT_INO`, which every process is in unless something isolates it. */
+/** The kernel's own process namespace, `PROC_PID_INIT_INO`; a sandboxed process or a WSL distribution is in another. */
 const hostPidNamespace = "pid:[4026531836]";
 
 function pidNamespace(): string | undefined {
@@ -33,10 +33,26 @@ function pidNamespace(): string | undefined {
 }
 
 /**
- * Why this process cannot see the sessions kiln runs, or undefined when it can. A sandbox can put a command in a process
- * namespace of its own, where no session's process is visible, and can refuse it kiln's tmux socket; either way
- * discovery would find nothing and report each session as gone.
+ * Whether this process is in a WSL distribution rather than a sandbox: WSL gives each one a process namespace of its
+ * own, with systemd or WSL's `init(<name>)` first, and its sessions live in there too. `NSpid` lists one id per
+ * namespace below the one `/proc` shows, so a second id means that first process is outside a sandbox.
  */
+export function inWslSystem(
+  kernel = procText("/proc/sys/kernel/osrelease"),
+  init = procText("/proc/1/comm"),
+  status = procText("/proc/self/status"),
+): boolean {
+  return /microsoft/i.test(kernel) && /^(systemd\n?$|init\()/.test(init) && /^NSpid:\s+\d+$/m.test(status);
+}
+
+function procText(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Why connecting to a tmux server's socket fails, as an errno code, or undefined when a server takes the connection or
  * neither takes nor refuses it within a second, as a server with a full listen backlog can.
@@ -55,8 +71,17 @@ function connectError(socket: string): Promise<string | undefined> {
   });
 }
 
-export async function sessionsHidden(namespace = pidNamespace(), socket = tmuxSocket()): Promise<string | undefined> {
-  if (namespace !== undefined && namespace !== hostPidNamespace)
+/**
+ * Why this process cannot see the sessions kiln runs, or undefined when it can. A sandbox can put a command in a process
+ * namespace of its own, where no session's process is visible, and can refuse it kiln's tmux socket; either way
+ * discovery would find nothing and report each session as gone.
+ */
+export async function sessionsHidden(
+  namespace = pidNamespace(),
+  socket = tmuxSocket(),
+  wsl = inWslSystem(),
+): Promise<string | undefined> {
+  if (namespace !== undefined && namespace !== hostPidNamespace && !wsl)
     return "kiln runs in a process namespace of its own (sandboxed?), so it cannot see the sessions running outside it";
   const code = await connectError(socket);
   // No socket, or none listening, is a kiln with no sessions; a refusal is a kiln this process may not reach.
