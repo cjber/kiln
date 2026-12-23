@@ -2,11 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pullRequests } from "./dashboard";
 import { pending } from "./mailbox";
 import { Pairing, serverOrigin, startLimit } from "./pairing";
+import { pullRequests } from "./pull-requests";
 import type { PushAlert } from "./push";
 import { offeredDirectories, phoneSession, promptLimit, sessionAbilities, startServer } from "./server";
+import { localComputerName } from "./session-list";
 import { keepLast, type Session, sessionParents } from "./sessions";
 import { defaults, type Settings } from "./settings";
 
@@ -428,6 +429,73 @@ test("cloud tasks and default branches have no pull request stage", () => {
   const local: Session = { id: "l", agent: "codex", cwd: "/x", startedAt: 1, place: { kind: "elsewhere" } };
   expect(phoneSession(local).stage).toBe("working");
   expect(phoneSession(local).pr).toBeUndefined();
+});
+
+test("phone rows name their computer for local and remote sessions and leave titles unprefixed", async () => {
+  const { pairing } = fixture();
+  const local: Session = {
+    id: "l",
+    agent: "codex",
+    title: "Fix retry",
+    cwd: "/x",
+    startedAt: 1,
+    place: { kind: "elsewhere" },
+  };
+  const remote: Session = {
+    id: "r",
+    agent: "claude",
+    title: "Tidy notes",
+    cwd: "/srv/work",
+    startedAt: 1,
+    place: { kind: "remote" },
+    remote: {
+      device: {
+        name: "work-box",
+        device: "device-one",
+        paths: ["/srv"],
+        remoteRoot: "/srv",
+        transport: ["ssh"],
+      },
+      name: "claude:r",
+      repository: "/srv/work",
+    },
+  };
+  expect(phoneSession(local).computer).toBe(localComputerName());
+  expect(phoneSession(local).title).toBe("Fix retry");
+  expect(phoneSession(remote).computer).toBe("work-box");
+  expect(phoneSession(remote).title).toBe("Tidy notes");
+
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    idleInterval: 20,
+    discover: async () => ({ sessions: [local, remote], problem: "", stale: false }),
+    prs: pullRequests({ gh: false, exec: async () => "[]" }),
+  });
+  const origin = `http://127.0.0.1:${server.port}`;
+  try {
+    const paired = pairing.exchange(pairing.invite(), "test");
+    if (!paired) throw new Error("pairing failed");
+    const headers = { Authorization: `Bearer ${paired.token}` };
+    let rows: { computer?: string; title: string }[] = [];
+    for (let tick = 0; tick < 50 && rows.length < 2; tick++) {
+      const response = await fetch(`${origin}/v1/sessions`, { headers });
+      expect(response.status).toBe(200);
+      rows = ((await response.json()) as { sessions: { computer?: string; title: string }[] }).sessions;
+      if (rows.length < 2) await Bun.sleep(10);
+    }
+    expect(rows.map((row) => [row.title, row.computer]).sort()).toEqual(
+      [
+        ["Fix retry", localComputerName()],
+        ["Tidy notes", "work-box"],
+      ].sort(),
+    );
+  } finally {
+    server.stop();
+    pairing.close();
+  }
 });
 
 test("phone projection retains provider ancestry without terminal PIDs", () => {

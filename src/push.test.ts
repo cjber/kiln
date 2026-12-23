@@ -3,8 +3,8 @@ import { createDecipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pullRequests } from "./dashboard";
 import { Pairing } from "./pairing";
+import { pullRequests } from "./pull-requests";
 import { encryptPush, failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { startServer } from "./server";
 import type { Session } from "./sessions";

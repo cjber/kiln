@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PullRequest } from "./dashboard";
+import type { PullRequest } from "./pull-requests";
 import { type DetailOptions, sessionDetail } from "./session-detail";
 import { repositoryName, type Session } from "./sessions";
 

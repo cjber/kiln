@@ -68,6 +68,7 @@ fun progressItems(
                         row.branch,
                         row.repository.orEmpty(),
                         agentName(row.agent),
+                        row.computer.orEmpty(),
                     )
                     .any { it.lowercase().contains(needle) } ||
                 row.pr?.number?.toString() == needle.removePrefix("#"))
@@ -119,9 +120,15 @@ fun sessionItems(
                     (activity == null || row.activity == activity)
             }
             .filter { row ->
-                listOf(row.title, row.cwd, row.agent.id, row.branch, row.activity.id).any {
-                    it.contains(filter, ignoreCase = true)
-                }
+                listOf(
+                        row.title,
+                        row.cwd,
+                        row.agent.id,
+                        row.branch,
+                        row.activity.id,
+                        row.computer.orEmpty(),
+                    )
+                    .any { it.contains(filter, ignoreCase = true) }
             }
             .map { it.id }
             .toMutableSet()
@@ -199,6 +206,10 @@ fun sessionTreeIds(rows: List<Row>, id: String): Set<String> {
     append(id)
     return ids
 }
+
+/** True when the listed sessions run on more than one computer, so rows show a computer column. */
+fun showsComputerColumn(rows: List<Row>): Boolean =
+    rows.mapNotNull { it.computer }.distinct().size > 1
 
 fun hiddenSessionIds(rows: List<Row>, hiddenIds: Set<String>): Set<String> =
     hiddenIds.flatMapTo(mutableSetOf()) { sessionTreeIds(rows, it) }

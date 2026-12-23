@@ -1,8 +1,18 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveSelection, selectionAt, sessionRows, sessionStatus, viewport } from "./session-list";
+import {
+  alertTitle,
+  localComputerName,
+  resolveSelection,
+  selectionAt,
+  sessionComputer,
+  sessionRows,
+  sessionStatus,
+  sessionTitle,
+  viewport,
+} from "./session-list";
 import { type Session, sessionIdentity } from "./sessions";
 
 const parent: Session = {
@@ -81,6 +91,49 @@ test("input requests remain visible and match their displayed status", () => {
   const orphan: Session = { ...child, pid: 3, parentSessionPid: undefined, activity: "waiting" };
   expect(entries(sessionRows([orphan], "project", "needs input", new Set()))).toEqual([3]);
   expect(entries(sessionRows([{ ...orphan, activity: "idle" }], "project", "", new Set()))).toEqual([3]);
+});
+
+const remoteSession: Session = {
+  ...parent,
+  pid: 9,
+  id: "remote-1",
+  title: "Tidy remote logs",
+  place: { kind: "remote" },
+  remote: {
+    device: {
+      name: "work-box",
+      device: "my-nebula-device",
+      paths: ["/z/atlas"],
+      remoteRoot: "/srv/atlas",
+      transport: ["nebula-ai", "devices", "ssh"],
+    },
+    name: "codex:remote-1",
+    repository: "/srv/atlas",
+  },
+};
+
+test("sessionTitle has no device prefix and sessionComputer names where each row runs", () => {
+  expect(sessionTitle(remoteSession)).toBe("Tidy remote logs");
+  expect(sessionComputer(remoteSession)).toBe("work-box");
+  expect(sessionTitle(parent)).toBe("Fix retry");
+  expect(sessionComputer(parent)).toBe(localComputerName());
+  expect(localComputerName()).toBe(hostname().split(".")[0]);
+  expect(localComputerName()).not.toContain(".");
+  expect(
+    sessionComputer({ ...parent, place: { kind: "cloud", id: "c1", title: "Task", url: "https://claude.ai/x" } }),
+  ).toBeUndefined();
+  expect(alertTitle("Fix retry", undefined)).toBe("Fix retry");
+  expect(alertTitle("Tidy remote logs", "work-box")).toBe("Tidy remote logs (work-box)");
+});
+
+test("the filter matches the computer name for local and remote rows", () => {
+  const ids = (filter: string) =>
+    sessionRows([parent, remoteSession], "age", filter, new Set()).flatMap((row) =>
+      row.kind === "session" ? [row.session.pid] : [],
+    );
+  expect(ids("work-box")).toEqual([9]);
+  expect(ids("WORK-BOX")).toEqual([9]);
+  expect(ids(localComputerName())).toEqual([1]);
 });
 
 test("the filter matches the status column's own words", () => {

@@ -107,6 +107,8 @@ data class Row(
     val resumable: Boolean = false,
     /** Which of its agent's accounts it runs on, when the machine has more than one. */
     val account: String? = null,
+    /** The computer this session runs on; machines that predate the field send none. */
+    val computer: String? = null,
 ) {
     /** Every pull request the session's branch has or it opened, most urgent first. */
     val pulls: List<PullInfo>
@@ -370,6 +372,7 @@ fun parseSnapshot(source: String, origin: String? = null): Snapshot {
                 },
                 item.optBoolean("resumable"),
                 item.optString("account").takeIf { it.isNotEmpty() },
+                item.optString("computer").takeIf { it.isNotEmpty() },
             )
         }
     return Snapshot(

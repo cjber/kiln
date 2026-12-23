@@ -336,12 +336,12 @@ export function openable(session: Session): boolean {
  * Every source of sessions, merged into one list. Each source fails on its own: the others stay
  * live, and the failed one keeps its last rows. The TUI and the phone server each hold one.
  */
-export function discovery(remoteRefreshMs = 5_000) {
+export function discovery(remoteRefreshMs = 5_000, remoteFirstMs = 1_000) {
   const observed = keepLast(async (kitty: boolean) => {
     const { listNativeSessions } = await import("./native-sessions");
     return listNativeSessions({ kitty });
   }, "Native session discovery");
-  const remote = remoteSources(remoteRefreshMs);
+  const remote = remoteSources(remoteRefreshMs, remoteFirstMs);
   return async ({
     remotes = [],
     cloud = false,
@@ -385,7 +385,7 @@ export async function listSessions(
   withStopped = false,
   whole = false,
 ): Promise<Session[]> {
-  const found = await discovery()(options);
+  const found = await discovery(undefined, 5_000)(options);
   const local = found.native ?? found;
   if (whole && local.missing) throw new Error(local.missing.reason);
   if (local.stale || (withStopped && local.problem)) throw new Error(local.problem);

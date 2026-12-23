@@ -47,7 +47,7 @@ kiln msg spawn opencode --dir ~/repo --title "fix the tests" -- "run the API tes
 ```
 
 It starts the agent headless in kiln's tmux server, records you as its parent, and prints the
-child's kiln id. The child nests under you in the list, the dashboard and `kiln msg list`, and you
+child's kiln id. The child nests under you in the list and `kiln msg list`, and you
 can message it by that id. Give it enough context to work alone: the absolute paths, the branch,
 what you already tried and what you want back.
 
@@ -103,9 +103,10 @@ question until your own turn ends.
 
 ### Sending
 
-1. `kiln msg list` shows each session's name (`agent:id`), status, directory, title and how a
-   message would reach it. Pick the recipient by directory and title. A unique prefix of the
-   name is enough.
+1. `kiln msg list` shows each session's name (`agent:id`, or `device/agent:id` on a remote), status,
+   directory, title and how a message would reach it, with a computer column when remotes are
+   configured or listed (`computer` in `--json`). Pick the recipient by directory and title. A unique
+   prefix of the name is enough.
 2. `kiln msg send <name> "<text>"`. Pass `-` instead of the text to read a long message from
    stdin. `--all` sends to every other session on this device, so keep it for something every one of them needs.
 3. Each recipient is reported as `delivered` or `queued` with the reason. A queued message is

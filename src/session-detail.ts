@@ -1,4 +1,4 @@
-import { type PullRequest, type Stage, stageOf } from "./dashboard";
+import { type PullRequest, type Stage, stageOf } from "./pull-requests";
 import { repositoryName, type Session, sessionDirectory } from "./sessions";
 import { tilde } from "./tui";
 

@@ -1,5 +1,5 @@
 import { createCipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
-import type { Stage } from "./dashboard";
+import type { Stage } from "./pull-requests";
 
 /**
  * A phone's UnifiedPush endpoint and its Web Push keys, all as the phone sent them. `machine` is the

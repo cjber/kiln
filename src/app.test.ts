@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestApp } from "tui";
 import { ageColor, createApp } from "./app";
-import { pullRequests } from "./dashboard";
+import { pullRequests } from "./pull-requests";
+import { localComputerName } from "./session-list";
 import type { Session } from "./sessions";
 import { defaults } from "./settings";
 import { color } from "./tui";
@@ -399,4 +400,116 @@ test("the narrow picker shows the selected agent", async () => {
   } finally {
     setup.stop();
   }
+});
+
+const remoteRoute = {
+  name: "work-box",
+  device: "my-nebula-device",
+  paths: ["/srv/atlas"],
+  remoteRoot: "/srv/atlas",
+  transport: ["nebula-ai", "devices", "ssh"],
+};
+const localPcRow: Session = {
+  agent: "claude",
+  id: "local-1",
+  title: "Loc one",
+  cwd: "/home/demo/code/atlas",
+  startedAt: 1,
+  activity: "working",
+  place: { kind: "kiln", name: "local-1" },
+};
+const remotePcRow: Session = {
+  agent: "codex",
+  id: "remote-1",
+  title: "Rem two",
+  cwd: "/srv/atlas",
+  startedAt: 2,
+  activity: "waiting",
+  place: { kind: "remote" },
+  remote: {
+    device: remoteRoute,
+    name: "codex:remote-1",
+    repository: "/srv/atlas",
+  },
+};
+
+async function pcFrame(sessions: Session[], remotes: (typeof remoteRoute)[], width: number): Promise<string> {
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false, remotes },
+      onQuit: () => {},
+      loadSessions: async () => sessions,
+      loadQuota: async () => [],
+    },
+    { width, height: 12 },
+  );
+  try {
+    await waitForFrame(
+      setup,
+      (frame) => frame.includes("harness") && sessions.every((s) => Boolean(s.title) && frame.includes(s.title ?? "")),
+    );
+    return screen(setup);
+  } finally {
+    setup.stop();
+  }
+}
+
+const columnHeader = (frame: string) => frame.split("\n").find((line) => line.includes("harness")) ?? "";
+const rowLine = (frame: string, title: string) => frame.split("\n").find((line) => line.includes(title)) ?? "";
+
+const remoteWith = (deviceName: string, id: string, title: string): Session => ({
+  ...remotePcRow,
+  id,
+  title,
+  remote: {
+    device: { ...remoteRoute, name: deviceName },
+    name: `codex:${id}`,
+    repository: "/srv/atlas",
+  },
+});
+
+test("the pc column aligns local and remote computer names and sizes to the longest shown", async () => {
+  const longerRemote = remoteWith("long-remote-pc", "remote-2", "Rem three");
+  const frame = await pcFrame([localPcRow, remotePcRow, longerRemote], [], 110);
+  const header = columnHeader(frame);
+  expect(header.trim().split(/\s+/)).toContain("pc");
+  expect(header.indexOf("pc")).toBe(rowLine(frame, "Loc one").indexOf(localComputerName()));
+  expect(header.indexOf("pc")).toBe(rowLine(frame, "Rem two").indexOf("work-box"));
+  expect(header.indexOf("pc")).toBe(rowLine(frame, "Rem three").indexOf("long-remote-pc"));
+  // The title column starts at the same place on every row as its header, past the longest computer name.
+  expect(header.indexOf("task")).toBe(rowLine(frame, "Loc one").indexOf("Loc one"));
+  expect(header.indexOf("task")).toBe(rowLine(frame, "Rem two").indexOf("Rem two"));
+  expect(header.indexOf("task")).toBe(rowLine(frame, "Rem three").indexOf("Rem three"));
+  expect(frame).not.toContain("[work-box]");
+  expect(frame).not.toContain("[long-remote-pc]");
+});
+
+test("the pc column is hidden with no remotes configured or listed, and shown when remotes are configured", async () => {
+  const localOnly = await pcFrame([localPcRow], [], 110);
+  expect(columnHeader(localOnly).trim().split(/\s+/)).not.toContain("pc");
+  expect(localOnly).not.toContain(localComputerName());
+  expect(localOnly).toContain("Loc one");
+
+  const configured = await pcFrame([localPcRow], [remoteRoute], 110);
+  expect(columnHeader(configured).trim().split(/\s+/)).toContain("pc");
+  expect(columnHeader(configured).indexOf("pc")).toBe(rowLine(configured, "Loc one").indexOf(localComputerName()));
+});
+
+test("the pc column shows only where the title keeps its room", async () => {
+  const narrow = await pcFrame([localPcRow, remotePcRow], [remoteRoute], 40);
+  expect(columnHeader(narrow).trim().split(/\s+/)).not.toContain("pc");
+  expect(narrow).not.toContain("work-box");
+  expect(rowLine(narrow, "Loc one")).toContain("Loc");
+  expect(rowLine(narrow, "Rem two")).toContain("Rem");
+
+  // The account column takes room too, so the same computers that fit at 80 columns do not fit at 66.
+  const longNameRemote = remoteWith("long-remote-computer-name", "remote-1", "Rem two");
+  const rows = [{ ...localPcRow, account: "a-long-account" }, longNameRemote];
+  const tight = await pcFrame(rows, [remoteRoute], 66);
+  expect(columnHeader(tight).trim().split(/\s+/)).not.toContain("pc");
+  expect(tight).toContain("Loc one");
+  expect(tight).toContain("Rem two");
+  const wide = await pcFrame(rows, [remoteRoute], 110);
+  expect(columnHeader(wide).trim().split(/\s+/)).toContain("pc");
+  expect(wide).toContain("long-remote-comput");
 });

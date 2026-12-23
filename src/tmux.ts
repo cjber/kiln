@@ -115,8 +115,8 @@ function byFirstSpace(line: string): [string, string] {
 let failure = "";
 
 /** Run tmux; a failing call leaves its subcommand, exit code and stderr for `tmuxFailure` to name. */
-function ran(args: string[], env?: Record<string, string | undefined>): boolean {
-  const done = Bun.spawnSync([...tmux(), ...args], { stdout: "pipe", stderr: "pipe", env });
+function ran(args: string[], env?: Record<string, string | undefined>, wrapper: string[] = []): boolean {
+  const done = Bun.spawnSync([...wrapper, ...tmux(), ...args], { stdout: "pipe", stderr: "pipe", env });
   if (done.exitCode === 0) return true;
   const said = (done.stderr?.toString() ?? "").trim().split("\n")[0]?.slice(0, 200);
   failure = `tmux ${args.find((arg) => /^[a-z]+(-[a-z]+)+$/.test(arg)) ?? "call"} exited ${done.exitCode}${said ? `: ${said}` : ""}`;
@@ -139,7 +139,20 @@ function run(...args: string[]): boolean {
  */
 function runNew(...args: string[]): boolean {
   const { TMUX: _client, TMUX_PANE: _pane, ...env } = process.env;
-  return ran(args, env);
+  return ran(args, env, serverScope());
+}
+
+/**
+ * What to run the call that starts kiln's tmux server under. The server otherwise joins the systemd scope of the
+ * terminal window it was first started from, and systemd stops it, with every session, when that scope is stopped.
+ * Empty when the server already runs, and where there is no systemd user manager to ask for a scope.
+ */
+function serverScope(): string[] {
+  if (process.platform !== "linux" || !Bun.which("systemd-run")) return [];
+  const quiet = { stdout: "ignore", stderr: "ignore" } as const;
+  if (Bun.spawnSync([...tmux(), "list-sessions"], quiet).exitCode === 0) return [];
+  const scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice-inherit", "--"];
+  return Bun.spawnSync([...scope, "true"], quiet).exitCode === 0 ? scope : [];
 }
 
 /** One shell word, quoted so a prompt or a path cannot split into another command. */

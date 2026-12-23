@@ -179,17 +179,26 @@ function visibleSessions() {
     .filter(
       (row) =>
         !query ||
-        [row.title, row.cwd, row.repository, row.branch, row.agent, row.account]
+        [row.title, row.cwd, row.repository, row.branch, row.agent, row.account, row.computer]
           .filter(Boolean)
           .some((text) => text.toLowerCase().includes(query)),
     )
     .sort((a, b) => (b.lastActiveAt ?? b.startedAt) - (a.lastActiveAt ?? a.startedAt));
 }
 
+/** The computer column shows only when the listed sessions run on more than one computer. */
+function showComputerColumn() {
+  const computers = new Set((state.snapshot?.sessions ?? []).map((row) => row.computer).filter(Boolean));
+  return computers.size > 1;
+}
+
 function renderList() {
   if (!state.snapshot) return;
   const rows = visibleSessions();
-  byId("sessions").replaceChildren(
+  const withComputer = showComputerColumn();
+  const list = byId("sessions");
+  list.classList.toggle("with-computer", withComputer);
+  list.replaceChildren(
     ...rows.map((row) =>
       el(
         "li",
@@ -198,6 +207,7 @@ function renderList() {
           "button",
           { type: "button", onclick: () => openSession(row.id), title: row.cwd },
           el("span", { class: `dot ${row.activity ?? ""}`, "aria-label": sessionState(row) }),
+          withComputer ? el("span", { class: "computer" }, row.computer ?? "") : undefined,
           el("span", { class: "title" }, row.title || row.id),
           el("span", { class: "age" }, ago(row.lastActiveAt ?? row.startedAt)),
           el(
@@ -209,7 +219,7 @@ function renderList() {
       ),
     ),
   );
-  if (!rows.length) byId("sessions").append(el("li", { class: "note" }, "No sessions match."));
+  if (!rows.length) list.append(el("li", { class: "note" }, "No sessions match."));
 }
 
 for (const id of ["search", "agent-filter", "state-filter"]) byId(id).addEventListener("input", renderList);
@@ -266,7 +276,7 @@ function renderHeader() {
       el(
         "div",
         { class: "meta" },
-        [row.agent, row.account, sessionState(row), row.cwd, row.branch].filter(Boolean).join(" · "),
+        [row.computer, row.agent, row.account, sessionState(row), row.cwd, row.branch].filter(Boolean).join(" · "),
       ),
     ),
     write && row.resumable ? el("button", { type: "button", onclick: () => act("resume") }, "Resume") : undefined,

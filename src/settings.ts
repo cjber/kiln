@@ -24,8 +24,6 @@ export type Settings = {
   statusBar: boolean;
   /** Rank new-session directories with zoxide, and record the ones kiln opens. */
   zoxide: boolean;
-  /** Run when kiln starts and no window shows the dashboard, with `{url}` replaced by its address; [] never opens one. */
-  dashboardWindow: string[];
   /** Enable provider-native remote control when launching desktop sessions. */
   remoteControl: boolean;
   /** Include read-only cloud sessions; `claudeCloud` opts into the Claude source. */
@@ -58,7 +56,6 @@ export const defaults: Settings = {
   sort: "project",
   statusBar: true,
   zoxide: true,
-  dashboardWindow: [],
   remoteControl: true,
   cloud: true,
   notifications: true,
@@ -89,12 +86,6 @@ status_bar = true
 
 # Rank new-session directories with zoxide and record the ones kiln opens.
 zoxide = true
-
-# Opens the kiln dashboard when kiln starts on a desktop and no window shows it yet,
-# starting its server if none runs. {url} is the dashboard's address; [] never opens it.
-# --ozone-platform=wayland gives the window a stable app id (chrome-127.0.0.1__-Default) for window rules.
-# dashboard_window = ["google-chrome-stable", "--ozone-platform=wayland", "--app={url}", "--user-data-dir=~/.local/share/kiln/dashboard-chrome"]
-dashboard_window = []
 
 # Enable the provider's own remote control for native desktop sessions.
 remote_control = true
@@ -144,7 +135,8 @@ agy = ["agy"]
 # agent = "codex"
 # account = "work"
 
-# Run sessions from these directories on a Nebula device. With balance = true, a new session in
+# Run sessions from these directories on another computer: a Nebula device, or with ssh = "host" in
+# place of device, a host from your SSH config (or from the file ssh_config names). With balance = true, a new session in
 # a clean git checkout outside these paths runs on the balancing device with the most available
 # memory when it has more than this computer; paths and remote_root may then be left out.
 # [[remotes]]
@@ -225,13 +217,22 @@ function parsePin(path: string, entry: unknown): Pin {
 function parseRemote(path: string, entry: unknown): Remote {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail(path, "each [[remotes]] must be a table");
   for (const key of Object.keys(entry))
-    if (!["name", "device", "paths", "remote_root", "transport", "balance"].includes(key))
+    if (!["name", "device", "ssh", "ssh_config", "paths", "remote_root", "transport", "balance"].includes(key))
       fail(path, `unknown setting "remotes.${key}"`);
-  const { name, device, paths, remote_root, transport, balance } = entry as Record<string, unknown>;
+  const { name, ssh, ssh_config, paths, remote_root, transport, balance } = entry as Record<string, unknown>;
+  const device = ssh ?? (entry as Record<string, unknown>).device;
   if (typeof name !== "string" || !/^[\w.-]+$/.test(name))
     fail(path, 'remotes.name must be letters, digits, ".", "_" or "-"');
   if (typeof device !== "string" || !device.trim() || device.startsWith("-") || device.includes("\0"))
-    fail(path, "remotes.device must name a device");
+    fail(path, ssh === undefined ? "remotes.device must name a device" : "remotes.ssh must name an SSH host");
+  if (ssh !== undefined && ("device" in entry || transport !== undefined))
+    fail(path, "remotes.ssh replaces device and transport; remove them");
+  if (ssh_config !== undefined && ssh === undefined) fail(path, "remotes.ssh_config needs remotes.ssh");
+  if (
+    ssh_config !== undefined &&
+    (typeof ssh_config !== "string" || !isAbsolute(expandHome(ssh_config)) || ssh_config.includes("\0"))
+  )
+    fail(path, 'remotes.ssh_config must be an absolute file, or one under "~"');
   if (balance !== undefined && typeof balance !== "boolean") fail(path, "remotes.balance must be true or false");
   const balanced = balance === true;
   if (balanced && (paths === undefined) !== (remote_root === undefined))
@@ -260,7 +261,8 @@ function parseRemote(path: string, entry: unknown): Remote {
     device,
     paths: directories.map((dir) => resolve(dir)),
     remoteRoot: root,
-    transport: command,
+    transport: ssh === undefined ? command : "ssh",
+    ...(typeof ssh_config === "string" ? { sshConfig: expandHome(ssh_config) } : {}),
     ...(balanced ? { balance: true } : {}),
   };
 }
@@ -285,8 +287,8 @@ export function parseSettings(source: string, path = settingsPath()): Settings {
         if (typeof value !== "boolean") fail(path, `${key} must be true or false`);
         settings[key === "status_bar" ? "statusBar" : key === "remote_control" ? "remoteControl" : "zoxide"] = value;
         break;
+      // Retired with the dashboard; an existing config that still sets it starts normally.
       case "dashboard_window":
-        settings.dashboardWindow = stringList(path, key, value);
         break;
       case "cloud":
         if (typeof value !== "boolean") fail(path, "cloud must be true or false");

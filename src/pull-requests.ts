@@ -1,29 +1,16 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import page from "./dashboard.html" with { type: "text" };
-import { repoActivity } from "./dashboard-repos";
+import { join, resolve } from "node:path";
 import { GhShare, isRateLimit, resetFrom } from "./gh-shared";
-import { parsePort } from "./serve";
-import { sessionTitle } from "./session-list";
 import { openedPullRequests } from "./session-prs";
-import {
-  type Activity,
-  agentName,
-  type Discovered,
-  discovery,
-  gitBranch,
-  type Lifecycle,
-  type Session,
-  sessionDirectory,
-} from "./sessions";
+import { gitBranch, type Session, sessionDirectory } from "./sessions";
 import { statusCacheDir } from "./status-cache";
 import { checkout } from "./workdir";
 
-/** How far a session's work has got, least finished first; the page sorts and colours by it. */
+/** How far a session's work has got, least finished first; clients sort and colour by it. */
 export type Stage = "working" | "failing" | "checks" | "green" | "done";
 
-export type Checks = { passed: number; failed: number; running: number };
+type Checks = { passed: number; failed: number; running: number };
 
 export type PullRequest = {
   number: number;
@@ -37,9 +24,6 @@ export type PullRequest = {
   checks: Checks;
   /** The repository's name, read from the URL. */
   repository: string;
-  title?: string;
-  /** When it was opened, from GraphQL lookups. */
-  createdAt?: number;
   /** The head commit, once looked up by URL. */
   head?: string;
   mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
@@ -50,29 +34,6 @@ export type PullRequest = {
   review?: { author: string; state: string };
   /** The session it belongs to opened it with `gh pr create`, rather than only working on its branch. */
   opened?: boolean;
-};
-
-export type DashboardRow = {
-  title: string;
-  agent: string;
-  activity?: Activity;
-  lifecycle?: Lifecycle;
-  project: string;
-  branch?: string;
-  /** Last provider or transcript update, to put the most recent sessions first. */
-  lastActiveAt?: number;
-  /** Every pull request the session's branch has or the session opened, most urgent first. */
-  prs: PullRequest[];
-};
-
-export type DashboardSnapshot = {
-  updatedAt: number;
-  problem: string;
-  /** Pull request lookups still running, so a row may yet leave Working. */
-  checking: number;
-  rows: DashboardRow[];
-  /** Every open pull request you authored, sessions or not, once GitHub has answered. */
-  openPrs: PullRequest[];
 };
 
 type Run = (argv: string[], cwd: string) => Promise<string>;
@@ -120,20 +81,6 @@ function commonGitDir(root: string): string {
   return existsSync(common) ? resolve(gitDir, readFileSync(common, "utf8").trim()) : gitDir;
 }
 
-/** The repository a directory belongs to, named after its main checkout, so every worktree of it counts as one project. */
-export function projectName(directory: string): string {
-  try {
-    const root = checkout(directory);
-    if (root) {
-      const common = commonGitDir(root);
-      return basename(common) === ".git" ? basename(dirname(common)) : basename(common).replace(/\.git$/, "");
-    }
-  } catch {
-    // An unreadable repository is named after its directory.
-  }
-  return directory === homedir() ? "~" : basename(directory);
-}
-
 type CheckEntry = {
   __typename?: string;
   name?: string;
@@ -177,7 +124,7 @@ function checkResult(entry: CheckEntry): keyof Checks {
 /** The repository name in a pull request URL. */
 const repositoryOf = (url: string) => url.match(/github\.com\/[^/]+\/([^/]+)\/pull\//)?.[1] ?? "";
 
-export function countChecks(entries: readonly CheckEntry[]): Checks {
+function countChecks(entries: readonly CheckEntry[]): Checks {
   const checks = { passed: 0, failed: 0, running: 0 };
   for (const entry of entries) checks[checkResult(entry)]++;
   return checks;
@@ -211,7 +158,7 @@ export function parsePullRequest(output: string, queueLabel: string): PullReques
 }
 
 /** The fields every GraphQL pull request lookup asks for. */
-const pullFields = `number title createdAt url state isDraft additions deletions mergeable headRefOid
+const pullFields = `number url state isDraft additions deletions mergeable headRefOid
   labels(first: 20) { nodes { name } }
   reviews(last: 1) { totalCount nodes { author { login } state } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
@@ -220,8 +167,6 @@ const pullFields = `number title createdAt url state isDraft additions deletions
 
 type PullNode = {
   number?: number;
-  title?: string;
-  createdAt?: string;
   url: string;
   state: PullRequest["state"];
   isDraft: boolean;
@@ -241,8 +186,6 @@ function parsePullNode(node: PullNode | null | undefined): PullRequest | undefin
   const review = node.reviews.nodes.at(-1);
   return {
     number: node.number,
-    title: node.title,
-    createdAt: node.createdAt ? Date.parse(node.createdAt) : undefined,
     url: node.url,
     state: node.state,
     draft: node.isDraft,
@@ -262,7 +205,7 @@ function parsePullNode(node: PullNode | null | undefined): PullRequest | undefin
 }
 
 /** Pull requests by URL from one batched `resource(url:)` query's output; unknown URLs are left out. */
-export function parsePullRequestsByUrl(output: string): PullRequest[] {
+function parsePullRequestsByUrl(output: string): PullRequest[] {
   const data = (JSON.parse(output) as { data: Record<string, PullNode | null> }).data ?? {};
   return Object.values(data).flatMap((node) => parsePullNode(node) ?? []);
 }
@@ -270,8 +213,7 @@ export function parsePullRequestsByUrl(output: string): PullRequest[] {
 const urgency: Record<Stage, number> = { failing: 0, checks: 1, green: 2, done: 3, working: 4 };
 
 /** Most urgent first: failing, then checks running, green, merged and closed; ties keep the given order. */
-export const byUrgency = (prs: readonly PullRequest[]) =>
-  [...prs].sort((a, b) => urgency[stageOf(a)] - urgency[stageOf(b)]);
+const byUrgency = (prs: readonly PullRequest[]) => [...prs].sort((a, b) => urgency[stageOf(a)] - urgency[stageOf(b)]);
 
 export function stageOf(pr: PullRequest | undefined): Stage {
   if (!pr) return "working";
@@ -358,6 +300,7 @@ export async function holdOffAfter(share: GhShare | undefined, exec: Run, error:
   const limits = await exec(["gh", "api", "rate_limit"], homedir()).catch(() => undefined);
   share.holdOff(resetFrom(limits, Date.now()));
 }
+
 /** Drops entries not used since the last sweep; a lookup in flight finishes first. */
 const sweep = (cache: Map<string, Cached<unknown>>, used: Set<string>) => {
   for (const [key, entry] of cache) if (!used.has(key) && !entry.pending) cache.delete(key);
@@ -507,7 +450,6 @@ export function pullRequests({
     return prs.get(key)?.value;
   };
   return {
-    gh,
     /**
      * A session's pull requests as last looked up, most urgent first; cloud tasks have none. Each one it
      * opened itself is marked `opened`. With `lookUp` false it only reads the caches.
@@ -536,8 +478,6 @@ export function pullRequests({
         }),
       );
     },
-    /** Lookups still running, so a row may yet leave Working. */
-    pending: () => [...prs.values(), ...byUrl.values()].filter((entry) => entry.pending).length,
     /** Forgets branches, pull requests and transcripts no session asked about since the last sweep. */
     sweep() {
       sweep(prs, used);
@@ -554,227 +494,6 @@ export function pullRequests({
         const entry = byUrl.get(url);
         if (entry) byUrl.set(url, { ...entry, pending: false });
       }
-    },
-  };
-}
-
-const authoredQuery = `query {
-  search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 100) {
-    nodes { ... on PullRequest { ${pullFields} } }
-  }
-}`;
-
-/** Open pull requests from the GitHub search behind `authoredQuery`. */
-export function parseAuthoredPullRequests(output: string): PullRequest[] {
-  const nodes = (JSON.parse(output) as { data: { search: { nodes: PullNode[] } } }).data.search.nodes;
-  return nodes.flatMap((node) => parsePullNode(node) ?? []);
-}
-
-/**
- * Sessions with their GitHub state. Session rows are read on every refresh; pull requests come from
- * caches filled in the background, so a slow `gh` never holds up the page.
- */
-export function dashboardData({
-  discover = (() => {
-    const discover = discovery();
-    return () => discover({ kitty: false });
-  })(),
-  exec = run,
-  ...options
-}: {
-  discover?: () => Promise<Discovered>;
-} & PullRequestOptions = {}) {
-  const share = options.share ?? (exec === run ? defaultShare() : undefined);
-  const prs = pullRequests({ exec, ...options, share });
-
-  // Every open pull request you authored, looked up in the background at most once per `prAge`.
-  const authored: Cached<PullRequest[]> = { checkedAt: 0, pending: false };
-  const searchAuthored = () => {
-    if (!prs.gh || authored.pending || Date.now() - authored.checkedAt < (options.prAge ?? 60_000)) return;
-    const turn = plan<PullRequest[]>(share, ["authored"], options.prAge ?? 60_000);
-    const answer = turn.answered.get("authored");
-    if (answer) {
-      authored.value = answer.value;
-      authored.checkedAt = answer.at;
-      return;
-    }
-    if (!turn.claimed.length) {
-      authored.checkedAt = turn.retryAt - (options.prAge ?? 60_000);
-      return;
-    }
-    authored.pending = true;
-    exec(["gh", "api", "graphql", "-f", `query=${authoredQuery}`], homedir())
-      .then(
-        (output) => {
-          authored.value = parseAuthoredPullRequests(output);
-          share?.write("authored", authored.value, Date.now());
-        },
-        (error) => holdOffAfter(share, exec, error),
-      )
-      .finally(() => {
-        turn.release();
-        authored.checkedAt = Date.now();
-        authored.pending = false;
-      });
-  };
-  const row = (session: Session): DashboardRow => {
-    const directory = sessionDirectory(session);
-    return {
-      title: sessionTitle(session),
-      agent: agentName(session.agent),
-      activity: session.activity,
-      lifecycle: session.lifecycle,
-      project: projectName(directory),
-      branch: checkout(directory) ? gitBranch(directory) : undefined,
-      lastActiveAt: session.lastActiveAt,
-      prs: prs.of(session),
-    };
-  };
-
-  return async (): Promise<DashboardSnapshot> => {
-    const { sessions, problem } = await discover();
-    const live = sessions.filter((session) => session.place.kind !== "cloud");
-    const rows = live.map(row);
-    const now = Date.now();
-    searchAuthored();
-    prs.sweep();
-    return {
-      updatedAt: now,
-      problem: [problem, prs.gh ? "" : "Install the GitHub CLI (gh) to see pull requests"].filter(Boolean).join(" · "),
-      checking: prs.pending() + (authored.pending ? 1 : 0),
-      rows,
-      openPrs: authored.value ?? [],
-    };
-  };
-}
-
-export function dashboardOptions(args: readonly string[]) {
-  let port = 7438;
-  let open = false;
-  for (let index = 0; index < args.length; index++) {
-    switch (args[index]) {
-      case "--port":
-        port = parsePort(args[++index]);
-        break;
-      case "--open":
-        open = true;
-        break;
-      default:
-        throw new Error("usage: kiln dashboard [--port 7438] [--open]");
-    }
-  }
-  return { port, open };
-}
-
-/** Requests must name this server by its loopback address, so a page on another site cannot reach it by DNS rebinding. */
-function localHost(request: Request, port: number): boolean {
-  const host = request.headers.get("Host");
-  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
-}
-
-/**
- * `kiln dashboard`: a page on 127.0.0.1 showing every session's progress, streamed over server-sent events.
- * It has no pairing and is never put behind the phone tunnel.
- */
-export function startDashboard({
-  port,
-  interval = 2_000,
-  ...options
-}: { port: number; interval?: number } & Parameters<typeof dashboardData>[0]) {
-  const exec = options.exec ?? run;
-  const share = options.share ?? (exec === run ? defaultShare() : undefined);
-  const snapshot = dashboardData({ ...options, share });
-  const repos = repoActivity({
-    exec,
-    share,
-    onError: (error) => holdOffAfter(share, exec, error),
-    pace: exec === run ? undefined : 0,
-  });
-  const clients = new Set<ReadableStreamDefaultController<string>>();
-  let current = "";
-  let refreshing = false;
-  const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-
-  const refresh = async () => {
-    if (refreshing) return;
-    refreshing = true;
-    try {
-      current = JSON.stringify(await snapshot());
-    } catch {
-      current = JSON.stringify({
-        updatedAt: Date.now(),
-        problem: "Session discovery unavailable",
-        checking: 0,
-        rows: [],
-        openPrs: [],
-      });
-    } finally {
-      refreshing = false;
-    }
-    for (const client of clients) send(client);
-  };
-  const send = (client: ReadableStreamDefaultController<string>) => {
-    try {
-      client.enqueue(`data: ${current}\n\n`);
-    } catch {
-      clients.delete(client);
-    }
-  };
-
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port,
-    idleTimeout: 0,
-    fetch(request) {
-      if (!localHost(request, server.port ?? port)) return new Response("Forbidden\n", { status: 403, headers });
-      if (request.method !== "GET") return new Response("Method not allowed\n", { status: 405, headers });
-      const path = new URL(request.url).pathname;
-      if (path === "/")
-        return new Response(page, {
-          headers: {
-            ...headers,
-            "Content-Type": "text/html; charset=utf-8",
-            "Content-Security-Policy":
-              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
-          },
-        });
-      if (path === "/v1/repos") {
-        void repos.refresh();
-        return Response.json(repos.value(), { headers });
-      }
-      // How many pages are open, so `kiln` opens a window only when none is.
-      if (path === "/v1/status") return Response.json({ viewers: clients.size }, { headers });
-      if (path === "/v1/events") {
-        let self: ReadableStreamDefaultController<string> | undefined;
-        const stream = new ReadableStream<string>({
-          start(controller) {
-            self = controller;
-            clients.add(controller);
-            if (current) send(controller);
-            void refresh();
-          },
-          cancel() {
-            if (self) clients.delete(self);
-          },
-        });
-        return new Response(stream, { headers: { ...headers, "Content-Type": "text/event-stream" } });
-      }
-      return new Response("Not found\n", { status: 404, headers });
-    },
-  });
-  // Discovery starts provider CLIs, so it runs only while a page is open; each refresh also picks up finished background lookups.
-  const timer = setInterval(() => {
-    if (!clients.size) return;
-    void refresh();
-    void repos.refresh();
-  }, interval);
-  void refresh();
-  return {
-    port: server.port,
-    stop() {
-      clearInterval(timer);
-      for (const client of clients) client.close();
-      server.stop(true);
     },
   };
 }

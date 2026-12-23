@@ -307,6 +307,20 @@ class SessionListTest {
     }
 
     @Test
+    fun computerColumnShowsOnlyForMoreThanOneComputerAndFiltersByIt() {
+        val here = parent.copy(computer = "jenny-pc")
+        val there = parent.copy(id = "remote", computer = "work")
+        assertEquals(false, showsComputerColumn(listOf(here)))
+        assertEquals(false, showsComputerColumn(listOf(here, here)))
+        assertEquals(false, showsComputerColumn(listOf(here.copy(computer = null))))
+        assertEquals(true, showsComputerColumn(listOf(here, there)))
+        assertEquals(
+            listOf("remote"),
+            ids(sessionItems(listOf(here, there), SessionOrder.RECENT, "work", emptySet())),
+        )
+    }
+
+    @Test
     fun progressGroupsTopLevelSessionsByStageMostUrgentFirst() {
         val now = 100_000L
         val rows =

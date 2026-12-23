@@ -212,6 +212,9 @@ private val demoProgress =
         "claude:106" to (Stage.DONE to pull(131, 14, 0, 0)),
     )
 
+/** The demo sessions that run on another computer. */
+private val demoRemote = setOf("claude:101", "claude:106")
+
 private val demoRows =
     listOf(
             demo(
@@ -280,6 +283,7 @@ private val demoRows =
                     branch = "cb/release-notes",
                 ),
         )
+        .map { it.copy(computer = if (it.id in demoRemote) "cloud-dev" else "laptop") }
         .map { row ->
             demoProgress[row.id]?.let { (stage, pr) ->
                 // One session opened two more pull requests, in other repositories.

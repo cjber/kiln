@@ -118,6 +118,7 @@ fun SessionDetails(
                                     .joinToString(" · ")
                             },
                         )
+                    row.computer?.let { DetailField("Computer", it) }
                     DetailField(
                         "Location",
                         when (row.where) {
