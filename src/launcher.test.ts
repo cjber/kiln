@@ -16,6 +16,7 @@ import {
 } from "./launcher";
 import { resumedCodexThread } from "./native-sessions";
 import * as quota from "./quota";
+import type { Remote } from "./remotes";
 import { restartStopped } from "./saved-sessions";
 import type { Session } from "./sessions";
 import { defaults } from "./settings";
@@ -293,6 +294,143 @@ transport = ${JSON.stringify(remote.transport)}
     killServer(server);
     if (previous === undefined) delete Bun.env.KILN_TMUX_SERVER;
     else Bun.env.KILN_TMUX_SERVER = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a new session balances to the ready device with the most memory and stays local otherwise", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-balance-"));
+  const transport = join(root, "transport.ts");
+  const calls = join(root, "calls");
+  const repo = join(root, "repo");
+  const plain = join(root, "plain");
+  const which = spyOn(Bun, "which").mockReturnValue("/usr/bin/pi");
+  const pane = spyOn(tmux, "start").mockReturnValue(true);
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([]);
+  try {
+    mkdirSync(repo);
+    mkdirSync(plain);
+    writeFileSync(calls, "");
+    writeFileSync(
+      transport,
+      `import { appendFileSync } from "node:fs";
+const args = Bun.argv.slice(2);
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + "\\n");
+const [device, , , command] = args;
+if (command === "room") {
+  if (device === "broken") {
+    console.error("device offline");
+    process.exit(1);
+  }
+  const available = device === "far" ? 8000000000000000 : device === "near" ? 4000000000000000 : 9000000000000000;
+  console.log(JSON.stringify({ available, ready: device !== "unready" }));
+}
+if (command === "start")
+  console.log(JSON.stringify(device === "refusing" ? { refused: "pi is not on PATH" } : { terminal: "pi-" + device }));
+`,
+    );
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "pipe" });
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    };
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "a@b");
+    git("config", "user.name", "a");
+    writeFileSync(join(repo, "file.txt"), "one\n");
+    git("add", "file.txt");
+    git("commit", "-q", "-m", "one");
+    const head = git("rev-parse", "HEAD");
+    const balance = (name: string): Remote => ({
+      name,
+      device: name,
+      paths: [],
+      remoteRoot: "",
+      transport: [process.execPath, transport],
+      balance: true,
+    });
+    const settings = (...remotes: Remote[]) => ({ ...defaults, remoteControl: false, zoxide: false, remotes });
+    const logged = () =>
+      readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as string[]);
+
+    writeFileSync(calls, "");
+    expect(await startFromPhone("pi", repo, "go", settings(balance("near"), balance("far")))).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^remote-/),
+    });
+    const entries = logged();
+    const rooms = entries.filter((args) => args[3] === "room");
+    expect(rooms).toHaveLength(2);
+    for (const args of rooms)
+      expect(args).toEqual([expect.any(String), "--", "kiln", "room", "--json", `--dir=${repo}`, "--branch=main"]);
+    expect(entries.filter((args) => args[3] === "start")).toEqual([
+      [
+        "far",
+        "--",
+        "kiln",
+        "start",
+        "pi",
+        `--dir=${repo}`,
+        "--json",
+        "--prompt=go",
+        "--phone",
+        "--branch=main",
+        `--at=${head}`,
+      ],
+    ]);
+
+    writeFileSync(calls, "");
+    expect(await startFromPhone("pi", repo, "go", settings(balance("refusing")))).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^pi-/),
+    });
+    expect(logged().map((args) => args[3])).toEqual(["room", "start"]);
+
+    writeFileSync(calls, "");
+    const pins = [{ dir: root, agent: "pi" as const, account: "default" }];
+    expect(await startFromPhone("pi", repo, "go", { ...settings(balance("far")), pins })).toMatchObject({
+      kind: "notice",
+      text: expect.stringContaining("is pinned to it"),
+    });
+    expect(logged()).toEqual([]);
+
+    writeFileSync(calls, "");
+    expect(await startFromPhone("pi", plain, "go", settings(balance("far")))).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^pi-/),
+    });
+    expect(logged()).toEqual([]);
+
+    writeFileSync(join(repo, "dirty.txt"), "uncommitted\n");
+    writeFileSync(calls, "");
+    expect(await startFromPhone("pi", repo, "go", settings(balance("far")))).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^pi-/),
+    });
+    expect(logged()).toEqual([]);
+    rmSync(join(repo, "dirty.txt"));
+
+    writeFileSync(calls, "");
+    expect(await startFromPhone("pi", repo, "go", settings(balance("unready")))).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^pi-/),
+    });
+    expect(logged().map((args) => args[3])).toEqual(["room"]);
+
+    writeFileSync(calls, "");
+    expect(await startFromPhone("pi", repo, "go", settings(balance("broken")))).toMatchObject({
+      kind: "attach",
+      name: expect.stringMatching(/^pi-/),
+    });
+    expect(logged().map((args) => args[3])).toEqual(["room"]);
+  } finally {
+    usage.mockRestore();
+    pane.mockRestore();
+    which.mockRestore();
     rmSync(root, { recursive: true, force: true });
   }
 });

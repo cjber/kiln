@@ -1,4 +1,5 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { availableMemory, cleanCheckout } from "./room";
 import { isFullName } from "./sessions";
 import type { Settings } from "./settings";
 
@@ -8,6 +9,7 @@ export type Remote = {
   paths: string[];
   remoteRoot: string;
   transport: string[];
+  balance?: boolean;
 };
 
 export const nebulaTransport = ["nebula-ai", "devices", "ssh"];
@@ -30,6 +32,36 @@ export function remoteDirectory(settings: Settings, directory: string): { remote
   if (match) return { remote: match.remote, cwd: join(match.remote.remoteRoot, match.suffix) };
 }
 
+/** The balancing device with the most available memory, when it has more than this computer and a clean checkout of the same branch. */
+export async function balancedDirectory(
+  settings: Settings,
+  directory: string,
+): Promise<{ remote: Remote; cwd: string; checkout: { branch: string; head: string } } | undefined> {
+  const balancing = settings.remotes.filter((remote) => remote.balance === true);
+  if (!balancing.length) return undefined;
+  const cwd = resolve(directory);
+  const checkout = cleanCheckout(cwd);
+  if (!checkout) return undefined;
+  const args = ["room", "--json", `--dir=${cwd}`, `--branch=${checkout.branch}`];
+  const answers = await Promise.all(
+    balancing.map(async (remote) => {
+      try {
+        const output = await runRemote(remote, args, { timeout: 5_000 });
+        const { available, ready } = JSON.parse(output);
+        return ready === true && typeof available === "number" ? { remote, available } : undefined;
+      } catch {
+        // An unreachable device, or one with an older kiln, takes no sessions.
+        return undefined;
+      }
+    }),
+  );
+  let best: { remote: Remote; available: number } | undefined;
+  for (const answer of answers) {
+    if (answer && (!best || answer.available > best.available)) best = answer;
+  }
+  return best && best.available > availableMemory() ? { remote: best.remote, cwd, checkout } : undefined;
+}
+
 export function remoteCommand(remote: Remote, args: readonly string[], tty = false): string[] {
   return [...remote.transport, ...(tty ? ["--tty"] : []), remote.device, "--", "kiln", ...args];
 }
@@ -45,11 +77,11 @@ export async function runRemote(
     stderr: "pipe",
     timeout,
   });
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  if (code !== 0) throw new Error(`${remote.name}: ${stderr.trim() || `transport exited ${code ?? child.signalCode}`}`);
+  const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  const code = await child.exited;
+  // A transport's own child can hold the pipes open after the timeout has killed the transport.
+  if (child.signalCode) throw new Error(`${remote.name}: no answer, transport stopped by ${child.signalCode}`);
+  const [stdout, stderr] = await output;
+  if (code !== 0) throw new Error(`${remote.name}: ${stderr.trim() || `transport exited ${code}`}`);
   return stdout;
 }

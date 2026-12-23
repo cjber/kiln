@@ -349,12 +349,24 @@ remote_root = "/root/projects"
 # Optional command prefix. Kiln appends [--tty] DEVICE -- kiln ARG...
 # Attach requests --tty. Machine commands keep plain stdin and stdout.
 # transport = ["nebula-ai", "devices", "ssh"]
+# balance = false
 ```
 
 With this route, a session started from `~/projects/app` runs in `/root/projects/app` on the device.
 Matching uses complete directory components and picks the longest matching prefix. Each prefix
 maps to the root, and kiln appends the path below it. A local directory outside the configured
 prefixes starts locally.
+
+Set `balance = true` on a `[[remotes]]` entry to let a new session in a clean git checkout start on
+the balancing device with the most available memory when that is more than available here. `paths`
+and `remote_root` may be left out when `balance = true`, or both given as above. The device must have
+the same absolute path, clean and on the same branch. The chosen device fast-forwards its checkout to
+your commit as the session starts, and uses its own accounts. A device that does not answer within 5
+seconds is skipped, and when the chosen one refuses, such as for a commit you have not pushed or an
+agent it does not have, the session starts here. These always start here: a directory that is not a
+git checkout, has uncommitted changes or has a pin for the agent, a start with an account chosen on
+the phone, a resumed conversation and a `kiln msg spawn`. Claude asks whether to trust a folder the first
+time it runs there on each computer.
 
 The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
 rows show the configured name and use names such as `work/claude:abc123` for `kiln attach`,

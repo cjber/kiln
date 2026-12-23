@@ -4,14 +4,15 @@ import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { defaultAccount, pinFor } from "./accounts";
+import { accountAgents, defaultAccount, pinFor } from "./accounts";
 import { claudeTranscript, findClaudeTranscript } from "./claude-inbox";
 import { archiveCodexThread, CodexArchiveUnconfirmed } from "./codex";
 import { focus } from "./kitty";
 import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
-import { type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
+import { balancedDirectory, type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
+import { checkoutAt } from "./room";
 import {
   type AgentChoice,
   autoChain,
@@ -99,6 +100,12 @@ function returnedTerminal(output: string): string {
   )
     throw new Error("remote kiln returned no terminal name");
   return value.terminal;
+}
+
+/** Whether a balanced `kiln start` answered that it started nothing. */
+function startRefused(output: string): boolean {
+  const value: unknown = JSON.parse(output);
+  return typeof value === "object" && value !== null && "refused" in value;
 }
 
 function isDirectory(path: string): boolean {
@@ -483,7 +490,12 @@ export async function startSession(
   local = false,
 ): Promise<Outcome> {
   try {
-    const target = local ? undefined : remoteDirectory(settings, cwd);
+    const routed = local ? undefined : remoteDirectory(settings, cwd);
+    // A pin names an account on this computer, which the device may not have.
+    const pinned = (agent === "auto" ? accountAgents : [agent]).some((choice) => pinFor(settings, choice, cwd));
+    const balanced =
+      local || routed || pinned || account !== undefined ? undefined : await balancedDirectory(settings, cwd);
+    const target = routed ?? balanced;
     if (target) {
       const output = await runRemote(
         target.remote,
@@ -495,13 +507,17 @@ export async function startSession(
           ...(account === undefined ? [] : [`--account=${account}`]),
           ...(prompt === undefined ? [] : [`--prompt=${prompt}`]),
           ...(phone ? ["--phone"] : []),
+          ...(balanced ? [`--branch=${balanced.checkout.branch}`, `--at=${balanced.checkout.head}`] : []),
         ],
         { timeout: 120_000 },
       );
-      const terminal = returnedTerminal(output);
-      return phone
-        ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
-        : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
+      // Only the device's own refusal shows that nothing started there; after a lost connection a second start could double it.
+      if (!balanced || !startRefused(output)) {
+        const terminal = returnedTerminal(output);
+        return phone
+          ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
+          : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
+      }
     }
     const fallbacks = agent === "auto" ? autoChain : undefined;
     const options = { cwd, requested: account, ...(fallbacks ? { fallbacks } : {}) };
@@ -539,6 +555,8 @@ export async function runStartCli(args: string[]): Promise<number> {
       prompt: { type: "string" },
       account: { type: "string" },
       phone: { type: "boolean" },
+      branch: { type: "string" },
+      at: { type: "string" },
       json: { type: "boolean" },
     },
   });
@@ -549,11 +567,24 @@ export async function runStartCli(args: string[]): Promise<number> {
     !isAgentChoice(agent) ||
     !values.dir ||
     !isAbsolute(values.dir) ||
-    !values.json
+    !values.json ||
+    (values.branch === undefined) !== (values.at === undefined)
   )
-    throw new Error("usage: kiln start <agent> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json");
-  const outcome = await startSession(agent, values.dir, loadSettings(), values, true);
-  if (outcome.kind !== "attach") throw new Error(outcome.kind === "notice" ? outcome.text : "not started");
+    throw new Error(
+      "usage: kiln start <agent> --dir PATH [--prompt TEXT] [--account NAME] [--phone] [--branch NAME --at COMMIT] --json",
+    );
+  const { dir, branch, at } = values;
+  const balanced = branch !== undefined && at !== undefined;
+  const outcome: Outcome =
+    balanced && !checkoutAt(dir, branch, at)
+      ? notice(`${dir} cannot be brought to ${branch} at ${at}`)
+      : await startSession(agent, dir, loadSettings(), values, true);
+  if (outcome.kind !== "attach") {
+    const reason = outcome.kind === "notice" ? outcome.text : "not started";
+    if (!balanced) throw new Error(reason);
+    console.log(JSON.stringify({ refused: reason }));
+    return 0;
+  }
   console.log(JSON.stringify({ terminal: outcome.name }));
   return 0;
 }
