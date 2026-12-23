@@ -107,7 +107,7 @@ question until your own turn ends.
    message would reach it. Pick the recipient by directory and title. A unique prefix of the
    name is enough.
 2. `kiln msg send <name> "<text>"`. Pass `-` instead of the text to read a long message from
-   stdin. `--all` sends to every other session, so keep it for something every one of them needs.
+   stdin. `--all` sends to every other session on this device, so keep it for something every one of them needs.
 3. Each recipient is reported as `delivered` or `queued` with the reason. A queued message is
    retried while the kiln list or phone server runs, or read the next time it checks its inbox.
    Sending retries only that send's recipients, so unrelated agents cannot delay it.

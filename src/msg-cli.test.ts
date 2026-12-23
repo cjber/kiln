@@ -226,6 +226,74 @@ test("msg send forwards the original text to the remote mailbox once", async () 
   }
 });
 
+test("a remote session is listed, sent to, read and interrupted by the name the list shows", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-msg-device-"));
+  const transport = join(root, "transport.ts");
+  const calls = join(root, "calls");
+  const row = {
+    name: "claude:shared",
+    agent: "claude",
+    id: "shared",
+    title: "Tidy the notes",
+    cwd: "/root/projects",
+    repository: "/root/projects",
+    startedAt: 1,
+    activity: "working",
+  };
+  writeFileSync(
+    transport,
+    `
+    import { appendFileSync } from "node:fs";
+    const args = Bun.argv.slice(2).join(" ");
+    appendFileSync(${JSON.stringify(calls)}, args + "\\n");
+    const answers = {
+      "device-one -- kiln sessions --json": ${JSON.stringify([row])},
+      "device-one -- kiln msg view --json --cursor=7 -- claude:shared": { items: [{ id: "1", kind: "agent", text: "All done" }] },
+      "device-one -- kiln msg interrupt --json -- claude:shared": { name: "claude:shared", interrupted: true },
+      "device-one -- kiln msg send --json -- claude:shared -": [{ to: "claude:shared", delivered: true }],
+    };
+    if (!answers[args]) process.exit(2);
+    console.log(JSON.stringify(answers[args]));
+  `,
+  );
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = root;
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
+  const loaded = spyOn(settings, "loadSettings").mockReturnValue({
+    ...settings.defaults,
+    remotes: [
+      {
+        name: "work",
+        device: "device-one",
+        paths: ["/work"],
+        remoteRoot: "/root/projects",
+        transport: [process.execPath, transport],
+      },
+    ],
+  });
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  const output = () => String(printed.mock.calls.at(-1)?.[0]);
+  try {
+    await runMsgCli(["list", "--json"]);
+    expect(JSON.parse(output())).toContainEqual(
+      expect.objectContaining({ name: "work/claude:shared", title: "Tidy the notes", delivery: "now" }),
+    );
+    await runMsgCli(["send", "--as", "@tester", "work/claude:shared", "status?"]);
+    expect(output()).toBe("work/claude:shared: delivered");
+    await runMsgCli(["view", "--cursor", "7", "work/claude:shared"]);
+    expect(output()).toBe("agent: All done");
+    await runMsgCli(["interrupt", "work/claude:shared"]);
+    expect(output()).toBe("work/claude:shared: interrupted");
+  } finally {
+    printed.mockRestore();
+    loaded.mockRestore();
+    hidden.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a local typo does not discover configured remotes", async () => {
   const run = {
     agent: "codex",
