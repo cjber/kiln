@@ -113,11 +113,13 @@ export const isNebulaRun = ({ place }: Session) => place.kind === "cloud" && pla
 
 /**
  * Drops the Nebula rows of runs whose own session is already listed. The Nebula daemon puts the run's id in the
- * agent's environment, so the match holds on this computer and on a remote one, whatever the agent is.
+ * agent's environment, so the match holds on this computer and on a remote one. Another agent it starts inherits the
+ * id, so the harness has to match too.
  */
 export function withoutListedRuns(sessions: readonly Session[]): Session[] {
-  const listed = new Set(sessions.flatMap((session) => session.nebulaRun ?? []));
+  const listed = new Set(sessions.flatMap(({ agent, nebulaRun }) => (nebulaRun ? [`${agent} ${nebulaRun}`] : [])));
   return sessions.filter(
-    ({ place }) => place.kind !== "cloud" || !place.nebula?.deviceRunId || !listed.has(place.nebula.deviceRunId),
+    ({ agent, place }) =>
+      place.kind !== "cloud" || !place.nebula?.deviceRunId || !listed.has(`${agent} ${place.nebula.deviceRunId}`),
   );
 }

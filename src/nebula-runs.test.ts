@@ -92,6 +92,8 @@ test("a run whose own session is listed is dropped, on this computer or a remote
     place: { kind: "kiln", name: "a" },
   };
   expect(withoutListedRuns([own, listed, elsewhere, inCloud])).toEqual([own, elsewhere, inCloud]);
+  const started: Session = { ...own, agent: "codex" };
+  expect(withoutListedRuns([started, listed])).toEqual([started, listed]);
   expect([own, listed].map(isNebulaRun)).toEqual([false, true]);
 });
 

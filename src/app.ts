@@ -108,7 +108,7 @@ function startChoices(settings: Settings): AgentChoice[] {
 function label(session: Session): string {
   if (session.place.kind !== "cloud") return tilde(sessionDirectory(session));
   const { nebula, title } = session.place;
-  return nebula ? `${nebula.group} · ${nebula.doing}` : title;
+  return nebula ? [nebula.group, nebula.doing].filter(Boolean).join(" · ") : title;
 }
 
 const graphemes = new Intl.Segmenter();

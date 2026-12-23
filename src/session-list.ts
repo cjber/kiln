@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import { basename } from "node:path";
-import { type SessionSort, sortSessions } from "./session-sort";
+import { groupName, type SessionSort, sortSessions } from "./session-sort";
 import { agentName, type Session, sessionDirectory, sessionIdentity, sessionRepository, treeParents } from "./sessions";
 
 export function sessionTitle(session: Session): string {
@@ -140,10 +140,7 @@ export function sessionRows(
       rows.push({
         kind: "header",
         key,
-        name:
-          first.place.kind === "cloud"
-            ? (first.place.nebula?.group ?? first.place.title)
-            : basename(groupDirectory(first)) || groupDirectory(first),
+        name: groupName(first, (session) => basename(groupDirectory(session)) || groupDirectory(session)),
         directory: first.place.kind === "cloud" ? undefined : groupDirectory(first),
       });
     for (const session of group) append(session);

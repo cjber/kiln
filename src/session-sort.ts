@@ -4,8 +4,8 @@ import { nestSessions, type Session, sessionDirectory, sessionRepository } from 
 export const sessionSorts = ["last_active", "age", "harness", "directory", "project"] as const;
 export type SessionSort = (typeof sessionSorts)[number];
 
-/** What a session sorts by among the groups: a Nebula run's Channel, another cloud task's title, or its directory. */
-function groupName(session: Session, directory: (session: Session) => string): string {
+/** The group a session is listed under: a Nebula run's Channel, another cloud task's title, or its directory. */
+export function groupName(session: Session, directory: (session: Session) => string): string {
   return session.place.kind === "cloud" ? (session.place.nebula?.group ?? session.place.title) : directory(session);
 }
 
