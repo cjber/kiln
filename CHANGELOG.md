@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-23
+
 - **Sessions on your other computers open on the phone.** Opening one in the phone or web app showed no conversation. It now reads it from that computer, which needs this version of Kiln too. Files and terminal questions there are not shown yet.
 - **Reading a session by its full name is quick on a busy computer.** `kiln msg view claude:<id>` reads the transcript without listing every session first.
 - **Phone session titles have their full width back.** The computer's name sits under the agent's instead of beside it, and titles can run to three lines.
