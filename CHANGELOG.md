@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Run kiln inside WSL.** Kiln took a WSL distribution for a sandbox and refused to list its sessions. It now lists them there, and a sandboxed command is still told that it cannot see them.
+
 ## [0.46.5] - 2026-12-23
 
 - **Interactive Claude spawns start without the folder trust question in a folder with its own `.git` entry.** Kiln records trust under the nearest repository root Claude Code finds, so an incomplete `.git` directory that git itself ignores no longer sends the trust entry to the repository above it.
