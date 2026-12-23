@@ -11,6 +11,7 @@ const run = {
   harness: "claude-code",
   agent: "Builder",
   device: "work-pc",
+  workspace_id: "wsp_1",
   workspace: "Acme",
   channel: "ops",
   title: "Fix the build",
@@ -67,6 +68,12 @@ test("runs in one Channel share a group, and the filter finds what a run is doin
   );
 });
 
+test("Channels of the same name in two workspaces stay apart, and a step is one line", () => {
+  const rows = parse(run, { ...run, id: "rpc_2", workspace_id: "wsp_2", workspace: "Other", step: "cat\n  notes" });
+  expect(rows.map(({ place }) => place.kind === "cloud" && place.nebula?.group)).toEqual(["Acme #ops", "Other #ops"]);
+  expect(rows[1]?.place).toMatchObject({ nebula: { doing: "Builder · cat notes" } });
+});
+
 test("only a plain https link is kept", () => {
   for (const url of ["javascript:alert(1)", "http://app.nebula.gg/x", "https://user@app.nebula.gg/x", null])
     expect(parse({ ...run, url })[0]?.place).toMatchObject({ url: undefined });
@@ -96,7 +103,9 @@ test("a signed-out or older CLI has no runs, and any other failure says why", as
   expect(loadNebulaRuns(print(`warning\n${error("network", "Could not reach Nebula")}`, 1))).rejects.toThrow(
     "Nebula runs unavailable: Could not reach Nebula",
   );
-  expect(loadNebulaRuns([process.execPath, "-e", "setInterval(() => {}, 1000)"], 300)).rejects.toThrow("too long");
+  const started = Date.now();
+  await expect(loadNebulaRuns(["sh", "-c", "sleep 20; true"], 300)).rejects.toThrow("too long");
+  expect(Date.now() - started).toBeLessThan(10_000);
   expect(() => parseNebulaRuns("{}")).toThrow("invalid run list");
   expect(() => parse({ id: "x" })).toThrow("invalid run");
 });

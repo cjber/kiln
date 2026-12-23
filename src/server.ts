@@ -826,7 +826,12 @@ export function startServer({
             .catch(() => {});
         }
         // A list that failed to load keeps the last decision rather than letting the computer sleep mid-turn.
-        awake(keepingAwake() && sessions.some((session) => !session.remote && session.activity === "working"));
+        awake(
+          keepingAwake() &&
+            sessions.some(
+              (session) => !session.remote && session.place.kind !== "cloud" && session.activity === "working",
+            ),
+        );
       }
       const codexHost = sessions.some((row) => !row.remote && row.agent === "codex" && row.place.kind !== "cloud")
         ? await codexRemoteHost()
