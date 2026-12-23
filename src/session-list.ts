@@ -18,9 +18,18 @@ export function localComputerName(): string {
   return name.split(".")[0] || name;
 }
 
-/** The computer a session runs on: a remote device's configured name, or this computer's short hostname. */
-export function sessionComputer(session: Session): string {
+/**
+ * The computer a session runs on: a remote device's configured name, or this computer's short hostname. A
+ * cloud task runs on none.
+ */
+export function sessionComputer(session: Session): string | undefined {
+  if (session.place.kind === "cloud") return undefined;
   return session.remote ? session.remote.device.name : localComputerName();
+}
+
+/** A title for an alert, which has no computer column: a session on another computer names it. */
+export function alertTitle(title: string, remote: string | undefined): string {
+  return remote ? `${title} (${remote})` : title;
 }
 
 export type Tone = "active" | "attention" | "ready" | "done" | "muted";
@@ -71,7 +80,7 @@ export function sessionRows(
   const needle = filter.trim().toLowerCase();
   const matches = (session: Session): boolean =>
     !needle ||
-    `${sessionTitle(session)} ${sessionComputer(session)} ${session.agent} ${sessionDirectory(session)} ${session.branch ?? ""} ${session.lifecycle ?? session.activity ?? ""} ${sessionStatus(session).label} ${session.place.kind}`
+    `${sessionTitle(session)} ${sessionComputer(session) ?? ""} ${session.agent} ${sessionDirectory(session)} ${session.branch ?? ""} ${session.lifecycle ?? session.activity ?? ""} ${sessionStatus(session).label} ${session.place.kind}`
       .toLowerCase()
       .includes(needle);
   const matching = new Set(ordered.filter(matches));

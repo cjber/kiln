@@ -24,9 +24,6 @@ export type PullRequest = {
   checks: Checks;
   /** The repository's name, read from the URL. */
   repository: string;
-  title?: string;
-  /** When it was opened, from GraphQL lookups. */
-  createdAt?: number;
   /** The head commit, once looked up by URL. */
   head?: string;
   mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
@@ -161,7 +158,7 @@ export function parsePullRequest(output: string, queueLabel: string): PullReques
 }
 
 /** The fields every GraphQL pull request lookup asks for. */
-const pullFields = `number title createdAt url state isDraft additions deletions mergeable headRefOid
+const pullFields = `number url state isDraft additions deletions mergeable headRefOid
   labels(first: 20) { nodes { name } }
   reviews(last: 1) { totalCount nodes { author { login } state } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
@@ -170,8 +167,6 @@ const pullFields = `number title createdAt url state isDraft additions deletions
 
 type PullNode = {
   number?: number;
-  title?: string;
-  createdAt?: string;
   url: string;
   state: PullRequest["state"];
   isDraft: boolean;
@@ -191,8 +186,6 @@ function parsePullNode(node: PullNode | null | undefined): PullRequest | undefin
   const review = node.reviews.nodes.at(-1);
   return {
     number: node.number,
-    title: node.title,
-    createdAt: node.createdAt ? Date.parse(node.createdAt) : undefined,
     url: node.url,
     state: node.state,
     draft: node.isDraft,
@@ -457,7 +450,6 @@ export function pullRequests({
     return prs.get(key)?.value;
   };
   return {
-    gh,
     /**
      * A session's pull requests as last looked up, most urgent first; cloud tasks have none. Each one it
      * opened itself is marked `opened`. With `lookUp` false it only reads the caches.
@@ -486,8 +478,6 @@ export function pullRequests({
         }),
       );
     },
-    /** Lookups still running, so a row may yet leave Working. */
-    pending: () => [...prs.values(), ...byUrl.values()].filter((entry) => entry.pending).length,
     /** Forgets branches, pull requests and transcripts no session asked about since the last sweep. */
     sweep() {
       sweep(prs, used);

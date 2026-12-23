@@ -105,7 +105,7 @@ test("a session's pull requests combine the branch lookup and the lookup by URL"
   prs.of(session);
   let found = prs.of(session, false);
   // As on a refresh, ask again once the branch lookup lands so its URL joins the next batch.
-  for (let tries = 0; tries < 200 && (!found[0]?.head || prs.pending() > 0); tries++) {
+  for (let tries = 0; tries < 200 && !found[0]?.head; tries++) {
     await Bun.sleep(10);
     prs.of(session);
     found = prs.of(session, false);
@@ -147,7 +147,6 @@ test("cancelled pull request lookups that have not started never run", async () 
   finish();
   await Bun.sleep(10);
   expect(calls).toEqual(["cb/a"]);
-  expect(prs.pending()).toBe(0);
 });
 
 test("kiln processes sharing a directory look a branch up once per period", async () => {

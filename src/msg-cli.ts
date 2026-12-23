@@ -268,13 +268,13 @@ export async function runMsgCli(args: string[]): Promise<void> {
       if (values.json) console.log(JSON.stringify(rows, null, 2));
       else {
         const showComputer = loadSettings().remotes.length > 0 || found.some((session) => session.remote);
-        const computerWidth = Math.max(0, ...rows.map((row) => displayWidth(row.computer)));
+        const computerWidth = Math.max(0, ...rows.map((row) => displayWidth(row.computer ?? "")));
         for (const row of rows)
           console.log(
             [
               `${"  ".repeat(row.depth)}${row.name}${row.you ? " (you)" : ""}`,
               agentName(row.agent),
-              ...(showComputer ? [padToWidth(row.computer, computerWidth)] : []),
+              ...(showComputer ? [padToWidth(row.computer ?? "", computerWidth)] : []),
               // Claude counts a turn that ended with a background shell or subagent still running as working.
               row.paused ? "paused" : row.turnEnded ? `${row.activity}, turn ended` : (row.activity ?? "unknown"),
               tilde(row.directory),

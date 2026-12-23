@@ -11,7 +11,7 @@
 import "./demo-home";
 
 import { mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppOptions, type Color, createTestApp } from "tui";
 import { createApp } from "../src/app";
@@ -23,6 +23,18 @@ import { defaults } from "../src/settings";
 import type { Skill } from "../src/skills";
 import { createSkillsView } from "../src/skills-view";
 import { color } from "../src/tui";
+
+// The pc column shows this computer's name, so draw under a fixed one in a private UTS namespace.
+if (hostname() !== "laptop") {
+  const command = 'hostname laptop && exec "$@"';
+  const drawn = Bun.spawnSync(
+    ["unshare", "-r", "--uts", "sh", "-c", command, "sh", process.execPath, ...Bun.argv.slice(1)],
+    {
+      stdio: ["inherit", "inherit", "inherit"],
+    },
+  );
+  process.exit(drawn.exitCode);
+}
 
 const cols = 92;
 const rows = 17;

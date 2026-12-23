@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  alertTitle,
   localComputerName,
   resolveSelection,
   selectionAt,
@@ -118,6 +119,11 @@ test("sessionTitle has no device prefix and sessionComputer names where each row
   expect(sessionComputer(parent)).toBe(localComputerName());
   expect(localComputerName()).toBe(hostname().split(".")[0]);
   expect(localComputerName()).not.toContain(".");
+  expect(
+    sessionComputer({ ...parent, place: { kind: "cloud", id: "c1", title: "Task", url: "https://claude.ai/x" } }),
+  ).toBeUndefined();
+  expect(alertTitle("Fix retry", undefined)).toBe("Fix retry");
+  expect(alertTitle("Tidy remote logs", "work-box")).toBe("Tidy remote logs (work-box)");
 });
 
 test("the filter matches the computer name for local and remote rows", () => {

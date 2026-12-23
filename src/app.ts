@@ -675,23 +675,18 @@ export function createApp({
     );
     const anyAccount = sessions.some((session) => session.account !== undefined);
     const showAccount = width >= 60 && anyAccount;
-    // The pc column appears once remotes are configured or listed, sized to the longest computer name, and
-    // drops on narrow terminals like the account column so the title keeps its room.
+    // The pc column appears once remotes are configured or listed, sized to the longest computer name, while
+    // the title keeps at least 12 columns beside it.
     const anyComputer = settings.remotes.length > 0 || sessions.some((session) => session.remote);
-    const showComputer = width >= 60 && anyComputer;
     const computerWidth = Math.max(
       4,
-      Math.min(20, Math.max(0, ...sessions.map((session) => displayWidth(sessionComputer(session)))) + 2),
+      Math.min(20, Math.max(0, ...sessions.map((session) => displayWidth(sessionComputer(session) ?? ""))) + 2),
     );
     const statusWidth = 14;
-    const titleWithStatus =
-      width -
-      26 -
-      statusWidth +
-      (showUpdated ? 0 : 8) -
-      (showPr ? 8 : 0) -
-      (showAccount ? accountWidth : 0) -
-      (showComputer ? computerWidth : 0);
+    const titleWithoutComputer =
+      width - 26 - statusWidth + (showUpdated ? 0 : 8) - (showPr ? 8 : 0) - (showAccount ? accountWidth : 0);
+    const showComputer = anyComputer && titleWithoutComputer - computerWidth >= 12;
+    const titleWithStatus = titleWithoutComputer - (showComputer ? computerWidth : 0);
     const showStatus = titleWithStatus + 2 > "task".length;
     const titleWidth = Math.max(1, titleWithStatus + (showStatus ? 0 : statusWidth));
     const currentPr = current && pulls.get(sessionIdentity(current));
@@ -774,7 +769,11 @@ export function createApp({
         write(active ? (open ? "⌄ " : "› ") : "  ", active ? color.peach : color.comment, bg);
         write(agentName(session.agent).padEnd(9), agentColor[session.agent], bg);
         if (showComputer)
-          write(padToWidth(fit(sessionComputer(session), computerWidth - 1, "end"), computerWidth), color.fgDim, bg);
+          write(
+            padToWidth(fit(sessionComputer(session) ?? "", computerWidth - 1, "end"), computerWidth),
+            color.fgDim,
+            bg,
+          );
         if (showAccount)
           write(fit(session.account ?? "", accountWidth - 1, "end").padEnd(accountWidth), color.fgDim, bg);
         write(fitted, toneColor[status.tone], bg, emphasized);

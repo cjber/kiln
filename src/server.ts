@@ -36,7 +36,7 @@ import { remoteDirectory } from "./remotes";
 import type { AgentChoice } from "./routing";
 import { reparent } from "./saved-sessions";
 import { serveFile } from "./session-files";
-import { sessionComputer, sessionTitle } from "./session-list";
+import { alertTitle, localComputerName, sessionComputer, sessionTitle } from "./session-list";
 import {
   agents,
   answersTo,
@@ -168,7 +168,7 @@ export function phoneSession(
     parentId: parent ? sessionIdentity(parent) : undefined,
     agent: session.agent,
     title: sessionTitle(session),
-    /** The computer the session runs on: this machine's short hostname, or a remote device's configured name. */
+    /** The computer the session runs on: this machine's short hostname, or a remote device's configured name. Cloud tasks have none. */
     computer: sessionComputer(session),
     cwd: sessionDirectory(session),
     /** The repository a worktree belongs to, which the phone groups by as the list does. */
@@ -716,7 +716,7 @@ export function startServer({
       v: 1,
       host: snapshot.host,
       session: sessionIdentity(session),
-      title: sessionTitle(session),
+      title: alertTitle(sessionTitle(session), session.remote?.device.name),
       agent: session.agent,
       cwd: sessionDirectory(session),
       transition: session.activity === "waiting" ? "input" : "finished",
@@ -749,7 +749,7 @@ export function startServer({
         v: 1,
         host: snapshot.host,
         session: row.id,
-        title: row.title,
+        title: alertTitle(row.title, row.computer === localComputerName() ? undefined : row.computer),
         agent: row.agent,
         cwd: row.cwd,
         transition: "moved",

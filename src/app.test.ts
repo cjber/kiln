@@ -495,18 +495,21 @@ test("the pc column is hidden with no remotes configured or listed, and shown wh
   expect(columnHeader(configured).indexOf("pc")).toBe(rowLine(configured, "Loc one").indexOf(localComputerName()));
 });
 
-test("the pc column drops on narrow terminals without truncating the title to nothing", async () => {
+test("the pc column shows only where the title keeps its room", async () => {
   const narrow = await pcFrame([localPcRow, remotePcRow], [remoteRoute], 40);
   expect(columnHeader(narrow).trim().split(/\s+/)).not.toContain("pc");
   expect(narrow).not.toContain("work-box");
   expect(rowLine(narrow, "Loc one")).toContain("Loc");
   expect(rowLine(narrow, "Rem two")).toContain("Rem");
 
-  // At 60 columns a long computer name still leaves the title room, dropping status before title space runs out.
+  // The account column takes room too, so the same computers that fit at 80 columns do not fit at 66.
   const longNameRemote = remoteWith("long-remote-computer-name", "remote-1", "Rem two");
-  const tight = await pcFrame([localPcRow, longNameRemote], [remoteRoute], 60);
-  expect(columnHeader(tight).trim().split(/\s+/)).toContain("pc");
+  const rows = [{ ...localPcRow, account: "a-long-account" }, longNameRemote];
+  const tight = await pcFrame(rows, [remoteRoute], 66);
+  expect(columnHeader(tight).trim().split(/\s+/)).not.toContain("pc");
   expect(tight).toContain("Loc one");
   expect(tight).toContain("Rem two");
-  expect(tight).toContain("…");
+  const wide = await pcFrame(rows, [remoteRoute], 110);
+  expect(columnHeader(wide).trim().split(/\s+/)).toContain("pc");
+  expect(wide).toContain("long-remote-comput");
 });
