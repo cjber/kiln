@@ -19,7 +19,6 @@ import type { DashboardRow, DashboardSnapshot, PullRequest } from "../src/dashbo
 import type { RepoActivity, RepoPr } from "../src/dashboard-repos";
 import type { Ledger } from "../src/edits";
 import { createEditsView } from "../src/edits-view";
-import type { OrchestratorController, OrchestratorSnapshot } from "../src/orchestrator";
 import type { QuotaAccount } from "../src/quota";
 import { nestSessions, type Session } from "../src/sessions";
 import { defaults } from "../src/settings";
@@ -709,59 +708,12 @@ async function shootDashboard(): Promise<void> {
   }
 }
 
-async function shootOrchestrator(): Promise<void> {
-  const snap: OrchestratorSnapshot = {
-    state: "ready",
-    agent: "agy",
-    identity: "agy:orch",
-    pane: "agy-orch",
-    busy: true,
-    queued: 0,
-    messages: [
-      {
-        id: "m1",
-        kind: "agent",
-        text: "3 things need you across 6 sessions:\n1. Fix retry backoff (Codex waiting on input).\n2. Review the retry fix (waiting on input).\n3. Summarise release notes (completed, ready to close).",
-      },
-      { id: "m2", kind: "you", text: "1 tell codex to use exponential backoff, close 3" },
-      { id: "m3", kind: "tool", text: "Bash: kiln msg send codex:102 use exponential backoff" },
-      { id: "m4", kind: "tool", text: "Bash: kiln close claude:106" },
-      { id: "m5", kind: "you", text: "What still needs me?" },
-    ],
-  };
-  const controller: OrchestratorController = {
-    ensure: async () => {},
-    sync: () => {},
-    send: async () => {},
-    snapshot: () => snap,
-  };
-  const view = createApp({
-    initialSettings: defaults,
-    initialView: "orchestrator",
-    onQuit: () => {},
-    loadQuota: async () => demoQuota.slice(0, 4),
-    loadSessions: async () =>
-      nestSessions(demo.map((row) => (row.pid === 103 ? { ...row, parentSessionPid: 101 } : row))),
-    orchestrator: controller,
-  });
-  await capture(
-    view,
-    "orchestrator",
-    [],
-    ["needs you", "orchestrator · auto (Agy)", "working…", "What still needs me?"],
-    "orchestrator · auto",
-    34,
-    117,
-  );
-}
-
 try {
   await shoot("list", ["j"], ["Codex · fix/retry-backoff", "[cloud-dev] Cache map tiles"]);
   await shoot("unavailable", [], ["status unavailable from provider"]);
   await shoot("archive", ["j", "x"], ["archive Codex in ~/code/atlas? y to confirm"]);
   await shoot("new", ["n", "l", "l"], ["[Codex]", "h/l or j/k pick agent"]);
   await shoot("skills", ["p"], ["kiln skills · project"], "kiln skills");
-  await shootOrchestrator();
   await shootEdits("edits", [], ["f follow newest edit"]);
   await shootEdits("edits-file", ["enter"], ["]/[ next change"]);
   await shootDashboard();

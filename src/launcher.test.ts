@@ -484,7 +484,7 @@ test("an agy resume names its conversation with --conversation", () => {
 });
 
 test("trustCwd passes session-scoped trustedWorkspaces to agy without overriding explicit --settings", () => {
-  const dir = "/home/test/.local/state/kiln/orchestrator";
+  const dir = "/home/test/.local/state/kiln/workspace";
   expect(agentCommand("agy", defaults, undefined, "ready", false, dir)).toEqual([
     "agy",
     "--settings",

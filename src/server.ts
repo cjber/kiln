@@ -26,8 +26,6 @@ import {
 } from "./messages";
 import { nativeNotifications } from "./notifications";
 import { opencodeLinks, opencodeToken, servedOpencodeOrigin } from "./opencode-web";
-import { createOrchestrator } from "./orchestrator";
-import { classifySessions, phoneBlockers } from "./orchestrator-status";
 import { orphanedChildren } from "./orphans";
 import type { Pairing } from "./pairing";
 import { phoneHandoff } from "./phone-links";
@@ -343,13 +341,6 @@ export function startServer({
     sessions: [] as ReturnType<typeof phoneSession>[],
   };
   let listed: Session[] = [];
-  let pullsByIdentity = new Map<string, PullRequest[]>();
-  const orchestrator = createOrchestrator({
-    settings,
-    deps: {
-      startAuto: (dir, current, prompt) => start("auto", dir, prompt, current),
-    },
-  });
   const offered = () => offer(listed, settings());
   /** Each write route first checks that writes are on; a phone with an old snapshot learns it here. */
   const writeSettings = () => {
@@ -655,41 +646,6 @@ export function startServer({
             accounts: await offeredAccounts(current),
           });
         }
-        if (request.method === "GET" && path === "/v1/orchestrator") {
-          refreshIfOld();
-          orchestrator.sync(listed);
-          const snap = orchestrator.snapshot();
-          return response({
-            state: snap.state,
-            identity: snap.identity ?? null,
-            agent: snap.agent ?? null,
-            account: snap.account ?? null,
-            busy: snap.busy,
-            queued: snap.queued,
-            error: snap.error ?? null,
-            write: writable(),
-            messages: snap.messages.slice(-80),
-          });
-        }
-        if (request.method === "POST" && path === "/v1/orchestrator/messages") {
-          writeSettings();
-          const body = await jsonBody(request, 4 * promptLimit, "Invalid message");
-          const text = typedText(body.text, "message");
-          orchestrator.sync(listed);
-          const snap = orchestrator.snapshot();
-          const status = classifySessions(listed, pullsByIdentity, {
-            // Android numbers every session locally, including workers and sessions sharing a PR.
-            phoneDraft: true,
-            excludeIdentity: snap.identity,
-            excludePane: snap.pane,
-          });
-          const blockers = phoneBlockers(status.needsYou, body.blockerIds);
-          if (!blockers) throw new Refusal(409, "The session list changed. Check the numbers and send again.");
-          await orchestrator.send(text, blockers, listed);
-          void refresh();
-          const next = orchestrator.snapshot();
-          return response({ ok: true, state: next.state, queued: next.queued });
-        }
         if (request.method === "POST" && path === "/v1/sessions") return response(await startSession(device, request));
         const messages = path.match(/^\/v1\/sessions\/([^/]+)\/messages$/)?.[1];
         if (request.method === "POST" && messages)
@@ -879,13 +835,6 @@ export function startServer({
       // Still at most one lookup a minute per branch, whichever of these wants it.
       const lookUp = watched || messaging || alerting;
       const found = new Map(sessions.map((session) => [session, prs.of(session, lookUp)]));
-      pullsByIdentity = new Map(
-        sessions.flatMap((session) => {
-          const list = found.get(session);
-          return list?.length ? [[sessionIdentity(session), list] as const] : [];
-        }),
-      );
-      orchestrator.sync(sessions);
       snapshot = {
         ...snapshot,
         sequence: snapshot.sequence + 1,

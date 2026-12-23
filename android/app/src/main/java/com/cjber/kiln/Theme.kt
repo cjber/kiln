@@ -28,7 +28,6 @@ object Tui {
     val ready = Color(0xff7be3a8)
     val readyBg = Color(0xff193326)
     val yellowBg = Color(0xff2e2715)
-    val redBg = Color(0xff301b1b)
     val purple = Color(0xff9d7cd8)
 }
 

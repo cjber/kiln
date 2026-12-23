@@ -9,6 +9,7 @@ verbatim.
 
 ## [Unreleased]
 
+- **The orchestrator view is gone.** Kiln no longer has the terminal orchestrator, the `kiln orchestrator` command, the `O` key, the phone routes for it or its Android tab.
 - **Run kiln inside WSL.** Kiln took a WSL distribution for a sandbox and refused to list its sessions. It now lists them there, and a sandboxed command is still told that it cannot see them.
 
 ## [0.46.5] - 2026-12-23
