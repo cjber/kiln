@@ -365,7 +365,8 @@ your commit as the session starts, and uses its own accounts. A device that does
 seconds is skipped, and when the chosen one refuses, such as for a commit you have not pushed or an
 agent it does not have, the session starts here. These always start here: a directory that is not a
 git checkout, has uncommitted changes or has a pin for the agent, a start with an account chosen on
-the phone, a resumed conversation and a `kiln msg spawn`.
+the phone, a resumed conversation and a `kiln msg spawn`. Claude asks whether to trust a folder the first
+time it runs there on each computer.
 
 The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
 rows show the configured name and use names such as `work/claude:abc123` for `kiln attach`,
