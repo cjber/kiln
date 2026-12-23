@@ -6,10 +6,10 @@ import type { QuotaWindow } from "./quota";
 type Meter = { usedPercent?: unknown; resetsAtMs?: unknown };
 type UsageResponse = {
   schemaVersion?: unknown;
-  allowance?: { asOfMs?: unknown; tier?: unknown; weekly?: Meter; window?: Meter } | null;
+  allowance?: { asOfMs?: unknown; weekly?: Meter; window?: Meter } | null;
 };
 
-export type MuseAllowance = { windows: QuotaWindow[]; fetchedAt?: number; tier?: string };
+export type MuseAllowance = { windows: QuotaWindow[]; fetchedAt?: number };
 
 /** Muse's native usage response. */
 export function parseMuseUsage(body: unknown): MuseAllowance | undefined {
@@ -29,7 +29,7 @@ export function parseMuseUsage(body: unknown): MuseAllowance | undefined {
   if (!windows.length) return undefined;
   const fetchedAt =
     typeof allowance.asOfMs === "number" && Number.isFinite(allowance.asOfMs) ? allowance.asOfMs : undefined;
-  return { windows, fetchedAt, tier: typeof allowance.tier === "string" ? allowance.tier : undefined };
+  return { windows, fetchedAt };
 }
 
 const everyMs = 60_000;

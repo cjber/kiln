@@ -235,7 +235,7 @@ type PullNode = {
 };
 
 /** A pull request from a GraphQL node holding `pullFields`, or undefined for a node that is not one. */
-function parsePullNode(node: PullNode | null | undefined, queueLabel = "mergepatrol"): PullRequest | undefined {
+function parsePullNode(node: PullNode | null | undefined): PullRequest | undefined {
   if (node?.number === undefined) return undefined;
   const checks = node.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
   const review = node.reviews.nodes.at(-1);
@@ -248,7 +248,7 @@ function parsePullNode(node: PullNode | null | undefined, queueLabel = "mergepat
     draft: node.isDraft,
     additions: node.additions,
     deletions: node.deletions,
-    queued: node.labels.nodes.some((label) => label.name === queueLabel),
+    queued: node.labels.nodes.some((label) => label.name === "mergepatrol"),
     checks: countChecks(checks),
     repository: repositoryOf(node.url),
     head: node.headRefOid,

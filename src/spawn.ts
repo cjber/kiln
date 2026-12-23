@@ -819,14 +819,10 @@ export function exitReportId(record: Pick<Saved, "agent" | "id" | "startedAt">):
 const codexThreadWaitMs = 30_000;
 
 /**
- * The thread a spawned Codex run works in. Codex chooses the id itself as it starts and holds that thread's writer
- * lock until it exits, so the lock names the thread exactly. Undefined when the process exits, or hangs, first.
+ * The conversation a spawned run holds open once it starts one; an Antigravity run names its own, as Codex does. Codex
+ * holds its thread's writer lock until it exits, so the lock names the thread exactly. Undefined when the process
+ * exits, or hangs, first.
  */
-export async function spawnedCodexThread(pid: number, waitMs = codexThreadWaitMs): Promise<string | undefined> {
-  return spawnedConversation(pid, codexThreadId, waitMs);
-}
-
-/** The conversation a spawned run holds open once it starts one; an Antigravity run names its own, as Codex does. */
 export async function spawnedConversation(
   pid: number,
   find: (pid: number) => string | undefined,
