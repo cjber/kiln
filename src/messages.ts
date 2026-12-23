@@ -293,7 +293,9 @@ export async function interrupt(session: Session): Promise<boolean> {
       if (!session.remote) throw new Error("no remote device for the session");
       const { device, name } = session.remote;
       // The device can refuse, as it does for a session kiln did not start there, and its reason reaches the caller.
-      const answer = JSON.parse(await runRemote(device, ["msg", "interrupt", "--json", "--", name]));
+      const answer = JSON.parse(
+        await runRemote(device, ["msg", "interrupt", "--json", "--", name], { timeout: 15_000 }),
+      );
       return answer.interrupted === true;
     }
     case "codex":

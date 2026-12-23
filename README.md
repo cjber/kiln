@@ -68,7 +68,7 @@ Any running session kiln lists can message another one:
 ```sh
 kiln msg list                       # names, status, directory and how a message would arrive
 kiln msg send codex:019a "Run the API tests on cb/login and tell me what fails"
-kiln msg send --all -               # every other session, text from stdin
+kiln msg send --all -               # every other session on this device, text from stdin
 kiln msg inbox                      # messages kiln could not type into this session
 kiln msg send @nebula "..." --as @nebula-cli   # a peer with its own mailbox, not a session
 kiln msg inbox --as @nebula-cli     # ...or the ones addressed to a peer
