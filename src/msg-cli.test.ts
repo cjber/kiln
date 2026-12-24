@@ -201,6 +201,7 @@ test("msg send forwards the original text to the remote mailbox once", async () 
   };
   const state = Bun.env.XDG_STATE_HOME;
   Bun.env.XDG_STATE_HOME = root;
+  const caller = spyOn(messages, "callerIdentity").mockReturnValue("claude:local");
   const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
   const discovery = spyOn(sessions, "discovery").mockImplementation(() => async () => ({
     sessions: [run],
@@ -212,7 +213,19 @@ test("msg send forwards the original text to the remote mailbox once", async () 
     const text = "--flag 'quoted value'\nnext line";
     await runMsgCli(["send", "--json", "--", "work/claude:shared", text]);
     expect(JSON.parse(readFileSync(record, "utf8"))).toEqual({
-      args: ["device-one", "--", "kiln", "msg", "send", "--json", "--", "claude:shared", "-"],
+      args: [
+        "device-one",
+        "--",
+        "kiln",
+        "msg",
+        "send",
+        "--json",
+        "--as",
+        messages.replyAddress("claude:local"),
+        "--",
+        "claude:shared",
+        "-",
+      ],
       text,
     });
     expect(JSON.parse(String(printed.mock.calls[0]?.[0]))).toEqual([
@@ -245,6 +258,7 @@ test("msg send forwards the original text to the remote mailbox once", async () 
     expect(outcome).toMatchObject({ delivered: false, reason: "on work: someone is typing" });
     expect(mailbox.pending().map((message) => message.id)).toEqual([id]);
   } finally {
+    caller.mockRestore();
     hidden.mockRestore();
     discovery.mockRestore();
     printed.mockRestore();
@@ -252,7 +266,7 @@ test("msg send forwards the original text to the remote mailbox once", async () 
     else Bun.env.XDG_STATE_HOME = state;
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 15_000);
 
 test("a message passed on from a phone is posted as the person's, never for an agent", async () => {
   const root = mkdtempSync(join(tmpdir(), "kiln-msg-phone-"));
@@ -317,6 +331,7 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
     startedAt: 1,
     activity: "working",
   };
+  const remoteSendKey = `device-one -- kiln msg send --json --as ${messages.replyAddress("@tester")} -- claude:shared -`;
   writeFileSync(
     transport,
     `
@@ -328,7 +343,7 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
       "device-one -- kiln sessions --json": ${JSON.stringify([{ ...row, activity: "idle" }])},
       "device-one -- kiln msg view --json --cursor=7 -- claude:shared": { items: [{ id: "1", kind: "agent", text: "All done" }] },
       "device-one -- kiln msg interrupt --json -- claude:shared": { name: "claude:shared", interrupted: true },
-      "device-one -- kiln msg send --json -- claude:shared -": [{ to: "claude:shared", delivered: true }],
+      ${JSON.stringify(remoteSendKey)}: [{ to: "claude:shared", delivered: true }],
     };
     if (!answers[args]) process.exit(2);
     console.log(JSON.stringify(answers[args]));
@@ -354,7 +369,12 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
   try {
     await runMsgCli(["list", "--json"]);
     expect(JSON.parse(output())).toContainEqual(
-      expect.objectContaining({ name: "work/claude:shared", title: "Tidy the notes", delivery: "now" }),
+      expect.objectContaining({
+        name: "work/claude:shared",
+        aliases: ["claude:shared"],
+        title: "Tidy the notes",
+        delivery: "now",
+      }),
     );
     await runMsgCli(["send", "--as", "@tester", "work/claude:shared", "status?"]);
     expect(output()).toBe("work/claude:shared: delivered");
@@ -375,7 +395,7 @@ test("a remote session is listed, sent to, read and interrupted by the name the 
     else Bun.env.XDG_STATE_HOME = state;
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 15_000);
 
 test("a session named in full is read without listing the sessions", async () => {
   const listed = spyOn(sessions, "discovery");
@@ -421,8 +441,15 @@ test("a local typo does not discover configured remotes", async () => {
     return { sessions: [run], missing: undefined } as never;
   });
   try {
-    await expect(runMsgCli(["send", "codex:missing", "status?"])).rejects.toThrow("no running session");
+    await expect(runMsgCli(["send", "missing", "status?"])).rejects.toThrow("no running session");
+    expect(requested).toHaveLength(1);
     expect((requested[0] as { remotes: unknown[] }).remotes).toEqual([]);
+    // A full name is also looked for on configured remotes, and still reports the original miss when found nowhere.
+    await expect(runMsgCli(["send", "codex:missing", "status?"])).rejects.toThrow(
+      "no running session is called codex:missing",
+    );
+    expect((requested[1] as { remotes: unknown[] }).remotes).toEqual([]);
+    expect((requested[2] as { remotes: unknown[] }).remotes).toEqual([configured]);
   } finally {
     hidden.mockRestore();
     loaded.mockRestore();
@@ -531,5 +558,216 @@ test("msg list adds a computer field to --json and a computer column when remote
     loaded.mockRestore();
     discovery.mockRestore();
     printed.mockRestore();
+  }
+});
+
+test("a bare full name reaches a session on one remote for send, view and interrupt, and names both matches", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-msg-bare-remote-"));
+  const transport = join(root, "transport.ts");
+  writeFileSync(
+    transport,
+    `
+    const args = Bun.argv.slice(2).join(" ");
+    if (args.endsWith("kiln --version")) console.log(JSON.stringify("kiln"));
+    else if (args.includes(" msg view ")) console.log(JSON.stringify({ items: [{ id: "1", kind: "agent", text: "remote answer" }], cursor: "1", reset: true }));
+    else if (args.includes(" msg interrupt ")) console.log(JSON.stringify({ name: "claude:shared", interrupted: true }));
+    else if (args.includes(" msg send ")) console.log(JSON.stringify([{ to: "claude:shared", delivered: true }]));
+    else process.exit(2);
+  `,
+  );
+  const deviceOne = {
+    name: "work",
+    device: "device-one",
+    paths: [],
+    remoteRoot: "/srv",
+    transport: [process.execPath, transport],
+  };
+  const deviceTwo = { ...deviceOne, name: "home", device: "device-two" };
+  const remoteSession = (device: typeof deviceOne): sessions.Session => ({
+    agent: "claude",
+    id: "shared",
+    cwd: "/srv",
+    startedAt: 1,
+    activity: "idle",
+    place: { kind: "remote" },
+    remote: { device, name: "claude:shared", repository: "/srv" },
+  });
+  let remotes = [deviceOne];
+  let listed = [remoteSession(deviceOne)];
+  const state = Bun.env.XDG_STATE_HOME;
+  const claudeHome = Bun.env.CLAUDE_CONFIG_DIR;
+  Bun.env.XDG_STATE_HOME = root;
+  Bun.env.CLAUDE_CONFIG_DIR = join(root, "claude");
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
+  const loaded = spyOn(settings, "loadSettings").mockImplementation(() => ({ ...settings.defaults, remotes }));
+  const discovery = spyOn(sessions, "discovery").mockImplementation(
+    () => async (options) => ({ sessions: options?.remotes?.length ? listed : [], missing: undefined }) as never,
+  );
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  const output = () => String(printed.mock.calls.at(-1)?.[0]);
+  try {
+    await runMsgCli(["send", "claude:shared", "ping"]);
+    expect(output()).toBe("work/claude:shared: delivered");
+    await runMsgCli(["view", "claude:shared"]);
+    expect(output()).toBe("agent: remote answer");
+    await runMsgCli(["interrupt", "claude:shared"]);
+    expect(output()).toBe("work/claude:shared: interrupted");
+
+    remotes = [deviceOne, deviceTwo];
+    listed = [remoteSession(deviceOne), remoteSession(deviceTwo)];
+    const error = await runMsgCli(["send", "claude:shared", "ping"]).catch((caught: Error) => caught);
+    expect(String(error?.message)).toContain("work/claude:shared");
+    expect(String(error?.message)).toContain("home/claude:shared");
+  } finally {
+    printed.mockRestore();
+    discovery.mockRestore();
+    loaded.mockRestore();
+    hidden.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    if (claudeHome === undefined) delete Bun.env.CLAUDE_CONFIG_DIR;
+    else Bun.env.CLAUDE_CONFIG_DIR = claudeHome;
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("send falls back to awaySender, survives a failing remote listing, and never forwards a forwarded message", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-msg-away-"));
+  const transport = join(root, "transport.ts");
+  writeFileSync(
+    transport,
+    `
+    const args = Bun.argv.slice(2).join(" ");
+    if (args.endsWith("kiln --version")) console.log(JSON.stringify("kiln"));
+    else if (args.includes(" msg send ")) console.log(JSON.stringify([{ to: "claude:shared", delivered: true }]));
+    else process.exit(2);
+  `,
+  );
+  const device = {
+    name: "work",
+    device: "device-one",
+    paths: [],
+    remoteRoot: "/",
+    transport: [process.execPath, transport],
+  };
+  const onRemote: sessions.Session = {
+    agent: "claude",
+    id: "shared",
+    cwd: "/srv",
+    startedAt: 1,
+    activity: "idle",
+    place: { kind: "remote" },
+    remote: { device, name: "claude:shared", repository: "/" },
+  };
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = root;
+  mailbox.post("@desk:claude:away", "claude:local", "earlier from away");
+  const remoteDiscoveries: unknown[] = [];
+  let failRemotes = false;
+  const hidden = spyOn(tmux, "sessionsHidden").mockResolvedValue(undefined);
+  const loaded = spyOn(settings, "loadSettings").mockReturnValue({ ...settings.defaults, remotes: [device] });
+  const discovery = spyOn(sessions, "discovery").mockImplementation(() => async (options) => {
+    const targets = options?.remotes ?? [];
+    if (!targets.length) return { sessions: [], missing: undefined } as never;
+    remoteDiscoveries.push(targets);
+    if (failRemotes) throw new Error("remotes unavailable");
+    return { sessions: [onRemote], missing: undefined } as never;
+  });
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await runMsgCli(["send", "--json", "claude:away", "one"]);
+    expect(JSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toEqual([
+      {
+        to: "@desk:claude:away",
+        delivered: false,
+        reason: "queued; its computer collects it while kiln runs there",
+      },
+    ]);
+    await runMsgCli(["send", "claude:away", "two"]);
+    expect(printed.mock.calls.at(-1)?.[0]).toBe(
+      "@desk:claude:away: queued; its computer collects it while kiln runs there",
+    );
+    await runMsgCli(["send", "@plain", "three"]);
+    expect(String(printed.mock.calls.at(-1)?.[0])).toContain("read with kiln msg inbox --as @plain");
+    // Reading a remote program's mailbox here would take the answer before its computer collects it.
+    await runMsgCli(["send", "@desk:nebula", "hi"]);
+    expect(printed.mock.calls.at(-1)?.[0]).toBe("@desk:nebula: queued; its computer collects it while kiln runs there");
+
+    failRemotes = true;
+    await runMsgCli(["send", "claude:away", "four"]);
+    expect(mailbox.peekUnread("@desk:claude:away").map((message) => message.body)).toEqual(["one", "two", "four"]);
+    failRemotes = false;
+
+    // A phone message or one sent as another computer's peer is not forwarded on to a remote session.
+    const caller = spyOn(messages, "callerIdentity").mockReturnValue(undefined);
+    const ancestor = spyOn(messages, "agentAncestor").mockReturnValue(undefined);
+    try {
+      remoteDiscoveries.length = 0;
+      await expect(runMsgCli(["send", "--phone", "Pixel", "claude:shared", "hi"])).rejects.toThrow(
+        "no running session is called claude:shared",
+      );
+      await expect(runMsgCli(["send", "--as", "@desk:claude:other", "claude:shared", "hi"])).rejects.toThrow(
+        "no running session is called claude:shared",
+      );
+      await expect(runMsgCli(["send", "--as", "@desk:claude:other", "claude:away", "hi"])).rejects.toThrow(
+        "no running session is called claude:away",
+      );
+      expect(remoteDiscoveries).toEqual([]);
+      await runMsgCli(["send", "claude:shared", "direct"]);
+      expect(printed.mock.calls.at(-1)?.[0]).toBe("work/claude:shared: delivered");
+    } finally {
+      caller.mockRestore();
+      ancestor.mockRestore();
+    }
+  } finally {
+    printed.mockRestore();
+    discovery.mockRestore();
+    loaded.mockRestore();
+    hidden.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("inbox collects from remotes only after a local read, in one pass without --wait and in background with it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-msg-inbox-collect-"));
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = root;
+  const device = { name: "work", device: "device-one", paths: [], remoteRoot: "/", transport: [] };
+  mailbox.post("@me", "work/claude:you", "sent to remote");
+  const loaded = spyOn(settings, "loadSettings").mockReturnValue({ ...settings.defaults, remotes: [device] });
+  const collect = spyOn(messages, "collectReplies").mockImplementation(async () => {
+    mailbox.post("work/claude:you", "@me", "collected", undefined, Date.now(), "away:work:c1");
+  });
+  const background = spyOn(messages, "collectInBackground").mockImplementation(() => {
+    mailbox.post("work/claude:you", "@me", "background reply", undefined, Date.now(), "away:work:c2");
+    return true;
+  });
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await runMsgCli(["inbox", "--as", "@me", "--json"]);
+    expect(collect).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject([
+      { body: "collected", from: "work/claude:you" },
+    ]);
+
+    mailbox.post("claude:local", "@me", "local first");
+    collect.mockClear();
+    await runMsgCli(["inbox", "--as", "@me", "--json"]);
+    expect(collect).not.toHaveBeenCalled();
+    expect(JSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject([{ body: "local first" }]);
+
+    await runMsgCli(["inbox", "--as", "@me", "--peek", "--wait", "5", "--json"]);
+    expect(background).toHaveBeenCalled();
+    expect(JSON.parse(String(printed.mock.calls.at(-1)?.[0]))).toMatchObject([{ body: "background reply" }]);
+  } finally {
+    printed.mockRestore();
+    background.mockRestore();
+    collect.mockRestore();
+    loaded.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    rmSync(root, { recursive: true, force: true });
   }
 });

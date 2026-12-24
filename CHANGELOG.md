@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Replies cross computers.** A session that gets a message from another computer can now answer it, even when its own computer has no `[[remotes]]` route back: the answer waits there until the computer that asked collects it, usually within 15 seconds while its list or `kiln serve` runs. A full `agent:id` name also finds a session on a configured computer, except from a sandboxed child, which gives `device/agent:id`, and `kiln msg list --json` gives that name in `aliases`.
+
 ## [0.48.0] - 2026-12-24
 
 - **Choose which computer a new session starts on.** With remotes configured, Tab in the new-session picker cycles any computer, this computer and each remote, and the web and Android forms offer the same choice. Any computer lets kiln choose as before. A computer you name is the only one tried: when it cannot start the session, kiln says why and starts nothing elsewhere.

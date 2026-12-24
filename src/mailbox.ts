@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isFullName } from "./sessions";
 
 /** A note from one session to another. `from` and `to` are `sessionIdentity` names; a person at a shell is `terminal`. */
 export type Message = {
@@ -205,6 +206,41 @@ export function lastFrom(from: string, path = mailboxPath()): Message | undefine
     .query<Row, [string]>('SELECT * FROM messages WHERE "from" = ? ORDER BY createdAt DESC LIMIT 1')
     .get(from);
   return row ? message(row) : undefined;
+}
+
+/** Who wrote since `since` to a recipient starting with `prefix`, matched literally, never as a LIKE pattern. */
+export function sendersTo(prefix: string, path = mailboxPath(), since = 0): string[] {
+  if (!existsSync(path)) return [];
+  return open(path)
+    .query<{ from: string }, [number, string, number]>(
+      'SELECT DISTINCT "from" FROM messages WHERE substr("to", 1, ?) = ? AND createdAt >= ? ORDER BY "from"',
+    )
+    .all(prefix.length, prefix, since)
+    .map((row) => row.from);
+}
+
+/** Whether a peer writes from another computer, as `@computer:name`, so that computer collects what is sent to it. */
+export const isAway = (peer: string): boolean => /^@[\w.-]+:/.test(peer) && !handoffBox(peer);
+
+/** The session behind an `@computer:agent:id` peer, the address a session on another computer writes from. */
+function awayName(peer: string): string | undefined {
+  const name = /^@[\w.-]+:(.+)$/.exec(peer)?.[1];
+  return name && isFullName(name) ? name : undefined;
+}
+
+/**
+ * The address a session on another computer last wrote here from, by its full name. One that has since written under
+ * its plain name has moved to this computer, so it has no such address.
+ */
+export function awaySender(name: string, path = mailboxPath()): string | undefined {
+  if (!existsSync(path)) return undefined;
+  const latest = open(path)
+    .query<{ from: string }, [string]>(
+      'SELECT "from" FROM messages WHERE substr("from", 1, 1) = \'@\' OR "from" = ? ORDER BY createdAt DESC, rowid DESC',
+    )
+    .all(name)
+    .find(({ from }) => from === name || awayName(from) === name)?.from;
+  return latest === name ? undefined : latest;
 }
 
 /** Whether one sender has posted to one recipient at or after `since`, whatever has become of the message. */
