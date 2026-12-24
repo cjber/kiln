@@ -11,6 +11,8 @@ test("a partial file overrides only what it names", () => {
   expect(settings.notifications).toBe(false);
   expect(settings.claudeCloud).toBe(false);
   expect(parseSettings("claude_cloud = true").claudeCloud).toBe(true);
+  expect(settings.nebula).toBe(true);
+  expect(parseSettings("nebula = false").nebula).toBe(false);
   expect(settings.statusBar).toBe(false);
   expect(settings.remoteControl).toBe(true);
   expect(settings.detachKey).toBe(defaults.detachKey);
@@ -31,6 +33,7 @@ test("a typo is an error naming the file and key, not a silent default", () => {
   expect(() => parseSettings(`cloud = "yes"\n`, "config.toml")).toThrow("cloud must be true or false");
   expect(() => parseSettings(`notifications = "yes"\n`, "config.toml")).toThrow("notifications must be true or false");
   expect(() => parseSettings(`claude_cloud = "yes"\n`, "config.toml")).toThrow("claude_cloud must be true or false");
+  expect(() => parseSettings(`nebula = "yes"\n`, "config.toml")).toThrow("nebula must be true or false");
   expect(() => parseSettings(`zoxide = "yes"\n`, "config.toml")).toThrow("zoxide must be true or false");
   expect(() => parseSettings(`[agents]\ngemini = ["gemini"]\n`, "config.toml")).toThrow('unknown agent "gemini"');
   expect(() => parseSettings(`[phone]\nwrite = "yes"\n`, "config.toml")).toThrow("phone.write must be true or false");

@@ -11,7 +11,7 @@ const FALLBACK_BACKOFF_MS = 5 * 60_000;
  * GitHub answers shared by every kiln process on the machine, in one directory. Each process runs the same
  * lookups against one personal rate limit, so a lookup runs in one process per period: it claims the key,
  * asks `gh`, writes the answer, and the others read it. A rate-limit error holds every process off until
- * the reset GitHub reports.
+ * the reset GitHub reports. Nebula's run list is shared the same way, in a directory of its own.
  */
 export class GhShare {
   constructor(readonly dir: string) {}

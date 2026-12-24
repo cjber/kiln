@@ -90,7 +90,8 @@ fun SessionCard(
     val row = item.row
     val status = activityColor(row.activity)
     val place =
-        if (row.where == Place.CLOUD) "cloud"
+        if (row.nebula != null) row.nebula.doing
+        else if (row.where == Place.CLOUD) "cloud"
         else row.branch.ifBlank { row.cwd.trimEnd('/').substringAfterLast('/') }
     Row(
         modifier =

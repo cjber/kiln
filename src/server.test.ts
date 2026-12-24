@@ -465,13 +465,21 @@ test("phone rows name their computer for local and remote sessions and leave tit
   expect(phoneSession(remote).computer).toBe("work-box");
   expect(phoneSession(remote).title).toBe("Tidy notes");
 
+  const nebula = { computer: "cloud", group: "#ops", doing: "Nebula · Thinking" };
+  const run: Session = {
+    agent: "nebula",
+    cwd: "",
+    startedAt: 1,
+    activity: "working",
+    place: { kind: "cloud", id: "turn_1", title: "Weekly digest", url: "https://app.nebula.gg/x", nebula },
+  };
   const server = startServer({
     port: 0,
     pairing,
     seen: async () => new Map(),
     interval: 20,
     idleInterval: 20,
-    discover: async () => ({ sessions: [local, remote], problem: "", stale: false }),
+    discover: async () => ({ sessions: [local, remote, run], problem: "", stale: false }),
     prs: pullRequests({ gh: false, exec: async () => "[]" }),
   });
   const origin = `http://127.0.0.1:${server.port}`;
@@ -480,10 +488,11 @@ test("phone rows name their computer for local and remote sessions and leave tit
     if (!paired) throw new Error("pairing failed");
     const headers = { Authorization: `Bearer ${paired.token}` };
     let rows: { computer?: string; title: string }[] = [];
+    let runs: unknown[] = [];
     for (let tick = 0; tick < 50 && rows.length < 2; tick++) {
       const response = await fetch(`${origin}/v1/sessions`, { headers });
       expect(response.status).toBe(200);
-      rows = ((await response.json()) as { sessions: { computer?: string; title: string }[] }).sessions;
+      ({ sessions: rows, runs } = (await response.json()) as { sessions: typeof rows; runs: unknown[] });
       if (rows.length < 2) await Bun.sleep(10);
     }
     expect(rows.map((row) => [row.title, row.computer]).sort()).toEqual(
@@ -492,6 +501,8 @@ test("phone rows name their computer for local and remote sessions and leave tit
         ["Tidy notes", "work-box"],
       ].sort(),
     );
+    // An app that does not know the agent `nebula` refuses a session list naming it, so runs go beside the sessions.
+    expect(runs).toMatchObject([{ agent: "nebula", ...nebula, handoff: { label: "Open in Nebula" } }]);
   } finally {
     server.stop();
     pairing.close();

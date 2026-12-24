@@ -19,6 +19,7 @@ import {
   isCodexExec,
   isInteractiveCodex,
   listNativeSessions,
+  ownNebulaRuns,
   processStopped,
   resumedCodexThread,
   sessionLocation,
@@ -29,6 +30,14 @@ import {
 import { attachParents, recordSpawn } from "./saved-sessions";
 import type { Place, Session } from "./sessions";
 import * as tmux from "./tmux";
+
+test("only the session a Nebula run started carries its id, not the agents that session starts", () => {
+  const place = { kind: "elsewhere" as const };
+  const run: Session = { agent: "claude", id: "run", pid: 10, cwd: "/r", startedAt: 1, nebulaRun: "rpc_1", place };
+  const child: Session = { ...run, agent: "codex", id: "child", pid: 11, parentSessionPid: 10 };
+  const next: Session = { ...run, id: "next", pid: 12, parentSessionPid: 10, nebulaRun: "rpc_2" };
+  expect(ownNebulaRuns([run, child, next]).map((session) => session.nebulaRun)).toEqual(["rpc_1", undefined, "rpc_2"]);
+});
 
 describe("isInteractiveCodex", () => {
   test("keeps a plain session, a resume, and flags that merely contain a subcommand name", () => {

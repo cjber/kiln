@@ -162,12 +162,11 @@ export async function openSession(session: Session, settings: Settings): Promise
     case "remote":
       return notice("no remote device for this session");
     case "cloud": {
-      if (!place.url) return notice("this Claude cloud session has no verified link");
-      if (!Bun.which("xdg-open")) return notice("opening a Claude cloud session needs xdg-open on PATH");
+      const what = place.nebula ? "Nebula run" : "Claude cloud session";
+      if (!place.url) return notice(`this ${what} has no verified link`);
+      if (!Bun.which("xdg-open")) return notice(`opening a ${what} needs xdg-open on PATH`);
       const child = Bun.spawn(["xdg-open", place.url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-      return (await child.exited) === 0
-        ? { kind: "done" }
-        : notice("could not open this Claude cloud session in the browser");
+      return (await child.exited) === 0 ? { kind: "done" } : notice(`could not open this ${what} in the browser`);
     }
   }
 }
@@ -202,6 +201,8 @@ export function promptArguments(agent: Agent, prompt: string | undefined): strin
       return [`--prompt=${prompt}`];
     case "agy":
       return [`--prompt-interactive=${prompt}`];
+    case "nebula":
+      return [];
   }
 }
 
@@ -254,6 +255,8 @@ export function agentCommand(
     }
     case "agy":
       return [...command, ...(resume ? ["--conversation", resume] : []), ...first];
+    case "nebula":
+      throw new Error("kiln lists Nebula runs and cannot start one");
   }
 }
 
@@ -612,7 +615,11 @@ export function sessionAction(session: Session): SessionAction {
     case "remote":
       return { verb: isStopped(session) ? "forget" : "close" };
     case "cloud":
-      return { reason: "cloud tasks are read-only and cannot be closed here" };
+      return {
+        reason: place.nebula
+          ? "Nebula runs are read-only here; stop one in its thread"
+          : "cloud tasks are read-only and cannot be closed here",
+      };
   }
 }
 

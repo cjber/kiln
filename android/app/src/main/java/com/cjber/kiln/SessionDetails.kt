@@ -102,6 +102,10 @@ fun SessionDetails(
             SelectionContainer {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (row.where != Place.CLOUD) DetailField("Directory", tildePath(row.cwd))
+                    row.nebula?.let {
+                        if (it.doing.isNotEmpty()) DetailField("Doing", it.doing)
+                        DetailField("Channel or workspace", it.group)
+                    }
                     if (row.branch.isNotBlank()) DetailField("Branch", row.branch)
                     row.account?.let { DetailField("Account", it) }
                     if (row.pulls.isNotEmpty())
@@ -122,7 +126,7 @@ fun SessionDetails(
                     DetailField(
                         "Location",
                         when (row.where) {
-                            Place.CLOUD -> "Cloud task"
+                            Place.CLOUD -> if (row.nebula != null) "Nebula run" else "Cloud task"
                             Place.KILN -> "Managed by kiln"
                             Place.BACKGROUND -> "Native background session"
                             Place.KITTY,

@@ -28,7 +28,7 @@ export function phoneHandoff(session: Session, codexHost?: string, opencodeLink?
     return { reason: `Open this session on ${session.remote.device.name} from the kiln terminal list` };
   if (session.place.kind === "cloud") {
     return session.place.url
-      ? { url: session.place.url, label: "Open task", exact: true }
+      ? { url: session.place.url, label: session.place.nebula ? "Open in Nebula" : "Open task", exact: true }
       : { reason: "This task has no verified link" };
   }
   if (session.place.kind === "saved")
@@ -66,5 +66,7 @@ export function phoneHandoff(session: Session, codexHost?: string, opencodeLink?
       return { reason: "Open this Muse session in kiln on your computer" };
     case "agy":
       return { reason: "Open this agy session in kiln on your computer" };
+    case "nebula":
+      return { reason: "This run has no verified link" };
   }
 }

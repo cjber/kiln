@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **See your Nebula agents' runs in kiln.** With the `nebula-ai` CLI installed and signed in, the terminal list, the phone and the web app show every run working or waiting for you, in the cloud or on any of your computers. Each row names its computer, Channel, agent and current step, and opens the run's thread. A run kiln already lists as a session appears once; a remote computer needs this version for that too. Set `nebula = false` to leave runs out.
+- **The Android app keeps working when a newer kiln lists an agent it does not know.** It leaves that row out instead of refusing the whole list.
 - **Agents account for you being at a different computer.** The kiln skill now tells an agent on another computer that its `localhost`, files and screen do not reach you, so it gives you an address that opens where you are, or a port forward to run there.
 
 ## [0.47.2] - 2026-12-23
