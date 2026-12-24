@@ -57,6 +57,22 @@ export const short: Session[] = [
     },
   },
   {
+    agent: "claude",
+    id: "o9f1",
+    title: "Render the weekly report",
+    cwd: "/srv/reports",
+    branch: "main",
+    startedAt: now - 90 * minute,
+    lastActiveAt: now - 45 * minute,
+    place: { kind: "remote" },
+    remote: {
+      device: { name: "studio", device: "studio", paths: [], remoteRoot: "/srv/reports", transport: [] },
+      name: "claude:o9f1",
+      repository: "/srv/reports",
+      offlineSince: now - 40 * minute,
+    },
+  },
+  {
     agent: "opencode",
     id: "ses_4f2a",
     title: "Draft terminal tools post",
