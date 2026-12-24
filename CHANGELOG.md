@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **`kiln resume` works on a busy computer.** Right after a restart it could fail with "Stopped sessions unavailable: database is locked", again and again, because each kiln process held its session database while it looked up every stopped session. Kiln now does those lookups first and holds the database only to save a change.
+
 ## [0.48.1] - 2026-12-24
 
 - **Replies cross computers.** A session that gets a message from another computer can now answer it, even when its own computer has no `[[remotes]]` route back: the answer waits there until the computer that asked collects it, usually within 15 seconds while its list or `kiln serve` runs. A full `agent:id` name also finds a session on a configured computer, except from a sandboxed child, which gives `device/agent:id`, and `kiln msg list --json` gives that name in `aliases`.
