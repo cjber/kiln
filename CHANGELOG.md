@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Prefer one computer for new sessions.** Set `balance = "prefer"` on one `[[remotes]]` entry to start new sessions there by default, whatever its memory, as if it had been picked by hand. A session starts here when that computer does not answer in time or has no such directory, and `paths` and `remote_root` may be left out as with `balance = true`.
+
 ## [0.48.1] - 2026-12-24
 
 - **Replies cross computers.** A session that gets a message from another computer can now answer it, even when its own computer has no `[[remotes]]` route back: the answer waits there until the computer that asked collects it, usually within 15 seconds while its list or `kiln serve` runs. A full `agent:id` name also finds a session on a configured computer, except from a sandboxed child, which gives `device/agent:id`, and `kiln msg list --json` gives that name in `aliases`.

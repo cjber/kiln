@@ -14,7 +14,8 @@ export type Remote = {
   transport: string[] | "ssh";
   /** An SSH config file to use in place of the user's own. */
   sshConfig?: string;
-  balance?: boolean;
+  /** `true` takes new sessions while it has the most available memory, `"prefer"` whenever it has the directory. */
+  balance?: boolean | "prefer";
 };
 
 export const nebulaTransport = ["nebula-ai", "devices", "ssh"];
@@ -82,6 +83,20 @@ export async function balancedDirectory(
     if (answer && (!best || answer.available > best.available)) best = answer;
   }
   return best && best.available > availableMemory() ? { remote: best.remote, cwd, checkout } : undefined;
+}
+
+/** The preferred device, when it answers that it has `directory`. */
+export async function preferredRemote(settings: Settings, directory: string): Promise<Remote | undefined> {
+  const preferred = settings.remotes.find((remote) => remote.balance === "prefer");
+  if (!preferred) return undefined;
+  try {
+    // Long enough for a busy computer: one that is off fails to connect well before this.
+    const output = await runRemote(preferred, ["room", "--json", `--dir=${directory}`], { timeout: 30_000 });
+    return JSON.parse(output).directory === true ? preferred : undefined;
+  } catch {
+    // An unreachable device, or one with an older kiln, does not have the directory.
+    return undefined;
+  }
 }
 
 export function remoteCommand(remote: Remote, args: readonly string[], tty = false): string[] {

@@ -356,6 +356,13 @@ git checkout, has uncommitted changes or has a pin for the agent, a start with a
 the phone, a resumed conversation and a `kiln msg spawn`. Claude asks whether to trust a folder the first
 time it runs there on each computer.
 
+Set `balance = "prefer"` on one `[[remotes]]` entry to start new sessions on that computer by default,
+whatever its memory, as if you had picked it by hand. That includes directories that are not a git
+checkout, and ones with uncommitted changes here, which the other computer will not have. The session
+starts here when that computer does not answer within 30 seconds or does not have the directory. A mapped
+path, a pinned directory and an account chosen on the phone still decide first. The picker's first
+choice then reads `NAME first`.
+
 To choose the computer yourself, press Tab after `n`: the picker cycles any computer, this computer and
 each remote. The web and Android forms have the same choice. Any computer follows the rules above. This
 computer starts the session here. A remote starts it there or not at all, in its mapped directory or, with

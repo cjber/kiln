@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { freemem } from "node:os";
 import { parseArgs } from "node:util";
 
@@ -8,6 +8,14 @@ export function availableMemory(): number {
     if (match) return Number(match[1]) * 1024;
   } catch {}
   return freemem();
+}
+
+export function isDirectory(directory: string): boolean {
+  try {
+    return statSync(directory).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function git(directory: string, ...args: string[]): string | undefined {
@@ -53,7 +61,13 @@ export function runRoomCli(args: string[]): number {
     options: { dir: { type: "string" }, branch: { type: "string" }, json: { type: "boolean" } },
   });
   const { dir, branch, json } = values;
-  if (!json || !dir || !branch) throw new Error("use kiln room --json --dir PATH --branch NAME");
-  console.log(JSON.stringify({ available: availableMemory(), ready: cleanCheckout(dir)?.branch === branch }));
+  if (!json || !dir) throw new Error("use kiln room --json --dir PATH [--branch NAME]");
+  console.log(
+    JSON.stringify({
+      available: availableMemory(),
+      directory: isDirectory(dir),
+      ready: branch !== undefined && cleanCheckout(dir)?.branch === branch,
+    }),
+  );
   return 0;
 }
