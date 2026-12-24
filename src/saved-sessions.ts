@@ -406,7 +406,7 @@ export function restartStopped(
   if (!boot) return [];
   const db = open(path);
   // Transcript globs and tmux reads are slow, so the pass under the write lock reuses the answers of the one before it
-  // and probes only a row that appeared in between. `/proc` checks stay fresh in both.
+  // and probes only what changed in between. `/proc` checks stay fresh in both.
   const conversations = new Map<string, boolean>();
   const cutOffPanes = new Map<string, boolean>();
   const remember = (cache: Map<string, boolean>, id: string, probe: () => boolean): boolean => {
@@ -416,15 +416,17 @@ export function restartStopped(
     cache.set(id, answer);
     return answer;
   };
-  const readClosed = () =>
-    new Set(
+  const load = () => ({
+    before: read(db),
+    closed: new Set(
       db
         .query<{ boot: string; server: number; serverStart: number; pane: string }, []>("SELECT * FROM closed")
         .all()
         .map(paneKey),
-    );
-  const reconcileWith = (before: Saved[], closed: ReadonlySet<string>) =>
-    reconcile(
+    ),
+  });
+  const refresh = ({ before, closed }: ReturnType<typeof load>) => {
+    const { saved, stopped } = reconcile(
       before,
       sessions,
       boot,
@@ -438,19 +440,21 @@ export function restartStopped(
       kiln,
       (item) => closed.has(savedPaneKey(item) ?? ""),
     );
+    // Fields are compared whatever their order: a row read back lists them as its columns are, not as they were built.
+    return { saved, stopped, changed: panes !== undefined && !Bun.deepEquals(saved, before) };
+  };
   const withBranches = (stopped: Session[]): Session[] =>
     stopped.map((session) => ({ ...session, branch: gitBranch(session.cwd) }));
   // Without the write lock first: a listing that changes nothing never takes it, and one that does has run its slow
-  // probes by then, so other kiln processes do not time out waiting for it.
-  const before = read(db);
-  const first = reconcileWith(before, readClosed());
-  if (!panes || JSON.stringify(first.saved) === JSON.stringify(before)) return withBranches(first.stopped);
+  // probes by then, so other kiln processes do not time out waiting for it. Rows and close evidence come from one
+  // snapshot, since another process drops the evidence along with its row.
+  const first = refresh(db.transaction(load)());
+  if (!first.changed) return withBranches(first.stopped);
   const stopped = db
     .transaction(() => {
       // Another process may have written since the unlocked read, so read again and never write from that first read.
-      const current = read(db);
-      const result = reconcileWith(current, readClosed());
-      if (JSON.stringify(result.saved) !== JSON.stringify(current)) {
+      const result = refresh(load());
+      if (result.changed) {
         db.exec("DELETE FROM sessions");
         for (const item of result.saved) insert(db, item);
         // A listing taken in this boot can still write a row for a pane closed meanwhile, so only an earlier boot's

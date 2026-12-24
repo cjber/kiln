@@ -594,6 +594,27 @@ test("a fresh process lists unchanged stopped sessions while another connection 
   }
 }, 15_000);
 
+test("a running child that has not changed is listed while another connection holds the write lock", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-child-")), "sessions.sqlite");
+  const child: Session = {
+    agent: "claude",
+    id: "child-one",
+    pid: process.pid,
+    cwd: "/work",
+    startedAt: 1,
+    spawnParent: "claude:parent-one",
+    place: { kind: "kiln", name: "child-pane" },
+  };
+  restartStopped([child], new Set(["child-pane"]), path);
+  const holder = new Database(path);
+  try {
+    holder.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    expect(restartStopped([child], new Set(["child-pane"]), path)).toEqual([]);
+  } finally {
+    holder.close();
+  }
+}, 15_000);
+
 test("slow probes run without the write lock, and their answers are reused inside it", () => {
   const dir = mkdtempSync(join(tmpdir(), "kiln-saved-probe-"));
   const path = join(dir, "sessions.sqlite");
