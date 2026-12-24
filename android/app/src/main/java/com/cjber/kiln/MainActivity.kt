@@ -471,7 +471,9 @@ class MainActivity : ComponentActivity() {
                         },
                 resume =
                     host
-                        ?.takeIf { snapshot?.write == true && row.resumable }
+                        ?.takeIf {
+                            snapshot?.write == true && row.resumable
+                        }
                         ?.let { current ->
                             { done ->
                                 connection.resume(current, row.id) { terminal, problem ->

@@ -259,19 +259,28 @@ export async function runMsgCli(args: string[]): Promise<void> {
       else {
         const showComputer = loadSettings().remotes.length > 0 || found.some((session) => session.remote);
         const computerWidth = Math.max(0, ...rows.map((row) => displayWidth(row.computer ?? "")));
-        for (const row of rows)
+        for (const [index, row] of rows.entries()) {
+          // Claude counts a turn that ended with a background shell or subagent still running as working.
+          const status =
+            found[index]?.remote?.offlineSince !== undefined
+              ? "offline"
+              : row.paused
+                ? "paused"
+                : row.turnEnded
+                  ? `${row.activity}, turn ended`
+                  : (row.activity ?? "unknown");
           console.log(
             [
               `${"  ".repeat(row.depth)}${row.name}${row.you ? " (you)" : ""}`,
               agentName(row.agent),
               ...(showComputer ? [padToWidth(row.computer ?? "", computerWidth)] : []),
-              // Claude counts a turn that ended with a background shell or subagent still running as working.
-              row.paused ? "paused" : row.turnEnded ? `${row.activity}, turn ended` : (row.activity ?? "unknown"),
+              status,
               tilde(row.directory),
               row.title ?? "",
               `delivery: ${row.delivery}`,
             ].join("  "),
           );
+        }
       }
       return;
     }

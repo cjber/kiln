@@ -138,3 +138,10 @@ fun activityName(activity: Activity): String =
         Activity.STOPPED -> "Stopped"
         Activity.UNKNOWN -> "Unknown"
     }
+
+/** A row's status text and colour; an offline row reads offline in the muted unknown colour. */
+data class SessionStatus(val label: String, val color: Color)
+
+fun sessionStatus(row: Row): SessionStatus =
+    if (row.offlineSince != null) SessionStatus("offline", activityColor(Activity.UNKNOWN))
+    else SessionStatus(activityName(row.activity).lowercase(), activityColor(row.activity))

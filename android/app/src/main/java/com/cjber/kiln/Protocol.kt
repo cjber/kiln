@@ -109,6 +109,8 @@ data class Row(
     val account: String? = null,
     /** The computer this session runs on; machines that predate the field send none. */
     val computer: String? = null,
+    /** When an offline computer last answered; absent while it answers or on older machines. */
+    val offlineSince: Long? = null,
 ) {
     /** Every pull request the session's branch has or it opened, most urgent first. */
     val pulls: List<PullInfo>
@@ -373,6 +375,7 @@ fun parseSnapshot(source: String, origin: String? = null): Snapshot {
                 item.optBoolean("resumable"),
                 item.optString("account").takeIf { it.isNotEmpty() },
                 item.optString("computer").takeIf { it.isNotEmpty() },
+                item.optLong("offlineSince").takeIf { it > 0 },
             )
         }
     return Snapshot(

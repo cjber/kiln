@@ -150,6 +150,25 @@ class ProtocolTest {
     }
 
     @Test
+    fun rowsCarryWhenAnOfflineComputerLastAnswered() {
+        fun row(extra: String) =
+            parseSnapshot(
+                    """{"version":1,"instance":"i","sequence":1,"updatedAt":1,"problem":"","sessions":[
+                    {"id":"claude:1","agent":"claude","title":"t","cwd":"/w","where":"background",
+                    "startedAt":1,"lifecycle":"stopped","handoff":{"reason":"r"}$extra}]}"""
+                )
+                .rows
+                .single()
+        val offline = row(""","offlineSince":1700000000000""")
+        assertEquals(1_700_000_000_000L, offline.offlineSince)
+        assertEquals("offline", sessionStatus(offline).label)
+        assertEquals(activityColor(Activity.UNKNOWN), sessionStatus(offline).color)
+        val online = row("")
+        assertNull(online.offlineSince)
+        assertEquals("stopped", sessionStatus(online).label)
+    }
+
+    @Test
     fun rowsNameTheirComputerWhenTheServerSendsIt() {
         fun row(extra: String) =
             parseSnapshot(

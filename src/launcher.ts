@@ -288,7 +288,7 @@ async function launch(
     if (!command[0] || !Bun.which(command[0])) throw new Error(`${command[0] ?? agentName(agent)} is not on PATH`);
     const remoteProblem = agent === "codex" && settings.remoteControl ? await startCodexRemoteControl() : undefined;
     const codeMode = agent === "claude" && resume !== undefined && claudeCodeMode(cwd, resume);
-    // A list resume moves to the account with most headroom, which can differ from the one the conversation began on.
+    // A resumed Claude session keeps the account it last ran on when that account can start a run.
     const env = {
       ...route.env,
       ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}),
@@ -439,9 +439,11 @@ export function codexReconnectCommand(settings: Settings, threadId: string): str
 }
 
 /**
- * The account a conversation is resumed on. Claude's accounts share one transcript store, so a conversation carries on
- * on whichever has the most headroom, and on kiln's own when none can be chosen. Another agent's conversation lives in
- * the account home it began in, so that account is asked for when it is configured.
+ * The account a conversation is resumed on. A pinned directory keeps its account. Claude's accounts share one
+ * transcript store, so a conversation stays on the account it last ran on when `routeNew` accepts it, and takes the
+ * account with the most headroom when that one is at its limit, signed out, disabled or no longer configured, or when
+ * none is recorded, else kiln's own. Another agent's conversation lives in the account home it began in, so that
+ * account is asked for when it is configured.
  */
 async function resumeRoute(
   agent: Agent,
@@ -450,11 +452,19 @@ async function resumeRoute(
   account?: string,
 ): Promise<Pick<Route, "env" | "unset">> {
   if (agent === "claude") {
+    const pinned = pinFor(settings, agent, cwd);
+    if (!pinned && account !== undefined) {
+      try {
+        return await routeNew(agent, settings, { cwd, requested: account });
+      } catch {
+        // The recorded account cannot start a run; take the one with the most headroom, else kiln's own.
+      }
+    }
     try {
       return await routeNew(agent, settings, { cwd });
     } catch (error) {
       // A pinned directory's sessions run on its account or not at all.
-      if (pinFor(settings, agent, cwd)) throw error;
+      if (pinned) throw error;
       return { env: {} };
     }
   }

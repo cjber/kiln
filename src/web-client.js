@@ -61,6 +61,7 @@ function ago(at) {
 }
 
 function sessionState(row) {
+  if (row.offlineSince != null) return "offline";
   if (row.where === "cloud") return "cloud";
   if (row.resumable) return "stopped";
   return row.activity ?? "unknown";

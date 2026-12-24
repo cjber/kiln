@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { type Remote, runRemote } from "./remotes";
+import { offlineTime } from "./offline-time";
+import { type Remote, runRemote, Unreachable } from "./remotes";
 import {
   agents,
   type Discovered,
@@ -16,7 +17,15 @@ import {
   sessionRepository,
 } from "./sessions";
 
-export type RemoteSession = { device: Remote; name: string; repository: string; terminal?: string; aliases?: string[] };
+export type RemoteSession = {
+  device: Remote;
+  name: string;
+  repository: string;
+  terminal?: string;
+  aliases?: string[];
+  /** When a computer that cannot be reached last answered; set once its last statuses are too old to stand. */
+  offlineSince?: number;
+};
 
 type Row = Pick<
   Session,
@@ -128,7 +137,7 @@ async function within<T>(read: Promise<T>, ms: number): Promise<T | undefined> {
   }
 }
 
-/** How long a device's last statuses stand for it while it does not answer; after that they show as unknown. */
+/** How long a device's last statuses stand for it while it does not answer; after that an unreachable device shows offline and a slow or broken one shows unknown. */
 const statusesKeptMs = 5 * 60_000;
 
 type Answer = { at: number; sessions: Session[] };
@@ -170,19 +179,30 @@ function remoteSource(device: Remote, refreshMs: number, firstMs: number): () =>
   let pending: Promise<void> | undefined;
   let finished = false;
   let failure = "";
+  let unreachable = false;
   let nextRead = 0;
   const shown = (): Discovered => {
     const current = last !== undefined && Date.now() - last.at < statusesKeptMs;
+    const offlineAt = last !== undefined && !current && unreachable ? last.at : undefined;
     const problem =
-      failure ||
-      (finished && current
-        ? ""
-        : `${device.name} is slow to answer; ${last ? "showing its last list" : "its sessions show when it does"}`);
+      offlineAt !== undefined
+        ? `${device.name} offline since ${offlineTime(offlineAt)}; showing its last list`
+        : failure ||
+          (finished && current
+            ? ""
+            : `${device.name} is slow to answer; ${last ? "showing its last list" : "its sessions show when it does"}`);
     const sessions = last?.sessions ?? [];
     return {
       sessions: current
         ? sessions
-        : sessions.map((session) => ({ ...session, activity: undefined, turnEnded: undefined })),
+        : sessions.map((session) => ({
+            ...session,
+            ...(offlineAt !== undefined && session.remote
+              ? { remote: { ...session.remote, offlineSince: offlineAt } }
+              : {}),
+            activity: undefined,
+            turnEnded: undefined,
+          })),
       problem,
       stale: problem !== "",
       ...(problem ? { missing: { reason: problem } } : {}),
@@ -193,9 +213,11 @@ function remoteSource(device: Remote, refreshMs: number, firstMs: number): () =>
       const rows = await runRemote(device, ["sessions", "--json"]);
       last = { at: Date.now(), sessions: decodeRows(rows, device) };
       failure = "";
+      unreachable = false;
       saveAnswer(device, last.at, rows);
-    } catch {
+    } catch (error) {
       failure = `${device.name} unavailable; showing the last successful list`;
+      unreachable = error instanceof Unreachable;
     }
     finished = true;
     nextRead = Date.now() + refreshMs;

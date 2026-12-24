@@ -93,6 +93,9 @@ process.once("exit", () => {
   for (const child of running) child.kill();
 });
 
+/** The transport got no answer from the remote computer. */
+export class Unreachable extends Error {}
+
 export async function runRemote(
   remote: Remote,
   args: readonly string[],
@@ -109,8 +112,13 @@ export async function runRemote(
   const code = await child.exited;
   running.delete(child);
   // A transport's own child can hold the pipes open after the timeout has killed the transport.
-  if (child.signalCode) throw new Error(`${remote.name}: no answer, transport stopped by ${child.signalCode}`);
+  if (child.signalCode) throw new Unreachable(`${remote.name}: no answer, transport stopped by ${child.signalCode}`);
   const [stdout, stderr] = await output;
-  if (code !== 0) throw new Error(`${remote.name}: ${stderr.trim() || `transport exited ${code}`}`);
+  if (code !== 0) {
+    const message = `${remote.name}: ${stderr.trim() || `transport exited ${code}`}`;
+    // ssh exits 255 when the connection itself failed; a command that ran on the device passes its own code through.
+    if (code === 255) throw new Unreachable(message);
+    throw new Error(message);
+  }
   return stdout;
 }

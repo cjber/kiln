@@ -126,6 +126,7 @@ fun sessionItems(
                         row.agent.id,
                         row.branch,
                         row.activity.id,
+                        sessionStatus(row).label,
                         row.computer.orEmpty(),
                     )
                     .any { it.contains(filter, ignoreCase = true) }

@@ -9,6 +9,9 @@ verbatim.
 
 ## [Unreleased]
 
+- **Sessions on a computer that cannot be reached show offline.** A remote computer that stops answering keeps its last list, and after five minutes its sessions show `offline` with when it last answered instead of `unknown`. Their statuses return once the computer answers again. The phone, web app and `kiln msg list` show `offline` too, and a stopped session there cannot be resumed while its computer is offline.
+- **A resumed Claude session keeps its account.** Kiln resumes a stopped Claude conversation on the account it last ran on while that account can start a run. When that account is at its limit, signed out, disabled or gone, kiln uses the account with the most headroom, or its own login. A pinned directory keeps its account.
+
 ## [0.47.2] - 2026-12-23
 
 - **What you type on your phone reaches Claude on your other computers as your own words.** Kiln passed it on without saying it came from you, so Claude took it for another session's message and refused it as an approval. It is now typed at Claude's prompt, as on this computer, and waits here while Claude is working. Both computers need this version.
