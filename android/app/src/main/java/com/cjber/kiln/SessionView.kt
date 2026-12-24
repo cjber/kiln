@@ -67,6 +67,7 @@ data class Line(
     val error: Boolean = false,
     val at: Long = 0,
     val queued: Boolean = false,
+    val failed: Boolean = false,
     val files: List<SharedFile> = emptyList(),
 )
 
@@ -127,7 +128,8 @@ fun parseView(text: String, held: List<Line> = emptyList()): ViewPage {
     val json = JSONObject(text)
     val abilities = json.getJSONObject("abilities")
     val reset = json.getBoolean("reset")
-    val lines = if (reset) mutableListOf() else held.filterNot { it.queued }.toMutableList()
+    val lines =
+        if (reset) mutableListOf() else held.filterNot { it.queued || it.failed }.toMutableList()
     val items = json.getJSONArray("items")
     for (index in 0 until items.length()) {
         val item = items.getJSONObject(index)
@@ -160,13 +162,17 @@ fun parseView(text: String, held: List<Line> = emptyList()): ViewPage {
     json.optJSONArray("queued")?.let { queued ->
         for (index in 0 until queued.length()) {
             val item = queued.getJSONObject(index)
+            val failed = item.optBoolean("failed")
             lines +=
                 Line(
                     id = item.getString("id"),
                     kind = ItemKind.YOU,
-                    text = item.getString("text"),
+                    text =
+                        if (failed) item.optString("tagged", item.getString("text"))
+                        else item.getString("text"),
                     at = item.optLong("at"),
-                    queued = true,
+                    queued = !failed,
+                    failed = failed,
                 )
         }
     }
@@ -741,7 +747,12 @@ private fun ConversationText(line: Line) {
                             DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(line.at))
                         else null
                     Text(
-                        listOfNotNull("you", "queued".takeIf { line.queued }, time)
+                        listOfNotNull(
+                                "you",
+                                "not confirmed".takeIf { line.failed }
+                                    ?: "queued".takeIf { line.queued },
+                                time,
+                            )
                             .joinToString(" · "),
                         color = Tui.orange,
                         style =

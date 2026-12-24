@@ -523,10 +523,22 @@ export function startServer({
         // Reading it in the inbox settles a failed one.
         const row = posted(message.id);
         if (failed && (!row || row.readAt)) return [];
-        return [{ ...message, body: failed ? `${message.body}\n\n(Not confirmed: ${reason})` : message.body }];
+        return [{ message, unconfirmed: failed ? reason : undefined }];
       }),
-      ...held,
-    ].map(({ id: messageId, from, body, createdAt }) => ({ id: messageId, from, text: body, at: createdAt }));
+      ...held.map((message) => ({ message, unconfirmed: undefined })),
+    ].map(({ message: { id: messageId, from, body, createdAt: at }, unconfirmed }) =>
+      unconfirmed === undefined
+        ? { id: messageId, from, text: body, at }
+        : // `text` carries the words for apps that tag every queued item "queued"; newer ones tag it and show `tagged`.
+          {
+            id: messageId,
+            from,
+            text: `${body}\n\n(Not confirmed: ${unconfirmed})`,
+            failed: true,
+            tagged: `${body}\n\n(${unconfirmed})`,
+            at,
+          },
+    );
     // Why they wait, so the phone can say they send by themselves; read only while something waits.
     const waiting =
       sending.find((item) => !item.failed)?.reason ??

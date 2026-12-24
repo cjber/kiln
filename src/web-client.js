@@ -374,7 +374,10 @@ function renderConversation() {
     !conversation.childElementCount ||
     conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 40;
   const nodes = state.items.map(itemNode);
-  for (const message of view.queued) nodes.push(el("div", { class: "item you queued" }, message.text));
+  for (const message of view.queued) {
+    const tag = message.failed ? "failed" : "queued";
+    nodes.push(el("div", { class: `item you ${tag}` }, message.tagged ?? message.text));
+  }
   if (!view.abilities.read)
     nodes.unshift(el("p", { class: "note" }, "kiln cannot read this agent's conversation; you can still message it."));
   conversation.replaceChildren(...nodes);

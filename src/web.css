@@ -320,13 +320,18 @@ dialog h2 {
   padding: 8px 12px;
   border-radius: 12px 12px 2px 12px;
 }
-.item.you.queued {
+.item.you.queued,
+.item.you.failed {
   opacity: 0.7;
 }
-.item.you.queued::after {
+.item.you.queued::after,
+.item.you.failed::after {
   content: " queued";
   font-size: 11px;
   opacity: 0.8;
+}
+.item.you.failed::after {
+  content: " not confirmed";
 }
 .item.agent {
   background: var(--panel);
