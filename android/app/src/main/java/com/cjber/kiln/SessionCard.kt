@@ -88,7 +88,7 @@ fun SessionCard(
     showComputer: Boolean = false,
 ) {
     val row = item.row
-    val status = activityColor(row.activity)
+    val status = sessionStatus(row)
     val place =
         if (row.nebula != null) row.nebula.doing
         else if (row.where == Place.CLOUD) "cloud"
@@ -114,7 +114,7 @@ fun SessionCard(
             val highlighted = row.activity == Activity.IDLE || row.activity == Activity.WAITING
             Text(
                 (if (item.depth > 0) "↳ " else "") + row.title,
-                color = status,
+                color = status.color,
                 fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 3,
@@ -132,8 +132,8 @@ fun SessionCard(
                     }
                 if (badgeBg != null) {
                     Text(
-                        "● ${activityName(row.activity).lowercase()}",
-                        color = status,
+                        "● ${status.label}",
+                        color = status.color,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -143,8 +143,8 @@ fun SessionCard(
                     )
                 } else {
                     Text(
-                        activityName(row.activity).lowercase(),
-                        color = status,
+                        status.label,
+                        color = status.color,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                     )

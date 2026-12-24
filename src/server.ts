@@ -190,8 +190,10 @@ export function phoneSession(
         : session.remote?.terminal
           ? remoteTerminal(session.remote.device, session.remote.terminal)
           : undefined,
-    /** A restart stopped it, and resuming starts its conversation again in kiln's tmux. */
-    resumable: isStopped(session) && Boolean(session.id),
+    /** A restart stopped it, and resuming starts its conversation again in kiln's tmux while it is online. */
+    resumable: isStopped(session) && Boolean(session.id) && session.remote?.offlineSince === undefined,
+    /** When a computer that cannot be reached last answered; absent while it answers. */
+    offlineSince: session.remote?.offlineSince,
     /** When the person last attached to or typed in its terminal here, so a phone clears what they have read. */
     seenAt,
     handoff: phoneHandoff(session, codexHost, opencodeLink),

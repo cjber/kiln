@@ -66,6 +66,7 @@ function listedRows() {
 }
 
 function sessionState(row) {
+  if (row.offlineSince != null) return "offline";
   if (row.where === "cloud" && !row.group) return "cloud";
   if (row.resumable) return "stopped";
   return row.activity ?? "unknown";

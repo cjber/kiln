@@ -114,6 +114,8 @@ data class Row(
     val account: String? = null,
     /** The computer this session runs on; machines that predate the field send none. */
     val computer: String? = null,
+    /** When an offline computer last answered; absent while it answers or on older machines. */
+    val offlineSince: Long? = null,
     /** Set on a Nebula run. */
     val nebula: NebulaRun? = null,
 ) {
@@ -398,6 +400,7 @@ fun parseSnapshot(source: String, origin: String? = null): Snapshot {
             item.optBoolean("resumable"),
             item.optString("account").takeIf { it.isNotEmpty() },
             item.optString("computer").takeIf { it.isNotEmpty() },
+            item.optLong("offlineSince").takeIf { it > 0 },
             nebula,
         )
     }

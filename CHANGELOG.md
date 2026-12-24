@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Sessions on a computer that cannot be reached show offline.** A remote computer that stops answering keeps its last list, and after five minutes its sessions show `offline` with when it last answered instead of `unknown`. Their statuses return once the computer answers again. The phone, web app and `kiln msg list` show `offline` too, and a stopped session there cannot be resumed while its computer is offline.
+- **A resumed Claude session keeps its account.** Kiln resumes a stopped Claude conversation on the account it last ran on while that account can start a run. When that account is at its limit, signed out, disabled or gone, kiln uses the account with the most headroom, or its own login. A pinned directory keeps its account.
 - **See your Nebula agents' runs in kiln.** With the `nebula-ai` CLI installed and signed in, the terminal list, the phone and the web app show every run working or waiting for you, in the cloud or on any of your computers. Each row names its computer, Channel, agent and current step, and opens the run's thread. A run kiln already lists as a session appears once; a remote computer needs this version for that too. Set `nebula = false` to leave runs out.
 - **The Android app keeps working when a newer kiln lists an agent it does not know.** It leaves that row out instead of refusing the whole list.
 - **Agents account for you being at a different computer.** The kiln skill now tells an agent on another computer that its `localhost`, files and screen do not reach you, so it gives you an address that opens where you are, or a port forward to run there.

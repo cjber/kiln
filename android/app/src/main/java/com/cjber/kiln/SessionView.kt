@@ -480,6 +480,7 @@ fun SessionView(host: Host, row: Row, foreground: Boolean, back: () -> Unit, det
         rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
             uris.forEach(::attach)
         }
+    val shownStatus = sessionStatus(row)
     Column(Modifier.fillMaxSize().background(Tui.bg).systemBarsPadding().imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
@@ -489,12 +490,12 @@ fun SessionView(host: Host, row: Row, foreground: Boolean, back: () -> Unit, det
             Column(Modifier.weight(1f)) {
                 Text(
                     row.title,
-                    color = activityColor(row.activity),
+                    color = shownStatus.color,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
                 Text(
-                    "${agentName(row.agent)} · ${activityName(row.activity).lowercase()}",
+                    "${agentName(row.agent)} · ${shownStatus.label}",
                     color = Tui.fgDim,
                     style = MaterialTheme.typography.labelMedium,
                 )

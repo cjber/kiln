@@ -509,6 +509,58 @@ test("phone rows name their computer for local and remote sessions and leave tit
   }
 });
 
+test("phone rows carry when an offline computer last answered and are not resumable", async () => {
+  const { pairing } = fixture();
+  const offlineSince = 1_700_000_000_000;
+  const session: Session = {
+    id: "r",
+    agent: "claude",
+    title: "Tidy notes",
+    cwd: "/srv/work",
+    startedAt: 1,
+    lifecycle: "stopped",
+    place: { kind: "remote" },
+    remote: {
+      device: {
+        name: "work-box",
+        device: "device-one",
+        paths: ["/srv"],
+        remoteRoot: "/srv",
+        transport: ["ssh"],
+      },
+      name: "claude:r",
+      repository: "/srv/work",
+      offlineSince,
+    },
+  };
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    idleInterval: 20,
+    discover: async () => ({ sessions: [session], problem: "", stale: false }),
+  });
+  const origin = `http://127.0.0.1:${server.port}`;
+  try {
+    const paired = pairing.exchange(pairing.invite(), "test");
+    if (!paired) throw new Error("pairing failed");
+    const headers = { Authorization: `Bearer ${paired.token}` };
+    let rows: { id: string; offlineSince?: number; resumable: boolean; activity?: string }[] = [];
+    for (let tick = 0; tick < 50 && !rows.length; tick++) {
+      const response = await fetch(`${origin}/v1/sessions`, { headers });
+      expect(response.status).toBe(200);
+      rows = ((await response.json()) as { sessions: typeof rows }).sessions;
+      if (!rows.length) await Bun.sleep(10);
+    }
+    expect(rows).toMatchObject([{ id: "work-box/claude:r", offlineSince, resumable: false }]);
+    expect(rows[0]?.activity).toBeUndefined();
+  } finally {
+    server.stop();
+    pairing.close();
+  }
+});
+
 test("phone projection retains provider ancestry without terminal PIDs", () => {
   const parent: Session = {
     id: "parent",

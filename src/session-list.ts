@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import { basename } from "node:path";
+import { offlineTime } from "./offline-time";
 import { groupName, type SessionSort, sortSessions } from "./session-sort";
 import { agentName, type Session, sessionDirectory, sessionIdentity, sessionRepository, treeParents } from "./sessions";
 
@@ -36,6 +37,12 @@ export type Tone = "active" | "attention" | "ready" | "done" | "muted";
 
 /** What a session is doing, in the words and emphasis every view shows. The filter matches the label. */
 export function sessionStatus(session: Session): { label: string; hint: string; tone: Tone } {
+  if (session.remote?.offlineSince !== undefined)
+    return {
+      label: "offline",
+      hint: `${session.remote.device.name} offline since ${offlineTime(session.remote.offlineSince)}`,
+      tone: "muted",
+    };
   switch (session.lifecycle) {
     case "completed":
       return { label: "completed", hint: "completed · Enter attaches", tone: "done" };
