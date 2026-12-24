@@ -880,7 +880,11 @@ export function flushInBackground(sessions: readonly Session[]): void {
   void Promise.resolve()
     .then(() => {
       askParents(sessions);
-      return pending().length ? flush(sessions) : undefined;
+      // One slow send must not hold up everyone else, so a recipient still being sent to waits for the next pass.
+      const recipients = new Set(
+        pending().flatMap(({ to }) => (recipientLocks.has(`${mailboxPath()}\0${to}`) ? [] : [to])),
+      );
+      return recipients.size ? flush(sessions, { recipients }) : undefined;
     })
     .catch(() => {})
     .finally(() => {
