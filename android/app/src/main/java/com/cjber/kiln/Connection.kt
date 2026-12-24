@@ -25,6 +25,17 @@ class Connection(
         "Cannot reach the machine. Check Tailscale and kiln serve."
     },
 ) {
+    /**
+     * Another computer gets up to four minutes to start a session; giving up sooner invites a
+     * second one.
+     */
+    private val startClient =
+        client
+            .newBuilder()
+            .readTimeout(0, TimeUnit.SECONDS)
+            .callTimeout(250, TimeUnit.SECONDS)
+            .build()
+
     private var socket: WebSocket? = null
     private var call: Call? = null
     @Volatile private var generation = 0
@@ -88,6 +99,7 @@ class Connection(
         method: String,
         path: String,
         body: JSONObject?,
+        client: OkHttpClient = this.client,
         done: (String?, String) -> Unit,
     ) {
         val request =
@@ -150,6 +162,7 @@ class Connection(
                 .put("prompt", prompt)
                 .putOpt("account", account)
                 .putOpt("computer", computer),
+            startClient,
         ) { body, problem ->
             val terminal = body?.let { runCatching { parseStarted(it) }.getOrNull() }
             done(terminal, if (body != null && terminal == null) "Invalid response" else problem)

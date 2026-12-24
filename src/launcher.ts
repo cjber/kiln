@@ -109,11 +109,17 @@ function returnedTerminal(output: string): string {
   return value.terminal;
 }
 
-/** Why a `kiln start` answered that it started nothing, or undefined when it started a terminal. */
-function startRefused(output: string): string | undefined {
+/**
+ * Why a `kiln start` answered that it started nothing, or undefined when it started a terminal. `checkout` says it
+ * stopped at the branch and commit asked for, before it launched anything.
+ */
+function startRefused(output: string): { reason: string; checkout: boolean } | undefined {
   const value: unknown = JSON.parse(output);
   if (typeof value !== "object" || value === null || !("refused" in value)) return undefined;
-  return typeof value.refused === "string" ? value.refused : "not started";
+  return {
+    reason: typeof value.refused === "string" ? value.refused : "not started",
+    checkout: "checkout" in value && value.checkout === true,
+  };
 }
 
 function isDirectory(path: string): boolean {
@@ -517,7 +523,7 @@ type RemoteStart = {
 async function startRemote(
   agent: AgentChoice,
   target: RemoteStart,
-  { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean },
+  { from, prompt, account, phone }: { from: string; prompt?: string; account?: string; phone?: boolean },
 ): Promise<Outcome | undefined> {
   const { remote, checkout, explicit } = target;
   const args = (branch?: { branch: string; head: string }) => [
@@ -533,17 +539,17 @@ async function startRemote(
   try {
     let output = await runRemote(remote, args(checkout), { timeout: 120_000 });
     let refused = startRefused(output);
-    // Only the device's own refusal shows that nothing started there; after a lost connection a second start could double it.
-    if (refused !== undefined && checkout) {
-      if (!explicit) return undefined;
+    if (refused && checkout && !explicit) return undefined;
+    // Only a refused checkout shows that nothing launched there; after any other answer a second start could double it.
+    if (refused?.checkout) {
       output = await runRemote(remote, args(), { timeout: 120_000 });
       refused = startRefused(output);
     }
-    if (refused !== undefined) return notice(`${remote.name}: ${refused}`);
+    if (refused) return notice(`${remote.name}: ${refused.reason}`);
     const terminal = returnedTerminal(output);
     return phone
       ? { kind: "attach", name: remoteTerminal(remote, terminal) }
-      : attachRemote(remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${target.cwd}`);
+      : attachRemote(remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${from}`);
   } catch (error) {
     return notice(error instanceof Error ? error.message : String(error));
   }
@@ -584,7 +590,7 @@ export async function startSession(
       }
     }
     if (target) {
-      const outcome = await startRemote(agent, target, { prompt, account, phone });
+      const outcome = await startRemote(agent, target, { from: cwd, prompt, account, phone });
       if (outcome) return outcome;
     }
     const fallbacks = agent === "auto" ? autoChain : undefined;
@@ -643,10 +649,11 @@ export async function runStartCli(args: string[]): Promise<number> {
     );
   const { dir, branch, at } = values;
   const balanced = branch !== undefined && at !== undefined;
-  const outcome: Outcome =
-    balanced && !checkoutAt(dir, branch, at)
-      ? notice(`${dir} cannot be brought to ${branch} at ${at}`)
-      : await startSession(agent, dir, loadSettings(), values, true);
+  if (balanced && !checkoutAt(dir, branch, at)) {
+    console.log(JSON.stringify({ refused: `${dir} cannot be brought to ${branch} at ${at}`, checkout: true }));
+    return 0;
+  }
+  const outcome = await startSession(agent, dir, loadSettings(), values, true);
   if (outcome.kind !== "attach") {
     const reason = outcome.kind === "notice" ? outcome.text : "not started";
     if (!balanced) throw new Error(reason);

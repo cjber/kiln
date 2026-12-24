@@ -546,25 +546,31 @@ test("the new-session picker cycles computers with Tab and Shift+Tab and resets 
   }
 });
 
-test("the new-session picker drops the computer label and Tab hint without remotes or on narrow terminals", async () => {
+test("the new-session picker names the computer Tab picks at any width, and offers none without remotes", async () => {
   const single = await frameAfter([], { width: 110, height: 12 }, ["n"], "new");
   expect(single).not.toContain("tab pc");
   expect(single).not.toContain("on ‹");
-  const setup = render(
-    {
-      initialSettings: { ...defaults, cloud: false, remotes: [remoteRoute] },
-      onQuit: () => {},
-      loadSessions: async () => [],
-      loadQuota: async () => [],
-    },
-    { width: 28, height: 12 },
-  );
-  try {
-    await waitForFrame(setup, (frame) => frame.includes("n new"));
-    setup.press("n");
-    await waitForFrame(setup, (frame) => frame.includes("[Auto]"));
-    expect(screen(setup)).not.toContain("on ‹");
-  } finally {
-    setup.stop();
+  for (const [width, label] of [
+    [70, "on ‹work-box›"],
+    [28, "on ‹wor"],
+  ] as const) {
+    const setup = render(
+      {
+        initialSettings: { ...defaults, cloud: false, remotes: [remoteRoute] },
+        onQuit: () => {},
+        loadSessions: async () => [],
+        loadQuota: async () => [],
+      },
+      { width, height: 12 },
+    );
+    try {
+      await waitForFrame(setup, (frame) => frame.includes("n new"));
+      setup.press("n");
+      await waitForFrame(setup, (frame) => frame.includes("[Auto]"));
+      setup.press("shift+tab");
+      await waitForFrame(setup, (frame) => frame.includes(label));
+    } finally {
+      setup.stop();
+    }
   }
 });

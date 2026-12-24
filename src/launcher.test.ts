@@ -467,7 +467,11 @@ if (device === "gone") {
 }
 const branched = args.some((arg) => arg.startsWith("--branch="));
 console.log(JSON.stringify(
-  device === "refusing" || (device === "busy" && branched) ? { refused: "not here" } : { terminal: "pi-" + device },
+  device === "refusing"
+    ? { refused: "not here" }
+    : device === "busy" && branched
+      ? { refused: "on other work", checkout: true }
+      : { terminal: "pi-" + device },
 ));
 `,
     );
@@ -527,7 +531,8 @@ test("a chosen remote that cannot start is a notice, and nothing starts here", (
     expect(await start("gone")).toEqual({ kind: "notice", text: "gone: device offline" });
     expect(calls()).toHaveLength(1);
     expect(await start("refusing")).toEqual({ kind: "notice", text: "refusing: not here" });
-    calls();
+    // It may have launched the agent before it refused, so it is asked once.
+    expect(calls()).toHaveLength(1);
     const unmapped = picking(remote("mapped", { paths: [repo], remoteRoot: "/srv/remote", balance: false }));
     expect(await createSession("pi", root, unmapped, "mapped")).toEqual({
       kind: "notice",

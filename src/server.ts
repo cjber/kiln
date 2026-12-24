@@ -670,7 +670,11 @@ export function startServer({
             computers: startComputers(current),
           });
         }
-        if (request.method === "POST" && path === "/v1/sessions") return response(await startSession(device, request));
+        if (request.method === "POST" && path === "/v1/sessions") {
+          // A start on another computer can take minutes, and Bun closes a connection that is quiet for ten seconds.
+          server.timeout(request, 0);
+          return response(await startSession(device, request));
+        }
         const messages = path.match(/^\/v1\/sessions\/([^/]+)\/messages$/)?.[1];
         if (request.method === "POST" && messages)
           return response(await sendMessage(device, decodeURIComponent(messages), request));

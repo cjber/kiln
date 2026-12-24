@@ -821,7 +821,10 @@ export function createApp({
     if (mode === "agent") {
       const choices = startChoices(settings);
       const names = choices.map((agent) => (agent === "auto" ? "Auto" : agentName(agent)));
-      const compact = names.reduce((total, name) => total + displayWidth(name) + 3, 4) > width - 2;
+      const computers = startComputers(settings);
+      const computer = computers.length ? `on ‹${computers[computerIndex - 1] ?? "any computer"}›` : "";
+      const compact =
+        names.reduce((total, name) => total + displayWidth(name) + 3, 4) + displayWidth(computer) > width - 2;
       if (!compact || 10 + displayWidth(names[agentIndex] ?? "") <= width - 2) write("new ", color.fgDim);
       if (compact) write("‹ ", color.comment);
       for (const [index, agent] of choices.entries()) {
@@ -836,14 +839,8 @@ export function createApp({
         );
       }
       if (compact) write("›", color.comment);
-      const computers = startComputers(settings);
-      if (computers.length) {
-        const selected = computerIndex === 0 ? "any computer" : (computers[computerIndex - 1] ?? "any computer");
-        const label = `on ‹${selected}›`;
-        const separator = compact ? " " : "";
-        if (x + displayWidth(separator) + displayWidth(label) <= area.x + area.columns)
-          write(`${separator}${label}`, color.fgDim);
-      }
+      // Always drawn, cut when it must be, so Tab never picks a computer the row does not name.
+      if (computer) write(fit(`${compact ? " " : ""}${computer}`, area.x + area.columns - x, "end"), color.fgDim);
       nextLine();
     }
     for (const line of footer) {
