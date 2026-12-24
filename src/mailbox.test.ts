@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   acknowledge,
   addressedAfter,
+  awaySender,
   claim,
   handoffReceipt,
   peekUnread,
@@ -14,6 +15,7 @@ import {
   posted,
   recordHandoffReceipt,
   release,
+  sendersTo,
   sendLimit,
   takeUnread,
 } from "./mailbox";
@@ -159,4 +161,34 @@ test("addressedAfter lists a recipient's messages after a position, and reads ag
   pending(path, Date.now() + 365 * 86_400_000);
   post("claude:a", "claude:b", "after expiry", path, Date.now() + 365 * 86_400_000);
   expect(addressedAfter("claude:b", 3, path).messages.map((message) => message.body)).toEqual(["after expiry"]);
+});
+
+test("sendersTo matches prefixes literally, and awaySender finds the latest computer peer for a full name", () => {
+  const path = mailbox();
+  expect(sendersTo("work/", path)).toEqual([]);
+  expect(awaySender("claude:x", path)).toBeUndefined();
+  post("claude:a", "work/claude:x", "1", path, 1_000);
+  post("@peer", "work/claude:x", "2", path, 2_000);
+  post("claude:a", "work/claude:y", "3", path, 3_000);
+  post("claude:b", "work_other/claude:x", "other", path, 4_000);
+  expect(sendersTo("work/", path)).toEqual(["@peer", "claude:a"]);
+  post("claude:wild", "a%b/x", "literal", path, 5_000);
+  expect(sendersTo("a%b", path)).toEqual(["claude:wild"]);
+  expect(sendersTo("a%_b", path)).toEqual([]);
+
+  expect(awaySender("claude:x", path)).toBeUndefined();
+  post("@pc1:claude:x", "claude:local", "from pc1", path, 6_000);
+  expect(awaySender("claude:x", path)).toBe("@pc1:claude:x");
+  post("@pc2:claude:x", "claude:other", "from pc2", path, 7_000);
+  post("@plain", "claude:local", "plain peer", path, 8_000);
+  post("@with:colon:claude:x", "claude:local", "colon in computer", path, 9_000);
+  expect(awaySender("claude:x", path)).toBe("@pc2:claude:x");
+  expect(awaySender("pc2", path)).toBeUndefined();
+  expect(awaySender("claude:unknown", path)).toBeUndefined();
+
+  // The conversation moved here and wrote under its plain name, so its old address no longer reaches it.
+  post("claude:x", "claude:local", "from here", path, 10_000);
+  expect(awaySender("claude:x", path)).toBeUndefined();
+  post("@pc1:claude:x", "claude:local", "back on pc1", path, 11_000);
+  expect(awaySender("claude:x", path)).toBe("@pc1:claude:x");
 });

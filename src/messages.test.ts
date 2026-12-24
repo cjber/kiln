@@ -2,14 +2,17 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pending, post, posted } from "./mailbox";
+import { peekUnread, pending, post, posted, sendLimit } from "./mailbox";
 import {
   approvalShown,
   askParents,
+  autopilotSender,
   callerIdentity,
+  collectReplies,
   currentTurn,
   findRecipient,
   flush,
+  flushInBackground,
   frame,
   HeldForApproval,
   heldBecause,
@@ -17,6 +20,7 @@ import {
   NotNow,
   phoneSender,
   processAgent,
+  replyAddress,
   replyCommand,
   reportTurnEnd,
   route,
@@ -24,8 +28,11 @@ import {
   type Transports,
   typedText,
 } from "./messages";
+import type { Remote } from "./remotes";
+import * as remotesModule from "./remotes";
 import type { Saved } from "./saved-sessions";
 import type { Session } from "./sessions";
+import * as settings from "./settings";
 import * as tmux from "./tmux";
 
 const roots: string[] = [];
@@ -37,6 +44,8 @@ function mailbox(): string {
   roots.push(root);
   return join(root, "mailbox.sqlite");
 }
+
+const baseMessage = () => ({ id: "1", to: "claude:a", body: "hi", createdAt: 0 });
 
 const session = (overrides: Partial<Session>): Session => ({
   agent: "claude",
@@ -503,5 +512,143 @@ test("a message held by Claude's account transfer chooser names the chooser and 
     expect(heldBecause(waitingSession)).toBe("Claude is waiting");
   } finally {
     shown.mockRestore();
+  }
+});
+
+test("replyAddress names a bounded peer address for answerable senders, and frame answers remote sessions only", () => {
+  expect(replyAddress("claude:abc", "my host!.lan")).toBe("@myhost.lan:claude:abc");
+  expect(replyAddress("@nebula", "pc")).toBe("@pc:nebula");
+  for (const from of ["terminal", phoneSender("Pixel"), `${spawnSender}:claude:x`, autopilotSender])
+    expect(replyAddress(from, "pc")).toBeUndefined();
+  expect(replyAddress("work/claude:x", "pc")).toBeUndefined();
+  expect(replyAddress("claude:x", "!!")).toBeUndefined();
+  const id = "12345678-1234-1234-1234-123456789012";
+  const long = replyAddress(`claude:${id}`, "a".repeat(80));
+  expect(long?.length).toBe(64);
+  expect(long?.endsWith(`:claude:${id}`)).toBe(true);
+
+  const base = { id: "1", to: "claude:a", body: "hi", createdAt: 0 };
+  expect(frame({ ...base, from: "work/claude:b" }, undefined, "kiln")).toContain(
+    'msg send work/claude:b "<your reply>"',
+  );
+  for (const from of ["work/terminal", "work/@peer", "work/claude:b\ninjected"]) {
+    expect(frame({ ...base, from }, undefined, "kiln")).toBe(`[kiln message from ${from}]\n\nhi`);
+  }
+});
+
+test("collectReplies posts clean mail under stable ids, acks only posted ids, skips hostile mail and failing devices", async () => {
+  const path = mailbox();
+  post("claude:me", "work/claude:you", "request", path);
+  post("claude:me", "bad/claude:z", "request", path);
+  post("claude:second", "bad/claude:z", "request", path);
+  const work: Remote = { name: "work", device: "work", paths: [], remoteRoot: "/", transport: ["false"] };
+  const bad: Remote = { name: "bad", device: "bad", paths: [], remoteRoot: "/", transport: ["false"] };
+  const address = replyAddress("claude:me");
+  if (!address) throw new Error("expected a reply address");
+
+  const mail = [
+    { id: "m1", from: "claude:you", to: address, body: "done", createdAt: 1 },
+    { id: "m2", from: "terminal", to: address, body: "from a shell", createdAt: 2 },
+    { id: "h1", from: "claude:you; touch /tmp/pwn", to: address, body: "evil shell", createdAt: 3 },
+    { id: "h2", from: "claude:you\nrm -rf /", to: address, body: "evil newline", createdAt: 4 },
+    { id: "h3", from: "claude:you$(id)", to: address, body: "evil subst", createdAt: 5 },
+    { id: "bad id;id", from: "claude:you", to: address, body: "evil id", createdAt: 6 },
+    { id: "h4", from: "claude:you", to: "@someone-else", body: "wrong box", createdAt: 7 },
+    { id: "h5", from: "claude:you", to: address, body: "", createdAt: 8 },
+    null,
+  ];
+  const badCalls: string[][] = [];
+  const acks: string[][] = [];
+  const spy = spyOn(remotesModule, "runRemote").mockImplementation(async (remote, args) => {
+    if (remote.name === "bad") {
+      badCalls.push([...args]);
+      throw new Error("bad is asleep");
+    }
+    if (args[1] === "inbox") return JSON.stringify(mail);
+    acks.push([...args]);
+    return "2";
+  });
+  try {
+    await collectReplies([bad, work], ["claude:me", "claude:second"], path);
+    expect(badCalls).toHaveLength(1);
+    expect(acks).toEqual([["msg", "ack", "--as", address, "--", "m1", "m2"]]);
+    expect(posted("away:work:m1", path)).toMatchObject({
+      from: "work/claude:you",
+      to: "claude:me",
+      body: "done",
+    });
+    expect(posted("away:work:m2", path)).toMatchObject({
+      from: "work/terminal",
+      to: "claude:me",
+      body: "from a shell",
+    });
+    const inbox = peekUnread("claude:me", path);
+    expect(inbox.map((item) => item.id)).toEqual(["away:work:m1", "away:work:m2"]);
+    expect(frame({ ...baseMessage(), from: "work/terminal" }, undefined, "kiln")).not.toContain("Reply with");
+
+    // The device answering again before its ack lands never posts a second copy.
+    await collectReplies([work], ["claude:me"], path);
+    expect(peekUnread("claude:me", path)).toHaveLength(2);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("the list asks a device often for a recent sender's answers and seldom for a quiet one's", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = mkdtempSync(join(tmpdir(), "kiln-collect-pace-"));
+  roots.push(Bun.env.XDG_STATE_HOME);
+  const start = Date.now();
+  const clock = spyOn(Date, "now").mockReturnValue(start);
+  const device: Remote = { name: "paced", device: "paced", paths: [], remoteRoot: "/", transport: ["false"] };
+  const loaded = spyOn(settings, "loadSettings").mockReturnValue({ ...settings.defaults, remotes: [device] });
+  const asked: string[] = [];
+  const spy = spyOn(remotesModule, "runRemote").mockImplementation(async (_remote, args) => {
+    asked.push(String(args[3]).split(":").at(-1) ?? "");
+    return "[]";
+  });
+  const askedAt = async (ms: number) => {
+    asked.length = 0;
+    clock.mockReturnValue(start + ms);
+    flushInBackground([]);
+    await Bun.sleep(20);
+    return [...asked];
+  };
+  try {
+    post("@quiet", "paced/claude:you", "request", undefined, start - 2 * 3_600_000);
+    post("@recent", "paced/claude:you", "request", undefined, start);
+    expect(await askedAt(0)).toEqual(["quiet", "recent"]);
+    expect(await askedAt(5_000)).toEqual([]);
+    expect(await askedAt(16_000)).toEqual(["recent"]);
+    expect(await askedAt(301_000)).toEqual(["quiet", "recent"]);
+  } finally {
+    spy.mockRestore();
+    loaded.mockRestore();
+    clock.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+  }
+});
+
+test("collectReplies leaves a message that hits the send limit on the device and unacknowledged", async () => {
+  const path = mailbox();
+  for (let i = 0; i < sendLimit.count; i++) post("work/claude:you", "claude:me", `filler ${i}`, path);
+  post("claude:me", "work/claude:you", "request", path);
+  const work: Remote = { name: "work", device: "work", paths: [], remoteRoot: "/", transport: ["false"] };
+  const address = replyAddress("claude:me");
+  if (!address) throw new Error("expected a reply address");
+  const acks: string[][] = [];
+  const spy = spyOn(remotesModule, "runRemote").mockImplementation(async (_remote, args) => {
+    if (args[1] === "inbox")
+      return JSON.stringify([{ id: "over", from: "claude:you", to: address, body: "one too many", createdAt: 1 }]);
+    acks.push([...args]);
+    return "0";
+  });
+  try {
+    await collectReplies([work], ["claude:me"], path);
+    expect(acks).toEqual([]);
+    expect(posted("away:work:over", path)).toBeUndefined();
+  } finally {
+    spy.mockRestore();
   }
 });
