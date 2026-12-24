@@ -11,6 +11,7 @@ verbatim.
 
 - **Sessions on a computer that cannot be reached show offline.** A remote computer that stops answering keeps its last list, and after five minutes its sessions show `offline` with when it last answered instead of `unknown`. Their statuses return once the computer answers again. The phone, web app and `kiln msg list` show `offline` too, and a stopped session there cannot be resumed while its computer is offline.
 - **A resumed Claude session keeps its account.** Kiln resumes a stopped Claude conversation on the account it last ran on while that account can start a run. When that account is at its limit, signed out, disabled or gone, kiln uses the account with the most headroom, or its own login. A pinned directory keeps its account.
+- **Agents account for you being at a different computer.** The kiln skill now tells an agent on another computer that its `localhost`, files and screen do not reach you, so it gives you an address that opens where you are, or a port forward to run there.
 
 ## [0.47.2] - 2026-12-23
 
