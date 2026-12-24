@@ -10,6 +10,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -65,6 +66,26 @@ class ConnectionTest {
         assertNull(results.poll(3, TimeUnit.SECONDS)?.first)
         assertEquals("/v1/pair", server.takeRequest(3, TimeUnit.SECONDS)?.path)
         assertNull(server.takeRequest(100, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun startSessionSendsComputerOnlyWhenPicked() = withServer { server, connection ->
+        val results = LinkedBlockingQueue<Pair<String?, String>>()
+        val host = Host(server.url("/").toString().removeSuffix("/"), "machine", "t".repeat(43))
+        server.enqueue(MockResponse().setBody("""{"terminal":"claude-1"}"""))
+        connection.startSession(host, Agent.CLAUDE, "/repo", "go", null, "work-box") { t, p ->
+            results.add(t to p)
+        }
+        assertEquals("claude-1", results.poll(3, TimeUnit.SECONDS)?.first)
+        val first = server.takeRequest(3, TimeUnit.SECONDS)!!
+        assertEquals("work-box", JSONObject(first.body.readUtf8()).getString("computer"))
+        server.enqueue(MockResponse().setBody("""{"terminal":"claude-2"}"""))
+        connection.startSession(host, Agent.CLAUDE, "/repo", "go", null, null) { t, p ->
+            results.add(t to p)
+        }
+        assertEquals("claude-2", results.poll(3, TimeUnit.SECONDS)?.first)
+        val second = server.takeRequest(3, TimeUnit.SECONDS)!!
+        assertFalse(JSONObject(second.body.readUtf8()).has("computer"))
     }
 
     @Test

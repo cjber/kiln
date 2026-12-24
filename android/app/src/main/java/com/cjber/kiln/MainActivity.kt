@@ -497,10 +497,10 @@ class MainActivity : ComponentActivity() {
                 startProblem,
                 starting,
                 dismiss = { newSession = false },
-                start = { agent, directory, prompt, account ->
+                start = { agent, directory, prompt, account, computer ->
                     starting = true
                     startProblem = ""
-                    connection.startSession(host, agent, directory, prompt, account) {
+                    connection.startSession(host, agent, directory, prompt, account, computer) {
                         terminal,
                         problem ->
                         runOnUiThread {

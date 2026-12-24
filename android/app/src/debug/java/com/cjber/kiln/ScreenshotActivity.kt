@@ -54,11 +54,12 @@ class ScreenshotActivity : ComponentActivity() {
                                 AccountOption(Agent.CLAUDE, "home", "ok"),
                                 AccountOption(Agent.CLAUDE, "work", "spent"),
                             ),
+                            listOf("laptop", "cloud-dev"),
                         ),
                         problem = "",
                         busy = false,
                         dismiss = {},
-                        start = { _, _, _, _ -> },
+                        start = { _, _, _, _, _ -> },
                     )
                     LaunchedEffect(Unit) { Log.i("KilnScreenshot", READY) }
                 } else if (screen == "pair")

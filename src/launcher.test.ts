@@ -18,6 +18,7 @@ import { resumedCodexThread } from "./native-sessions";
 import * as quota from "./quota";
 import type { Remote } from "./remotes";
 import { restartStopped } from "./saved-sessions";
+import { localComputerName } from "./session-list";
 import type { Session } from "./sessions";
 import { defaults } from "./settings";
 import * as tmux from "./tmux";
@@ -434,6 +435,130 @@ if (command === "start")
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+/** A clean checkout, and remotes whose transport logs each call and answers a start as its name says. */
+async function withPickedComputer(
+  run: (fixture: {
+    root: string;
+    repo: string;
+    checkout: string[];
+    remote: (name: string, extra?: Partial<Remote>) => Remote;
+    calls: () => string[][];
+    pane: ReturnType<typeof spyOn<typeof tmux, "start">>;
+  }) => Promise<void>,
+) {
+  const root = mkdtempSync(join(tmpdir(), "kiln-pick-pc-"));
+  const transport = join(root, "transport.ts");
+  const log = join(root, "calls");
+  const repo = join(root, "repo");
+  const which = spyOn(Bun, "which").mockReturnValue("/usr/bin/pi");
+  const pane = spyOn(tmux, "start").mockReturnValue(true);
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([]);
+  try {
+    mkdirSync(repo);
+    writeFileSync(
+      transport,
+      `import { appendFileSync } from "node:fs";
+const [device, , , ...args] = Bun.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify([device, ...args]) + "\\n");
+if (device === "gone") {
+  console.error("device offline");
+  process.exit(9);
+}
+const branched = args.some((arg) => arg.startsWith("--branch="));
+console.log(JSON.stringify(
+  device === "refusing" || (device === "busy" && branched) ? { refused: "not here" } : { terminal: "pi-" + device },
+));
+`,
+    );
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "pipe" });
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    };
+    git("init", "-q", "-b", "main");
+    git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "one");
+    await run({
+      root,
+      repo,
+      checkout: ["--branch=main", `--at=${git("rev-parse", "HEAD")}`],
+      remote: (name, extra = {}) => ({
+        name,
+        device: name,
+        paths: [],
+        remoteRoot: "",
+        transport: [process.execPath, transport],
+        balance: true,
+        ...extra,
+      }),
+      calls: () => {
+        const lines = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+        rmSync(log, { force: true });
+        return lines.map((line) => JSON.parse(line) as string[]);
+      },
+      pane,
+    });
+  } finally {
+    usage.mockRestore();
+    pane.mockRestore();
+    which.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const picking = (...remotes: Remote[]) => ({ ...defaults, remoteControl: false, zoxide: false, remotes });
+
+test("choosing a computer starts there, and this computer starts here despite remotes", () =>
+  withPickedComputer(async ({ repo, checkout, remote, calls, pane }) => {
+    const remotes = picking(remote("near"), remote("far"));
+    expect(await startFromPhone("pi", repo, "go", remotes, undefined, "far")).toMatchObject({ kind: "attach" });
+    expect(calls()).toEqual([["far", "start", "pi", `--dir=${repo}`, "--json", "--prompt=go", "--phone", ...checkout]]);
+    expect(pane).not.toHaveBeenCalled();
+
+    const mapped = picking(remote("mapped", { paths: [repo], remoteRoot: "/srv/remote" }));
+    expect(await createSession("pi", repo, mapped, localComputerName())).toMatchObject({ kind: "attach" });
+    expect(calls()).toEqual([]);
+    expect(pane).toHaveBeenCalledTimes(1);
+  }));
+
+test("a chosen remote that cannot start is a notice, and nothing starts here", () =>
+  withPickedComputer(async ({ root, repo, checkout, remote, calls, pane }) => {
+    const start = (name: string, cwd = repo) => createSession("pi", cwd, picking(remote(name)), name);
+    expect(await start("gone")).toEqual({ kind: "notice", text: "gone: device offline" });
+    expect(calls()).toHaveLength(1);
+    expect(await start("refusing")).toEqual({ kind: "notice", text: "refusing: not here" });
+    calls();
+    const unmapped = picking(remote("mapped", { paths: [repo], remoteRoot: "/srv/remote", balance: false }));
+    expect(await createSession("pi", root, unmapped, "mapped")).toEqual({
+      kind: "notice",
+      text: `mapped has no copy of ${root}`,
+    });
+    expect(await createSession("pi", repo, unmapped, "nowhere")).toEqual({
+      kind: "notice",
+      text: "unknown computer nowhere",
+    });
+    expect(calls()).toEqual([]);
+    expect(pane).not.toHaveBeenCalled();
+
+    // Its checkout is on other work, so it starts from that rather than not at all.
+    expect(await start("busy")).toMatchObject({ kind: "attach" });
+    expect(calls()).toEqual([
+      ["busy", "start", "pi", `--dir=${repo}`, "--json", ...checkout],
+      ["busy", "start", "pi", `--dir=${repo}`, "--json"],
+    ]);
+  }));
+
+test("a chosen remote uses its mapped directory and the named account, not a pin here", () =>
+  withPickedComputer(async ({ root, repo, remote, calls }) => {
+    const settings = {
+      ...picking(remote("compute", { paths: [root], remoteRoot: "/remote root", balance: false })),
+      pins: [{ dir: root, agent: "pi" as const, account: "default" }],
+    };
+    expect(await startFromPhone("pi", repo, "go", settings, "team", "compute")).toMatchObject({ kind: "attach" });
+    expect(calls()).toEqual([
+      ["compute", "start", "pi", "--dir=/remote root/repo", "--json", "--account=team", "--prompt=go", "--phone"],
+    ]);
+  }));
 
 test("opening a muse exec run resumes its conversation instead of attaching to its output pane", async () => {
   const session: Session = {

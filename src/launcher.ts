@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { accountAgents, defaultAccount, pinFor } from "./accounts";
@@ -11,8 +11,15 @@ import { focus } from "./kitty";
 import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
-import { balancedDirectory, type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
-import { checkoutAt } from "./room";
+import {
+  balancedDirectory,
+  type Remote,
+  remoteCommand,
+  remoteDirectory,
+  remoteDirectoryFor,
+  runRemote,
+} from "./remotes";
+import { checkoutAt, cleanCheckout } from "./room";
 import {
   type AgentChoice,
   autoChain,
@@ -25,7 +32,7 @@ import {
   withProviderFallback,
 } from "./routing";
 import { forget, restoreRow, savedRow } from "./saved-sessions";
-import { sessionTitle } from "./session-list";
+import { localComputerName, sessionTitle } from "./session-list";
 import { type Agent, agentName, listSessions, processStartTicks, type Session } from "./sessions";
 import { loadSettings, type Settings } from "./settings";
 import { closedHook, headlessSpawn, resumeOnAnyAccount } from "./spawn";
@@ -102,10 +109,11 @@ function returnedTerminal(output: string): string {
   return value.terminal;
 }
 
-/** Whether a balanced `kiln start` answered that it started nothing. */
-function startRefused(output: string): boolean {
+/** Why a `kiln start` answered that it started nothing, or undefined when it started a terminal. */
+function startRefused(output: string): string | undefined {
   const value: unknown = JSON.parse(output);
-  return typeof value === "object" && value !== null && "refused" in value;
+  if (typeof value !== "object" || value === null || !("refused" in value)) return undefined;
+  return typeof value.refused === "string" ? value.refused : "not started";
 }
 
 function isDirectory(path: string): boolean {
@@ -473,9 +481,14 @@ async function resumeRoute(
   return routeNew(agent, settings, { cwd, requested: account ?? defaultAccount });
 }
 
-/** Start a new conversation on the account selected for this directory. */
-export async function createSession(agent: AgentChoice, cwd: string, settings: Settings): Promise<Outcome> {
-  return startSession(agent, cwd, settings);
+/** Start a new conversation on the account selected for this directory, or on the computer named. */
+export async function createSession(
+  agent: AgentChoice,
+  cwd: string,
+  settings: Settings,
+  computer?: string,
+): Promise<Outcome> {
+  return startSession(agent, cwd, settings, { computer });
 }
 
 /**
@@ -488,46 +501,91 @@ export async function startFromPhone(
   prompt: string,
   settings: Settings,
   account?: string,
+  computer?: string,
 ): Promise<Outcome> {
-  return startSession(agent, cwd, settings, { prompt, account, phone: true });
+  return startSession(agent, cwd, settings, { prompt, account, phone: true, computer });
+}
+
+type RemoteStart = {
+  remote: Remote;
+  cwd: string;
+  checkout?: { branch: string; head: string };
+  explicit: boolean;
+};
+
+/** Start on a remote computer. Explicit starts never fall back here; a balanced refusal returns undefined to start here. */
+async function startRemote(
+  agent: AgentChoice,
+  target: RemoteStart,
+  { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean },
+): Promise<Outcome | undefined> {
+  const { remote, checkout, explicit } = target;
+  const args = (branch?: { branch: string; head: string }) => [
+    "start",
+    agent,
+    `--dir=${target.cwd}`,
+    "--json",
+    ...(account === undefined ? [] : [`--account=${account}`]),
+    ...(prompt === undefined ? [] : [`--prompt=${prompt}`]),
+    ...(phone ? ["--phone"] : []),
+    ...(branch ? [`--branch=${branch.branch}`, `--at=${branch.head}`] : []),
+  ];
+  try {
+    let output = await runRemote(remote, args(checkout), { timeout: 120_000 });
+    let refused = startRefused(output);
+    // Only the device's own refusal shows that nothing started there; after a lost connection a second start could double it.
+    if (refused !== undefined && checkout) {
+      if (!explicit) return undefined;
+      output = await runRemote(remote, args(), { timeout: 120_000 });
+      refused = startRefused(output);
+    }
+    if (refused !== undefined) return notice(`${remote.name}: ${refused}`);
+    const terminal = returnedTerminal(output);
+    return phone
+      ? { kind: "attach", name: remoteTerminal(remote, terminal) }
+      : attachRemote(remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${target.cwd}`);
+  } catch (error) {
+    return notice(error instanceof Error ? error.message : String(error));
+  }
 }
 
 export async function startSession(
   agent: AgentChoice,
   cwd: string,
   settings: Settings,
-  { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean } = {},
+  { prompt, account, phone, computer }: { prompt?: string; account?: string; phone?: boolean; computer?: string } = {},
   local = false,
 ): Promise<Outcome> {
   try {
-    const routed = local ? undefined : remoteDirectory(settings, cwd);
-    // A pin names an account on this computer, which the device may not have.
-    const pinned = (agent === "auto" ? accountAgents : [agent]).some((choice) => pinFor(settings, choice, cwd));
-    const balanced =
-      local || routed || pinned || account !== undefined ? undefined : await balancedDirectory(settings, cwd);
-    const target = routed ?? balanced;
-    if (target) {
-      const output = await runRemote(
-        target.remote,
-        [
-          "start",
-          agent,
-          `--dir=${target.cwd}`,
-          "--json",
-          ...(account === undefined ? [] : [`--account=${account}`]),
-          ...(prompt === undefined ? [] : [`--prompt=${prompt}`]),
-          ...(phone ? ["--phone"] : []),
-          ...(balanced ? [`--branch=${balanced.checkout.branch}`, `--at=${balanced.checkout.head}`] : []),
-        ],
-        { timeout: 120_000 },
-      );
-      // Only the device's own refusal shows that nothing started there; after a lost connection a second start could double it.
-      if (!balanced || !startRefused(output)) {
-        const terminal = returnedTerminal(output);
-        return phone
-          ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
-          : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
+    let target: RemoteStart | undefined;
+    let here = local;
+    if (computer !== undefined) {
+      if (computer === localComputerName()) here = true;
+      else {
+        const remote = settings.remotes.find((candidate) => candidate.name === computer);
+        if (!remote) return notice(`unknown computer ${computer}`);
+        const mapped = remoteDirectoryFor(remote, cwd);
+        if (mapped !== undefined) target = { remote, cwd: mapped, explicit: true };
+        else if (remote.balance === true) {
+          const path = resolve(cwd);
+          target = { remote, cwd: path, checkout: cleanCheckout(path), explicit: true };
+        } else return notice(`${remote.name} has no copy of ${cwd}`);
       }
+    }
+    if (!target && !here) {
+      const routed = remoteDirectory(settings, cwd);
+      if (routed) target = { remote: routed.remote, cwd: routed.cwd, explicit: false };
+      else {
+        // A pin names an account on this computer, which the device may not have.
+        const pinned = (agent === "auto" ? accountAgents : [agent]).some((choice) => pinFor(settings, choice, cwd));
+        const balanced = pinned || account !== undefined ? undefined : await balancedDirectory(settings, cwd);
+        if (balanced)
+          target = { remote: balanced.remote, cwd: balanced.cwd, checkout: balanced.checkout, explicit: false };
+      }
+    }
+    if (target) {
+      const outcome = await startRemote(agent, target, { prompt, account, phone });
+      if (outcome) return outcome;
     }
     const fallbacks = agent === "auto" ? autoChain : undefined;
     const options = { cwd, requested: account, ...(fallbacks ? { fallbacks } : {}) };

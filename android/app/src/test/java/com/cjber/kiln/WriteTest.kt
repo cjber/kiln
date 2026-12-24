@@ -46,6 +46,17 @@ class WriteTest {
     }
 
     @Test
+    fun startOptionsCarryComputersFromNewerMachinesAndNoneFromOlder() {
+        val older = parseStartOptions("""{"directories":[],"agents":["claude"]}""")
+        assertEquals(emptyList<String>(), older.computers)
+        val newer =
+            parseStartOptions(
+                """{"directories":[],"agents":["claude"],"computers":["laptop","work-box"]}"""
+            )
+        assertEquals(listOf("laptop", "work-box"), newer.computers)
+    }
+
+    @Test
     fun startOptionsListAccountsAndDropWhatTheyCannotName() {
         val options =
             parseStartOptions(

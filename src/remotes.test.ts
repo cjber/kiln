@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { remoteCommand } from "./remotes";
-import { parseSettings } from "./settings";
+import { remoteCommand, startComputers } from "./remotes";
+import { defaults, parseSettings } from "./settings";
 
 const config = `[[remotes]]
 name = "work"
@@ -26,6 +26,17 @@ test("an ssh remote runs kiln over the user's own ssh, with each argument kept w
     "me@work",
     "kiln attach claude:a",
   ]);
+});
+
+test("startComputers lists this computer first then each remote, and nothing without remotes", () => {
+  expect(startComputers(defaults, "here")).toEqual([]);
+  const settings = parseSettings(`${config}
+[[remotes]]
+name = "lab"
+ssh = "me@lab"
+balance = true
+`);
+  expect(startComputers(settings, "here")).toEqual(["here", "work", "lab"]);
 });
 
 test("ssh stands in for device and transport", () => {

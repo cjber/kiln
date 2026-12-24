@@ -32,7 +32,7 @@ import { moves, parsePrompt } from "./prompt";
 import { type PullRequest, pullRequests, stageOf } from "./pull-requests";
 import { failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
-import { remoteDirectory } from "./remotes";
+import { remoteDirectory, startComputers } from "./remotes";
 import type { AgentChoice } from "./routing";
 import { reparent } from "./saved-sessions";
 import { serveFile } from "./session-files";
@@ -365,8 +365,17 @@ export function startServer({
     const account = body.account;
     if (account !== undefined && (typeof account !== "string" || !account || account.length > 64))
       throw new Refusal(400, "Invalid account");
+    const computers = startComputers(current);
+    const computer = body.computer;
+    if (computer !== undefined && (typeof computer !== "string" || !computers.includes(computer)))
+      throw new Refusal(400, "Pick a computer from the list");
+    // A pin and its account names are on this computer; an explicit remote takes its own accounts.
+    const certainlyRemote =
+      computer === undefined
+        ? remoteDirectory(current, body.directory) !== undefined
+        : computer !== localComputerName();
     // Refused before the start is counted, with the reason the sheet shows for that account.
-    if (account !== undefined && !remoteDirectory(current, body.directory)) {
+    if (account !== undefined && !certainlyRemote) {
       const found = (await offeredAccounts(current)).find((row) => row.agent === agent && row.name === account);
       if (found?.state !== "ok")
         throw new Refusal(
@@ -379,7 +388,7 @@ export function startServer({
     } catch (error) {
       throw new Refusal(429, error instanceof Error ? error.message : "Too many sessions started");
     }
-    const outcome = await start(agent, body.directory, prompt, current, account);
+    const outcome = await start(agent, body.directory, prompt, current, account, computer);
     if (outcome.kind !== "attach") throw new Refusal(500, outcome.kind === "notice" ? outcome.text : "Not started");
     void refresh();
     return { terminal: outcome.name };
@@ -658,6 +667,7 @@ export function startServer({
             directories: offered(),
             agents: offeredAgents(current),
             accounts: await offeredAccounts(current),
+            computers: startComputers(current),
           });
         }
         if (request.method === "POST" && path === "/v1/sessions") return response(await startSession(device, request));

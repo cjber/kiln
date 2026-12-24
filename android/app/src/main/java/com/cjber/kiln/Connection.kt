@@ -136,6 +136,8 @@ class Connection(
         prompt: String,
         /** One of the machine's accounts for `agent`, or null to let the machine choose. */
         account: String?,
+        /** One of the machine's computers, or null to let the machine choose. */
+        computer: String? = null,
         done: (String?, String) -> Unit,
     ) =
         call(
@@ -146,7 +148,8 @@ class Connection(
                 .put("agent", agent.id)
                 .put("directory", directory)
                 .put("prompt", prompt)
-                .putOpt("account", account),
+                .putOpt("account", account)
+                .putOpt("computer", computer),
         ) { body, problem ->
             val terminal = body?.let { runCatching { parseStarted(it) }.getOrNull() }
             done(terminal, if (body != null && terminal == null) "Invalid response" else problem)
