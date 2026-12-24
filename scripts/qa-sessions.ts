@@ -1,4 +1,5 @@
 /** Seeded sessions for exploratory QA of the list (`qa-drive.ts`) and the phone app (`qa-phone.ts`). */
+import type { Remote } from "../src/remotes";
 import type { Session } from "../src/sessions";
 
 const now = Date.now();
@@ -138,6 +139,16 @@ export const many: Session[] = Array.from({ length: 60 }, (_, index) => ({
   startedAt: now - index * 37 * minute,
   lastActiveAt: now - index * 11 * minute,
   place: { kind: "kiln", name: `many-${index}` },
+}));
+
+/** The computers a new session can be offered; a start on one is refused, since neither is real. */
+export const remotes: Remote[] = ["cloud-dev", "studio"].map((name) => ({
+  name,
+  device: name,
+  paths: [],
+  remoteRoot: "",
+  transport: ["false"],
+  balance: true,
 }));
 
 export const seeds: Record<string, Session[]> = { empty: [], short, many };

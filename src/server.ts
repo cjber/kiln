@@ -33,7 +33,7 @@ import { moves, parsePrompt } from "./prompt";
 import { type PullRequest, pullRequests, stageOf } from "./pull-requests";
 import { failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
-import { remoteDirectory } from "./remotes";
+import { remoteDirectory, startComputers } from "./remotes";
 import type { AgentChoice } from "./routing";
 import { reparent } from "./saved-sessions";
 import { serveFile } from "./session-files";
@@ -371,8 +371,17 @@ export function startServer({
     const account = body.account;
     if (account !== undefined && (typeof account !== "string" || !account || account.length > 64))
       throw new Refusal(400, "Invalid account");
+    const computers = startComputers(current);
+    const computer = body.computer;
+    if (computer !== undefined && (typeof computer !== "string" || !computers.includes(computer)))
+      throw new Refusal(400, "Pick a computer from the list");
+    // A pin and its account names are on this computer; an explicit remote takes its own accounts.
+    const certainlyRemote =
+      computer === undefined
+        ? remoteDirectory(current, body.directory) !== undefined
+        : computer !== localComputerName();
     // Refused before the start is counted, with the reason the sheet shows for that account.
-    if (account !== undefined && !remoteDirectory(current, body.directory)) {
+    if (account !== undefined && !certainlyRemote) {
       const found = (await offeredAccounts(current)).find((row) => row.agent === agent && row.name === account);
       if (found?.state !== "ok")
         throw new Refusal(
@@ -385,7 +394,7 @@ export function startServer({
     } catch (error) {
       throw new Refusal(429, error instanceof Error ? error.message : "Too many sessions started");
     }
-    const outcome = await start(agent, body.directory, prompt, current, account);
+    const outcome = await start(agent, body.directory, prompt, current, account, computer);
     if (outcome.kind !== "attach") throw new Refusal(500, outcome.kind === "notice" ? outcome.text : "Not started");
     void refresh();
     return { terminal: outcome.name };
@@ -664,17 +673,24 @@ export function startServer({
             directories: offered(),
             agents: offeredAgents(current),
             accounts: await offeredAccounts(current),
+            computers: startComputers(current),
           });
         }
-        if (request.method === "POST" && path === "/v1/sessions") return response(await startSession(device, request));
+        // A start or resume can take minutes, and Bun closes a connection that is quiet for ten seconds.
+        if (request.method === "POST" && path === "/v1/sessions") {
+          server.timeout(request, 0);
+          return response(await startSession(device, request));
+        }
         const messages = path.match(/^\/v1\/sessions\/([^/]+)\/messages$/)?.[1];
         if (request.method === "POST" && messages)
           return response(await sendMessage(device, decodeURIComponent(messages), request));
         const action = path.match(/^\/v1\/sessions\/([^/]+)\/(view|interrupt|prompt|files|file|resume|edits)$/);
         if (action?.[1] && action[2] === "edits" && request.method === "GET")
           return response(sessionEdits(decodeURIComponent(action[1])));
-        if (action?.[1] && action[2] === "resume" && request.method === "POST")
+        if (action?.[1] && action[2] === "resume" && request.method === "POST") {
+          server.timeout(request, 0);
           return response(await resumeSession(decodeURIComponent(action[1])));
+        }
         if (action?.[1] && action[2] === "view" && request.method === "GET")
           return response(
             await viewSession(decodeURIComponent(action[1]), new URL(request.url).searchParams.get("cursor")),

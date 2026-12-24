@@ -302,7 +302,12 @@ async function shoot(
           loadSkills: () => demoSkills,
         })
       : createApp({
-          initialSettings: defaults,
+          initialSettings: {
+            ...defaults,
+            remotes: [
+              { name: "cloud-dev", device: "dev", paths: [], remoteRoot: "", transport: ["false"], balance: true },
+            ],
+          },
           onQuit: () => {},
           loadQuota: async () => demoQuota,
           loadSessions: async () =>
@@ -491,7 +496,7 @@ try {
   await shoot("nebula", ["j"], ["#releases", "work-pc", "Builder · Waiting for approval"], "kiln 10 tasks");
   await shoot("unavailable", [], ["status unavailable from provider"]);
   await shoot("archive", ["j", "x"], ["archive Codex in ~/code/atlas? y to confirm"]);
-  await shoot("new", ["n", "l", "l"], ["[Codex]", "h/l or j/k pick agent"]);
+  await shoot("new", ["n", "l", "l", "tab", "tab"], ["[Codex]", "on ‹cloud-dev›"]);
   await shoot("skills", ["p"], ["kiln skills · project"], "kiln skills");
   await shootEdits("edits", [], ["f follow newest edit"]);
   await shootEdits("edits-file", ["enter"], ["]/[ next change"]);

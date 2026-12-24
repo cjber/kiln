@@ -206,6 +206,12 @@ class ProtocolTest {
     }
 
     @Test
+    fun startOptionsTreatMissingComputersAsEmpty() {
+        val options = parseStartOptions("""{"directories":[],"agents":["auto"]}""")
+        assertEquals(emptyList<String>(), options.computers)
+    }
+
+    @Test
     fun rowsNameTheirComputerWhenTheServerSendsIt() {
         fun row(extra: String) =
             parseSnapshot(

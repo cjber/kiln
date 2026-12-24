@@ -10,6 +10,7 @@ import { isNebulaRun } from "./nebula-runs";
 import { nativeNotifications } from "./notifications";
 import { type PullRequest, pullRequests, type Stage, stageOf } from "./pull-requests";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
+import { startComputers } from "./remotes";
 import type { AgentChoice } from "./routing";
 import { type DetailPart, newestFirst, sessionDetail } from "./session-detail";
 import {
@@ -197,6 +198,7 @@ export function createApp({
   let mode: Mode = "normal";
   let filter = "";
   let agentIndex = 0;
+  let computerIndex = 0;
   let order = initialSettings.sort;
   let expanded: ReadonlySet<string> = new Set();
   let now = Date.now();
@@ -413,13 +415,13 @@ export function createApp({
   }
 
   /** A new session starts where the user already is: the directory kiln runs in first, then the highlighted session's. */
-  async function create(agent: AgentChoice, onTopOf?: Session) {
+  async function create(agent: AgentChoice, onTopOf?: Session, computer?: string) {
     if (!Bun.which("fzf")) return setNotice("choosing a directory needs fzf on PATH");
     const here = [process.cwd(), localDirectory(onTopOf)];
     const cwd = await withTerminal(() =>
       pickDirectory(suggestedDirectories(here, settings.zoxide ? rankedDirectories() : [])),
     );
-    if (cwd) await follow(await createSession(agent, cwd, settings));
+    if (cwd) await follow(await createSession(agent, cwd, settings, computer));
   }
 
   /** Settings are a file: open it in $EDITOR, then re-read it, keeping the old ones if the edit does not parse. */
@@ -506,13 +508,20 @@ export function createApp({
       }
       case "agent":
         if (name === "escape") mode = "normal";
-        else if (name === "j" || name === "down" || name === "l") agentIndex = (agentIndex + 1) % choices.length;
+        else if (name === "tab" && !key.ctrl && !key.alt) {
+          const count = startComputers(settings).length;
+          if (count) {
+            const total = count + 1;
+            computerIndex = (computerIndex + (key.shift ? total - 1 : 1)) % total;
+          }
+        } else if (name === "j" || name === "down" || name === "l") agentIndex = (agentIndex + 1) % choices.length;
         else if (name === "k" || name === "up" || name === "h")
           agentIndex = (agentIndex + choices.length - 1) % choices.length;
         else if (name === "enter") {
           mode = "normal";
           const agent = choices[agentIndex];
-          if (agent) runAction(create(agent, current));
+          const computer = computerIndex > 0 ? startComputers(settings)[computerIndex - 1] : undefined;
+          if (agent) runAction(create(agent, current, computer));
         }
         return true;
       case "confirm": {
@@ -610,6 +619,7 @@ export function createApp({
         if (!choices.length) setNotice("every agent is hidden in settings; press s to add one");
         else {
           agentIndex = 0;
+          computerIndex = 0;
           mode = "agent";
         }
         break;
@@ -815,7 +825,10 @@ export function createApp({
     if (mode === "agent") {
       const choices = startChoices(settings);
       const names = choices.map((agent) => (agent === "auto" ? "Auto" : agentName(agent)));
-      const compact = names.reduce((total, name) => total + displayWidth(name) + 3, 4) > width - 2;
+      const computers = startComputers(settings);
+      const computer = computers.length ? `on ‹${computers[computerIndex - 1] ?? "any computer"}›` : "";
+      const compact =
+        names.reduce((total, name) => total + displayWidth(name) + 3, 4) + displayWidth(computer) > width - 2;
       if (!compact || 10 + displayWidth(names[agentIndex] ?? "") <= width - 2) write("new ", color.fgDim);
       if (compact) write("‹ ", color.comment);
       for (const [index, agent] of choices.entries()) {
@@ -830,6 +843,8 @@ export function createApp({
         );
       }
       if (compact) write("›", color.comment);
+      // Always drawn, cut when it must be, so Tab never picks a computer the row does not name.
+      if (computer) write(fit(`${compact ? " " : ""}${computer}`, area.x + area.columns - x, "end"), color.fgDim);
       nextLine();
     }
     for (const line of footer) {
@@ -852,7 +867,14 @@ export function createApp({
         ? hints(mode, pendingSession, width - 2, filter)
         : notice
           ? fit(notice, width - 2, "end")
-          : hints(mode, current, width - 2, filter, current && expanded.has(sessionIdentity(current))),
+          : hints(
+              mode,
+              current,
+              width - 2,
+              filter,
+              current && expanded.has(sessionIdentity(current)),
+              startComputers(settings).length > 0,
+            ),
       notice ? color.peach : color.comment,
     );
   }
@@ -931,7 +953,14 @@ function headerLine(
   return { summary, waiting: waitingText, query };
 }
 
-function hints(mode: Mode, current: Session | undefined, width: number, filter: string, expanded = false): string {
+function hints(
+  mode: Mode,
+  current: Session | undefined,
+  width: number,
+  filter: string,
+  expanded = false,
+  hasComputerChoice = false,
+): string {
   const action = current ? sessionAction(current) : undefined;
   switch (mode) {
     case "normal": {
@@ -973,15 +1002,25 @@ function hints(mode: Mode, current: Session | undefined, width: number, filter: 
       );
     case "agent":
       return firstFit(
-        [
-          "h/l or j/k pick agent · enter to pick a directory in fzf · esc cancel",
-          "h/l pick · enter pick directory · esc cancel",
-          "h/l pick · enter dir · esc cancel",
-          "h/l pick · enter dir · esc",
-          "h/l · enter dir · esc",
-          "h/l pick enter esc",
-          "h/l enter esc",
-        ],
+        hasComputerChoice
+          ? [
+              "h/l or j/k pick agent · tab pc · enter to pick a directory in fzf · esc cancel",
+              "h/l pick · tab pc · enter pick directory · esc cancel",
+              "h/l pick · tab pc · enter dir · esc cancel",
+              "h/l pick · tab pc · enter dir · esc",
+              "h/l · tab pc · enter dir · esc",
+              "h/l tab pc enter esc",
+              "tab pc",
+            ]
+          : [
+              "h/l or j/k pick agent · enter to pick a directory in fzf · esc cancel",
+              "h/l pick · enter pick directory · esc cancel",
+              "h/l pick · enter dir · esc cancel",
+              "h/l pick · enter dir · esc",
+              "h/l · enter dir · esc",
+              "h/l pick enter esc",
+              "h/l enter esc",
+            ],
         width,
       );
     case "confirm": {

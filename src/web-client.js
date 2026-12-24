@@ -511,9 +511,21 @@ byId("new").addEventListener("click", async () => {
   byId("start-directory").replaceChildren(
     ...offer.directories.map((directory) => el("option", { value: directory }, directory)),
   );
+  const computers = offer.computers ?? [];
+  byId("start-computer").replaceChildren(
+    el("option", { value: "" }, "Any computer"),
+    ...computers.map((computer) => el("option", { value: computer }, computer)),
+  );
+  byId("start-computer").parentElement.hidden = computers.length < 2;
   fillAccounts();
   byId("start-dialog").showModal();
 });
+
+/** Accounts are this computer's, so another computer hides them and starts with its own. */
+function otherComputer() {
+  const computer = byId("start-computer").value;
+  return Boolean(computer) && computer !== (offer?.computers ?? [])[0];
+}
 
 function fillAccounts() {
   const agent = byId("start-agent").value;
@@ -528,10 +540,14 @@ function fillAccounts() {
       ),
     ),
   );
-  byId("start-account").parentElement.hidden = !accounts.length;
+  byId("start-account").parentElement.hidden = otherComputer() || !accounts.length;
 }
 
 byId("start-agent").addEventListener("input", fillAccounts);
+byId("start-computer").addEventListener("input", () => {
+  byId("start-account").value = "";
+  fillAccounts();
+});
 byId("start-cancel").addEventListener("click", () => byId("start-dialog").close());
 
 byId("start-form").addEventListener("submit", async (event) => {
@@ -544,7 +560,8 @@ byId("start-form").addEventListener("submit", async (event) => {
         agent: byId("start-agent").value,
         directory: byId("start-directory").value,
         prompt: byId("start-prompt").value,
-        account: byId("start-account").value || undefined,
+        computer: byId("start-computer").value || undefined,
+        account: otherComputer() ? undefined : byId("start-account").value || undefined,
       },
     });
     state.starting = result.terminal;

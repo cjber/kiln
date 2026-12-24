@@ -13,7 +13,7 @@ import type { Outcome } from "../src/messages";
 import { Pairing } from "../src/pairing";
 import { agentName, type Session, sessionDirectory, sessionIdentity } from "../src/sessions";
 import { defaults } from "../src/settings";
-import { seededTranscript, seeds } from "./qa-sessions";
+import { remotes, seededTranscript, seeds } from "./qa-sessions";
 
 const write = Bun.argv.includes("--write");
 const seed = Bun.argv.slice(2).find((arg) => arg !== "--write") ?? "short";
@@ -169,7 +169,7 @@ try {
     pairing,
     discover: async () => ({ sessions: sessions(), problem: "", stale: false }),
     tls: { cert: Bun.file(file("leaf.pem")), key: Bun.file(file("leaf.key")) },
-    settings: () => ({ ...defaults, zoxide: false, phoneWrite: write }),
+    settings: () => ({ ...defaults, zoxide: false, phoneWrite: write, remotes }),
     offer: (listed) => [...new Set(listed.map(sessionDirectory))],
     start: async (choice, cwd, prompt) => {
       const agent = choice === "auto" ? "claude" : choice;

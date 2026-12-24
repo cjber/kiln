@@ -513,3 +513,64 @@ test("the pc column shows only where the title keeps its room", async () => {
   expect(columnHeader(wide).trim().split(/\s+/)).toContain("pc");
   expect(wide).toContain("long-remote-comput");
 });
+
+test("the new-session picker cycles computers with Tab and Shift+Tab and resets for each n", async () => {
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false, remotes: [remoteRoute] },
+      onQuit: () => {},
+      loadSessions: async () => [],
+      loadQuota: async () => [],
+    },
+    { width: 110, height: 12 },
+  );
+  try {
+    await waitForFrame(setup, (frame) => frame.includes("n new"));
+    expect(screen(setup)).not.toContain("tab pc");
+    setup.press("n");
+    await waitForFrame(setup, (frame) => frame.includes("on ‹any computer›"));
+    expect(screen(setup)).toContain("tab pc");
+    setup.press("tab");
+    await waitForFrame(setup, (frame) => frame.includes(`on ‹${localComputerName()}›`));
+    setup.press("tab");
+    await waitForFrame(setup, (frame) => frame.includes("on ‹work-box›"));
+    setup.press("tab");
+    await waitForFrame(setup, (frame) => frame.includes("on ‹any computer›"));
+    setup.press("shift+tab");
+    await waitForFrame(setup, (frame) => frame.includes("on ‹work-box›"));
+    setup.press("escape");
+    setup.press("n");
+    await waitForFrame(setup, (frame) => frame.includes("on ‹any computer›"));
+  } finally {
+    setup.stop();
+  }
+});
+
+test("the new-session picker names the computer Tab picks at any width, and offers none without remotes", async () => {
+  const single = await frameAfter([], { width: 110, height: 12 }, ["n"], "new");
+  expect(single).not.toContain("tab pc");
+  expect(single).not.toContain("on ‹");
+  for (const [width, label] of [
+    [70, "on ‹work-box›"],
+    [28, "on ‹wor"],
+  ] as const) {
+    const setup = render(
+      {
+        initialSettings: { ...defaults, cloud: false, remotes: [remoteRoute] },
+        onQuit: () => {},
+        loadSessions: async () => [],
+        loadQuota: async () => [],
+      },
+      { width, height: 12 },
+    );
+    try {
+      await waitForFrame(setup, (frame) => frame.includes("n new"));
+      setup.press("n");
+      await waitForFrame(setup, (frame) => frame.includes("[Auto]"));
+      setup.press("shift+tab");
+      await waitForFrame(setup, (frame) => frame.includes(label));
+    } finally {
+      setup.stop();
+    }
+  }
+});

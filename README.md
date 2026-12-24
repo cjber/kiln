@@ -213,7 +213,7 @@ Peer access trusts the local operating-system user: any program running as that 
 | --- | --- |
 | `j` `k`, arrows | Select a session |
 | `Enter` | Open a session or cloud task |
-| `n` | Choose an agent, then a directory through fzf |
+| `n` | Choose an agent, then a directory through fzf; Tab chooses the computer when remotes are configured |
 | `/` | Filter titles, computers, directories, agent names and status |
 | `Space` `Tab` `←` `→` | Expand or collapse children |
 | `e` | Review what the session edited |
@@ -356,6 +356,12 @@ git checkout, has uncommitted changes or has a pin for the agent, a start with a
 the phone, a resumed conversation and a `kiln msg spawn`. Claude asks whether to trust a folder the first
 time it runs there on each computer.
 
+To choose the computer yourself, press Tab after `n`: the picker cycles any computer, this computer and
+each remote. The web and Android forms have the same choice. Any computer follows the rules above. This
+computer starts the session here. A remote starts it there or not at all, in its mapped directory or, with
+`balance = true`, at the same path. It uses its own accounts and ignores pins made here, and when its
+checkout cannot be brought to your commit the session starts from the checkout as it is.
+
 The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
 rows use names such as `work/claude:abc123` for `kiln attach`,
 `kiln close`, `kiln resume`, and `kiln msg send`, `view` and `interrupt`. `kiln msg list` includes them, with the computer in its own text column when remotes are configured or listed and in `computer` in `--json`.
@@ -413,7 +419,7 @@ The progress tab groups the sessions on your computer by how far their branch ha
 
 On the phone, finished Claude background jobs show as Completed or Stopped and leave the list after a day. The phone's list opens in the order `sort` sets and orders sessions as the terminal list does.
 
-A paired phone only watches by default. To let it start sessions and send prompts, set `write = true` under `[phone]` in `config.toml`; a phone that can do this can run code on your computer. The app then shows a New session button: choose `auto` or an agent, a directory from the ones kiln already knows (the directories of listed sessions, then zoxide's list) and a first prompt of up to 16 KB. The session starts in kiln's tmux with the provider's remote control on, and it opens in the app as a live conversation. A running session's details also have a Send box, which delivers a prompt the way `kiln msg send` does and shows "Delivered" or why it waits. When the agent has more than one account, the sheet also offers them, each marked when it is at its limit, signed out or turned off; "Any account" lets kiln choose as it does for a session started on the computer. A session's details name its account. A phone can start 20 sessions in ten minutes, and `kiln devices` lists each phone's latest starts.
+A paired phone only watches by default. To let it start sessions and send prompts, set `write = true` under `[phone]` in `config.toml`; a phone that can do this can run code on your computer. The app then shows a New session button: choose `auto` or an agent, a directory from the ones kiln already knows (the directories of listed sessions, then zoxide's list) and a first prompt of up to 16 KB. With remotes configured, it also offers `Any computer`, this computer and each remote; choosing another computer uses its own accounts and hides this computer's. The session starts in kiln's tmux with the provider's remote control on, and it opens in the app as a live conversation. A running session's details also have a Send box, which delivers a prompt the way `kiln msg send` does and shows "Delivered" or why it waits. When the agent has more than one account, the sheet also offers them, each marked when it is at its limit, signed out or turned off; "Any account" lets kiln choose as it does for a session started on the computer. A session's details name its account. A phone can start 20 sessions in ten minutes, and `kiln devices` lists each phone's latest starts.
 
 Pairing invitations expire after five minutes and work once. The phone stores its bearer token privately. The server binds to localhost, refuses browser requests from any page but its own web client and checks pairing for each request and streamed update. Keep the tunnel origin HTTPS. Revocation disconnects the phone without affecting agent sessions.
 

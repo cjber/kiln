@@ -144,6 +144,8 @@ data class StartOptions(
     val agents: List<Agent>,
     /** The accounts of agents that have more than one; machines before accounts send none. */
     val accounts: List<AccountOption> = emptyList(),
+    /** The computers a session can start on, this computer first; older machines send none. */
+    val computers: List<String> = emptyList(),
 )
 
 /**
@@ -172,6 +174,11 @@ fun parseStartOptions(source: String): StartOptions {
                 val name = item.optString("name")
                 if (agent == null || name.isEmpty()) null
                 else AccountOption(agent, name, item.optString("state"))
+            }
+        },
+        json.optJSONArray("computers").let { list ->
+            (0 until minOf(list?.length() ?: 0, 100)).mapNotNull { index ->
+                list?.optString(index)?.takeIf { it.isNotEmpty() }
             }
         },
     )
