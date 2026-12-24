@@ -69,6 +69,30 @@ class SessionViewTest {
     }
 
     @Test
+    fun failedMessagesShowTheirTaggedTextAndLeaveOnTheNextPage() {
+        val first =
+            parseView(
+                """{$abilities,"reset":true,"cursor":"1:10","items":[],"queued":[
+                {"id":"m1","from":"phone:test","text":"first\n\n(Not confirmed: link lost)","failed":true,
+                 "tagged":"first\n\n(link lost)","at":1234},
+                {"id":"m2","from":"phone:test","text":"wait for me","at":1235}],
+                "waiting":"Claude is working"}"""
+            )
+        assertEquals(listOf("first\n\n(link lost)", "wait for me"), first.lines.map { it.text })
+        assertEquals(listOf(true, false), first.lines.map { it.failed })
+        assertEquals(listOf(false, true), first.lines.map { it.queued })
+        assertEquals("Claude is working", first.waiting)
+
+        val next =
+            parseView(
+                """{$abilities,"reset":false,"cursor":"1:20","items":[],"queued":[]}""",
+                first.lines,
+            )
+        assertEquals(emptyList<Line>(), next.lines)
+        assertNull(next.waiting)
+    }
+
+    @Test
     fun inboxReasonDoesNotRefuseTheReplyBox() {
         val page =
             parseView(

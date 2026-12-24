@@ -1102,7 +1102,7 @@ function remoteMessageFixture(deliver: NonNullable<Parameters<typeof startServer
       fetch(`${base}/messages`, { method: "POST", headers, body: JSON.stringify({ id, text }) }),
     view: async () =>
       (await (await fetch(`${base}/view`, { headers })).json()) as {
-        queued: { id: string; from: string; text: string; at: number }[];
+        queued: { id: string; from: string; text: string; at: number; failed?: boolean; tagged?: string }[];
         waiting: string | null;
       },
     ready: async () => {
@@ -1219,6 +1219,8 @@ test("a delivery that fails after the answer shows in the view until the next se
         id: expect.any(String),
         from: "phone:Pixel",
         text: "first\n\n(Not confirmed: ssh: connection to work-box lost)",
+        failed: true,
+        tagged: "first\n\n(ssh: connection to work-box lost)",
         at: expect.any(Number),
       },
     ]);
