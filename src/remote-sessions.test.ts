@@ -104,6 +104,7 @@ process.stdout.write(await Bun.file(new URL(device + ".json", import.meta.url)).
       activity: "idle",
       pid: 123,
       aliases: ["codex:123:1"],
+      nebulaRun: "rpc_1",
     };
     const child = { ...parent, name: "codex:child", id: "child", parent: parent.name, activity: "working" };
     const first = join(fixture, "first.json");
@@ -129,6 +130,7 @@ process.stdout.write(await Bun.file(new URL(device + ".json", import.meta.url)).
       [undefined, undefined],
     ]);
     expect(sessionTitle(parentRow)).toBe("Read logs");
+    expect(parentRow.nebulaRun).toBe("rpc_1");
     expect(sessionComputer(parentRow)).toBe("first");
     const groups = sessionRows(rows, "project", "", new Set()).filter((row) => row.kind === "header");
     expect(groups).toHaveLength(2);

@@ -2,21 +2,34 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Routing } from "./accounts";
 import { claudeCloudSnapshot } from "./claude-cloud";
+import { nebulaRunsSnapshot, withoutListedRuns } from "./nebula-runs";
 import type { Question } from "./opencode";
 import { type RemoteSession, remoteSources } from "./remote-sessions";
 import type { Remote } from "./remotes";
 import type { Limited } from "./transcript";
 
-export type Agent = "claude" | "codex" | "opencode" | "pi" | "muse" | "agy";
+/** `nebula` is Nebula's own engine, or a harness kiln has no name for. Kiln lists it and never starts it. */
+export type Agent = "claude" | "codex" | "opencode" | "pi" | "muse" | "agy" | "nebula";
 
+/** The agents kiln starts and discovers itself. */
 export const agents: readonly Agent[] = ["claude", "codex", "opencode", "pi", "muse", "agy"];
 
 /** Whether a name is a session's full kiln id, `agent:id`, which needs no discovery to address. */
 export const isFullName = (name: string) => agents.some((agent) => name.startsWith(`${agent}:`));
 
+const agentNames: Record<Agent, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+  muse: "Muse",
+  agy: "Agy",
+  nebula: "Nebula",
+};
+
 /** The name shown to people; ids stay lowercase for matching, filtering and sorting. */
 export function agentName(agent: Agent): string {
-  return { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", muse: "Muse", agy: "Agy" }[agent];
+  return agentNames[agent];
 }
 
 /** What a session is doing, as far as anyone can tell: `waiting` means it stopped to ask you something. */
@@ -36,7 +49,19 @@ export type Place =
   /** A terminal session a restart stopped; opening it resumes the conversation in a new kiln session. */
   | { kind: "saved" }
   | { kind: "remote" }
-  | { kind: "cloud"; id: string; title: string; url?: string };
+  /** A read-only row from a provider's API, which opens in the browser. `nebula` is set on a Nebula run. */
+  | { kind: "cloud"; id: string; title: string; url?: string; nebula?: NebulaRun };
+
+/** A Nebula run can be on any computer, so unlike a cloud task it says which, and what it is doing. */
+export type NebulaRun = {
+  /** The id the daemon gives a run on a device; a cloud run has none. */
+  deviceRunId?: string;
+  computer: string;
+  /** Its Channel, or its workspace outside one, which the list groups by. */
+  group: string;
+  /** Its Nebula agent and that agent's current step. */
+  doing: string;
+};
 
 export type Session = {
   /** Provider identity and display name, when reported. */
@@ -86,6 +111,8 @@ export type Session = {
   account?: string;
   /** The usage-limit refusal a Claude conversation stopped on, while nothing has been said to it since. */
   limited?: Limited;
+  /** The Nebula run this session carries out, when Nebula started it; a session it starts in turn has none. */
+  nebulaRun?: string;
   /** The branch checked out in the session's directory, or a short commit when HEAD is detached. */
   branch?: string;
   place: Place;
@@ -346,21 +373,27 @@ export function discovery(remoteRefreshMs = 5_000, remoteFirstMs = 1_000) {
     remotes = [],
     cloud = false,
     claudeCloud = false,
+    nebula = false,
     kitty = true,
     accounts = [],
     defaultsOff,
   }: {
     cloud?: boolean;
     claudeCloud?: boolean;
+    nebula?: boolean;
     kitty?: boolean;
     remotes?: readonly Remote[];
   } & Partial<Routing> = {}): Promise<Discovered> => {
     const [seen, devices] = await Promise.all([observed(kitty), remote(remotes)]);
-    const clouds = cloud && claudeCloud ? [claudeCloudSnapshot({ accounts, defaultsOff })] : [];
-    const merged = [...seen.sessions, ...[...clouds, ...devices].flatMap((snapshot) => snapshot.sessions)]
-      // Without the kitty lookup a kitty window reads as elsewhere, so only a full lookup can tell.
-      .filter((session) => !kitty || openable(session))
-      .sort((left, right) => left.cwd.localeCompare(right.cwd) || left.startedAt - right.startedAt);
+    const clouds = [
+      ...(cloud && claudeCloud ? [claudeCloudSnapshot({ accounts, defaultsOff })] : []),
+      ...(cloud && nebula ? [nebulaRunsSnapshot()] : []),
+    ];
+    const merged = withoutListedRuns(
+      [...seen.sessions, ...[...clouds, ...devices].flatMap((snapshot) => snapshot.sessions)]
+        // Without the kitty lookup a kitty window reads as elsewhere, so only a full lookup can tell.
+        .filter((session) => !kitty || openable(session)),
+    ).sort((left, right) => left.cwd.localeCompare(right.cwd) || left.startedAt - right.startedAt);
     return {
       sessions: withSubagentActivity(
         nestSessions([...new Map(merged.map((session) => [sessionIdentity(session), session])).values()]),

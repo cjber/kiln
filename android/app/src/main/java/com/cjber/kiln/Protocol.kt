@@ -13,6 +13,8 @@ enum class Agent(val id: String) {
     PI("pi"),
     MUSE("muse"),
     AGY("agy"),
+    /** Nebula's own engine, or a harness kiln has no name for. */
+    NEBULA("nebula"),
 }
 
 /** OTHER is a place kind this version does not know; it renders as a native terminal. */
@@ -78,6 +80,9 @@ enum class ConnectionState {
     REVOKED,
 }
 
+/** A Nebula run's Channel or workspace, and its Nebula agent with that agent's current step. */
+data class NebulaRun(val group: String, val doing: String)
+
 data class Row(
     val id: String,
     val agent: Agent,
@@ -111,6 +116,8 @@ data class Row(
     val computer: String? = null,
     /** When an offline computer last answered; absent while it answers or on older machines. */
     val offlineSince: Long? = null,
+    /** Set on a Nebula run. */
+    val nebula: NebulaRun? = null,
 ) {
     /** Every pull request the session's branch has or it opened, most urgent first. */
     val pulls: List<PullInfo>
@@ -262,6 +269,14 @@ private fun opencodeLink(value: String, origin: String?): String? {
     return origin.trimEnd('/') + value
 }
 
+/** A Nebula run opens its thread in the Nebula app, whichever agent runs it. */
+fun nebulaLink(value: String): String? {
+    val uri = runCatching { URI(value) }.getOrNull() ?: return null
+    return value.takeIf {
+        uri.scheme == "https" && uri.rawAuthority == "app.nebula.gg" && uri.rawFragment == null
+    }
+}
+
 /** `origin` is the paired kiln server, the only host an OpenCode link may point at. */
 fun safeLink(agent: Agent, value: String, origin: String? = null): String? {
     if (agent == Agent.OPENCODE) return opencodeLink(value, origin)
@@ -304,7 +319,8 @@ fun safeLink(agent: Agent, value: String, origin: String? = null): String? {
         Agent.OPENCODE,
         Agent.PI,
         Agent.MUSE,
-        Agent.AGY -> null
+        Agent.AGY,
+        Agent.NEBULA -> null
     }
 }
 
@@ -330,54 +346,64 @@ private fun parsePull(json: JSONObject?): PullInfo? {
 fun parseSnapshot(source: String, origin: String? = null): Snapshot {
     val json = JSONObject(source)
     require(json.getInt("version") == 1)
-    val array = json.getJSONArray("sessions")
-    require(array.length() <= 10_000)
-    val rows =
-        (0 until array.length()).map { index ->
-            val item = array.getJSONObject(index)
-            val agent =
-                item.getString("agent").let { id ->
-                    Agent.entries.first { it.id == id && it != Agent.AUTO }
-                }
-            val handoff = item.getJSONObject("handoff")
-            val url =
-                if (handoff.has("url")) safeLink(agent, handoff.getString("url"), origin) else null
-            Row(
-                item.getString("id"),
-                agent,
-                item.getString("title"),
-                item.getString("cwd"),
-                item.optString("branch"),
-                // A finished background job reports how it ended instead of an activity.
-                (item.optString("lifecycle").takeIf { it == "completed" || it == "stopped" }
-                        ?: item.optString("activity"))
-                    .let { id -> Activity.entries.find { it.id == id } ?: Activity.UNKNOWN },
-                item.getString("where").let { id ->
-                    Place.entries.find { it.id == id } ?: Place.OTHER
-                },
-                item.getLong("startedAt"),
-                item.optLong("lastActiveAt"),
-                url,
-                if (url != null) handoff.getString("label")
-                else handoff.optString("reason", "No verified session link"),
-                handoff.optBoolean("exact"),
-                item.optString("parentId").takeIf { it.isNotEmpty() },
-                item.optString("terminal").takeIf { it.isNotEmpty() },
-                item.optLong("seenAt"),
-                item.optString("repository").takeIf { it.isNotEmpty() },
-                item.optString("stage").let { id -> Stage.entries.find { it.id == id } },
-                runCatching { parsePull(item.optJSONObject("pr")) }.getOrNull(),
-                item.optJSONArray("prs").let { list ->
-                    (0 until minOf(list?.length() ?: 0, 100)).mapNotNull { index ->
-                        runCatching { parsePull(list?.optJSONObject(index)) }.getOrNull()
-                    }
-                },
-                item.optBoolean("resumable"),
-                item.optString("account").takeIf { it.isNotEmpty() },
-                item.optString("computer").takeIf { it.isNotEmpty() },
-                item.optLong("offlineSince").takeIf { it > 0 },
-            )
+    val items =
+        listOfNotNull(json.getJSONArray("sessions"), json.optJSONArray("runs")).flatMap { array ->
+            require(array.length() <= 10_000)
+            (0 until array.length()).map(array::getJSONObject)
         }
+    val rows = items.mapNotNull { item ->
+        // A newer machine can list an agent this version does not know; the rest still show.
+        val agent =
+            item.getString("agent").let { id ->
+                Agent.entries.find { it.id == id && it != Agent.AUTO }
+            } ?: return@mapNotNull null
+        val nebula =
+            item
+                .optString("group")
+                .takeIf { it.isNotEmpty() }
+                ?.let { NebulaRun(it, item.optString("doing")) }
+        val handoff = item.getJSONObject("handoff")
+        val url =
+            if (!handoff.has("url")) null
+            else if (nebula != null) nebulaLink(handoff.getString("url"))
+            else safeLink(agent, handoff.getString("url"), origin)
+        Row(
+            item.getString("id"),
+            agent,
+            item.getString("title"),
+            item.getString("cwd"),
+            item.optString("branch"),
+            // A finished background job reports how it ended instead of an activity.
+            (item.optString("lifecycle").takeIf { it == "completed" || it == "stopped" }
+                    ?: item.optString("activity"))
+                .let { id -> Activity.entries.find { it.id == id } ?: Activity.UNKNOWN },
+            item.getString("where").let { id ->
+                Place.entries.find { it.id == id } ?: Place.OTHER
+            },
+            item.getLong("startedAt"),
+            item.optLong("lastActiveAt"),
+            url,
+            if (url != null) handoff.getString("label")
+            else handoff.optString("reason", "No verified session link"),
+            handoff.optBoolean("exact"),
+            item.optString("parentId").takeIf { it.isNotEmpty() },
+            item.optString("terminal").takeIf { it.isNotEmpty() },
+            item.optLong("seenAt"),
+            item.optString("repository").takeIf { it.isNotEmpty() },
+            item.optString("stage").let { id -> Stage.entries.find { it.id == id } },
+            runCatching { parsePull(item.optJSONObject("pr")) }.getOrNull(),
+            item.optJSONArray("prs").let { list ->
+                (0 until minOf(list?.length() ?: 0, 100)).mapNotNull { index ->
+                    runCatching { parsePull(list?.optJSONObject(index)) }.getOrNull()
+                }
+            },
+            item.optBoolean("resumable"),
+            item.optString("account").takeIf { it.isNotEmpty() },
+            item.optString("computer").takeIf { it.isNotEmpty() },
+            item.optLong("offlineSince").takeIf { it > 0 },
+            nebula,
+        )
+    }
     return Snapshot(
         json.getString("instance"),
         json.getLong("sequence"),

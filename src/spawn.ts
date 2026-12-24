@@ -291,6 +291,7 @@ function effortFlags(agent: Agent, effort: string | undefined): string[] {
     case "muse":
       return ["--reasoning-effort", effort];
     case "opencode":
+    case "nebula":
       return [];
   }
 }
@@ -357,6 +358,8 @@ export function headlessCommand(
         prompt,
       ];
     }
+    case "nebula":
+      throw new Error("kiln lists Nebula runs and cannot start one");
   }
 }
 
@@ -533,6 +536,7 @@ export function spawnGrants(agent: Agent, dir: string, outbox: string): string[]
     case "pi":
     case "muse":
     case "agy":
+    case "nebula":
       return [];
   }
 }

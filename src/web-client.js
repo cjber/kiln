@@ -60,9 +60,14 @@ function ago(at) {
   return `${Math.round(seconds / 86400)}d`;
 }
 
+/** Every listed row: the sessions, then the Nebula runs, which name a `group` and report what they are doing. */
+function listedRows() {
+  return state.snapshot ? [...state.snapshot.sessions, ...state.snapshot.runs] : [];
+}
+
 function sessionState(row) {
   if (row.offlineSince != null) return "offline";
-  if (row.where === "cloud") return "cloud";
+  if (row.where === "cloud" && !row.group) return "cloud";
   if (row.resumable) return "stopped";
   return row.activity ?? "unknown";
 }
@@ -150,7 +155,7 @@ function receive(snapshot) {
   byId("problem").textContent = snapshot.problem ?? "";
   byId("readonly").hidden = snapshot.write;
   byId("new").hidden = !snapshot.write;
-  const agents = [...new Set(snapshot.sessions.map((row) => row.agent))].sort();
+  const agents = [...new Set(listedRows().map((row) => row.agent))].sort();
   const filter = byId("agent-filter");
   const chosen = filter.value;
   filter.replaceChildren(
@@ -174,13 +179,13 @@ function visibleSessions() {
   const query = byId("search").value.trim().toLowerCase();
   const agent = byId("agent-filter").value;
   const wanted = byId("state-filter").value;
-  return state.snapshot.sessions
+  return listedRows()
     .filter((row) => !agent || row.agent === agent)
-    .filter((row) => !wanted || sessionState(row) === wanted)
+    .filter((row) => !wanted || sessionState(row) === wanted || (wanted === "cloud" && row.where === "cloud"))
     .filter(
       (row) =>
         !query ||
-        [row.title, row.cwd, row.repository, row.branch, row.agent, row.account, row.computer]
+        [row.title, row.cwd, row.repository, row.branch, row.agent, row.account, row.computer, row.group, row.doing]
           .filter(Boolean)
           .some((text) => text.toLowerCase().includes(query)),
     )
@@ -189,7 +194,11 @@ function visibleSessions() {
 
 /** The computer column shows only when the listed sessions run on more than one computer. */
 function showComputerColumn() {
-  const computers = new Set((state.snapshot?.sessions ?? []).map((row) => row.computer).filter(Boolean));
+  const computers = new Set(
+    listedRows()
+      .map((row) => row.computer)
+      .filter(Boolean),
+  );
   return computers.size > 1;
 }
 
@@ -214,7 +223,9 @@ function renderList() {
           el(
             "span",
             { class: "meta" },
-            [row.agent, sessionState(row), row.repository ?? row.cwd, row.branch].filter(Boolean).join(" · "),
+            [row.agent, sessionState(row), row.group, row.doing, row.repository ?? row.cwd, row.branch]
+              .filter(Boolean)
+              .join(" · "),
           ),
         ),
       ),
@@ -228,7 +239,7 @@ for (const id of ["search", "agent-filter", "state-filter"]) byId(id).addEventLi
 // Conversation
 
 function current() {
-  return state.snapshot?.sessions.find((row) => row.id === state.open);
+  return listedRows().find((row) => row.id === state.open);
 }
 
 function stopViewing() {
@@ -254,7 +265,9 @@ function openSession(id) {
   );
   renderHeader();
   renderList();
-  void readView(id);
+  if (current()?.where === "cloud")
+    renderUnreadable("Its conversation is not on this computer. Open it to read or reply.");
+  else void readView(id);
 }
 
 function renderHeader() {
@@ -277,9 +290,14 @@ function renderHeader() {
       el(
         "div",
         { class: "meta" },
-        [row.computer, row.agent, row.account, sessionState(row), row.cwd, row.branch].filter(Boolean).join(" · "),
+        [row.computer, row.agent, row.account, sessionState(row), row.group, row.doing, row.cwd, row.branch]
+          .filter(Boolean)
+          .join(" · "),
       ),
     ),
+    row.where === "cloud" && row.handoff.url
+      ? el("a", { href: row.handoff.url, target: "_blank", rel: "noreferrer" }, row.handoff.label)
+      : undefined,
     write && row.resumable ? el("button", { type: "button", onclick: () => act("resume") }, "Resume") : undefined,
     write && abilities?.stop
       ? el("button", { type: "button", class: "danger", onclick: () => act("interrupt") }, "Stop")

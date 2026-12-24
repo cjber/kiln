@@ -41,6 +41,7 @@ type Row = Pick<
   | "lifecycle"
   | "turnEnded"
   | "account"
+  | "nebulaRun"
   | "branch"
 > & { name: string; repository: string; parent?: string; terminal?: string; aliases?: string[] };
 
@@ -68,6 +69,7 @@ export async function localSessionRows(): Promise<Row[]> {
       lifecycle: row.lifecycle,
       turnEnded: row.turnEnded,
       account: row.account,
+      nebulaRun: row.nebulaRun,
       branch: row.branch,
     };
   });
@@ -117,6 +119,7 @@ function decodeRows(text: string, device: Remote): Session[] {
       lifecycle: row.lifecycle === "stopped" || row.lifecycle === "completed" ? row.lifecycle : undefined,
       turnEnded: row.turnEnded === true || undefined,
       account: typeof row.account === "string" ? row.account : undefined,
+      nebulaRun: typeof row.nebulaRun === "string" ? row.nebulaRun : undefined,
       branch: typeof row.branch === "string" ? row.branch : undefined,
     };
   });

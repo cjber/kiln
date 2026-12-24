@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import { basename } from "node:path";
 import { offlineTime } from "./offline-time";
-import { type SessionSort, sortSessions } from "./session-sort";
+import { groupName, type SessionSort, sortSessions } from "./session-sort";
 import { agentName, type Session, sessionDirectory, sessionIdentity, sessionRepository, treeParents } from "./sessions";
 
 export function sessionTitle(session: Session): string {
@@ -20,11 +20,11 @@ export function localComputerName(): string {
 }
 
 /**
- * The computer a session runs on: a remote device's configured name, or this computer's short hostname. A
- * cloud task runs on none.
+ * The computer a session runs on: a remote device's configured name, or this computer's short hostname. A Nebula
+ * run names its own, or `cloud`; any other cloud task runs on none.
  */
 export function sessionComputer(session: Session): string | undefined {
-  if (session.place.kind === "cloud") return undefined;
+  if (session.place.kind === "cloud") return session.place.nebula?.computer;
   return session.remote ? session.remote.device.name : localComputerName();
 }
 
@@ -87,7 +87,7 @@ export function sessionRows(
   const needle = filter.trim().toLowerCase();
   const matches = (session: Session): boolean =>
     !needle ||
-    `${sessionTitle(session)} ${sessionComputer(session) ?? ""} ${session.agent} ${sessionDirectory(session)} ${session.branch ?? ""} ${session.lifecycle ?? session.activity ?? ""} ${sessionStatus(session).label} ${session.place.kind}`
+    `${sessionTitle(session)} ${sessionComputer(session) ?? ""} ${session.agent} ${sessionDirectory(session)} ${session.branch ?? ""} ${session.lifecycle ?? session.activity ?? ""} ${sessionStatus(session).label} ${session.place.kind} ${session.place.kind === "cloud" && session.place.nebula ? `nebula ${session.place.nebula.group} ${session.place.nebula.doing}` : ""}`
       .toLowerCase()
       .includes(needle);
   const matching = new Set(ordered.filter(matches));
@@ -111,7 +111,9 @@ export function sessionRows(
   for (const root of roots) {
     const key = grouped
       ? root.place.kind === "cloud"
-        ? `task:${root.agent}:${root.place.id}`
+        ? root.place.nebula
+          ? `nebula:${root.place.nebula.group}`
+          : `task:${root.agent}:${root.place.id}`
         : `dir:${root.remote ? `remote:${root.remote.device.name}:` : ""}${groupDirectory(root)}`
       : "all";
     const group = groups.get(key) ?? [];
@@ -145,8 +147,7 @@ export function sessionRows(
       rows.push({
         kind: "header",
         key,
-        name:
-          first.place.kind === "cloud" ? first.place.title : basename(groupDirectory(first)) || groupDirectory(first),
+        name: groupName(first, (session) => basename(groupDirectory(session)) || groupDirectory(session)),
         directory: first.place.kind === "cloud" ? undefined : groupDirectory(first),
       });
     for (const session of group) append(session);

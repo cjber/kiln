@@ -128,6 +128,8 @@ fun sessionItems(
                         row.activity.id,
                         sessionStatus(row).label,
                         row.computer.orEmpty(),
+                        row.nebula?.group.orEmpty(),
+                        row.nebula?.doing.orEmpty(),
                     )
                     .any { it.contains(filter, ignoreCase = true) }
             }
@@ -148,14 +150,14 @@ fun sessionItems(
     fun groupDirectory(row: Row) =
         if (order == SessionOrder.PROJECT) row.repository ?: row.cwd else row.cwd
     fun groupName(row: Row) =
-        if (row.where == Place.CLOUD) row.title
+        if (row.where == Place.CLOUD) row.nebula?.group ?: row.title
         else
             groupDirectory(row).trimEnd('/').substringAfterLast('/').ifEmpty { groupDirectory(row) }
     val primary =
         when (order) {
             SessionOrder.PROJECT -> compareBy<Row> { groupName(it).lowercase() }
             SessionOrder.DIRECTORY ->
-                compareBy { if (it.where == Place.CLOUD) it.title else it.cwd }
+                compareBy { if (it.where == Place.CLOUD) groupName(it) else it.cwd }
             SessionOrder.RECENT -> compareByDescending { it.active }
             SessionOrder.AGE -> compareBy { it.started }
             SessionOrder.HARNESS -> compareBy { it.agent.id }
@@ -169,6 +171,7 @@ fun sessionItems(
     val groups =
         roots.sortedWith(comparator).groupBy {
             if (!grouped) "all"
+            else if (it.nebula != null) "nebula:${it.nebula.group}"
             else if (it.where == Place.CLOUD) "task:${it.id}" else "dir:${groupDirectory(it)}"
         }
     val result = mutableListOf<SessionItem>()

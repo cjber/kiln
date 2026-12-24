@@ -23,7 +23,7 @@ export async function allPages(
 }
 
 /** A refresh returns immediately with the last snapshot, even while the CLI is slow or unavailable. */
-export function cloudCache(load: () => Promise<Session[]>, now = Date.now) {
+export function cloudCache(load: () => Promise<Session[]>, now = Date.now, refreshMs = 60_000) {
   let sessions: Session[] = [];
   let problem = "";
   let nextRefresh = 0;
@@ -31,7 +31,7 @@ export function cloudCache(load: () => Promise<Session[]>, now = Date.now) {
   return (refresh = true) => {
     if (refresh && !pending && now() >= nextRefresh) {
       pending = true;
-      nextRefresh = now() + 60_000;
+      nextRefresh = now() + refreshMs;
       void Promise.resolve()
         .then(load)
         .then((loaded) => {
