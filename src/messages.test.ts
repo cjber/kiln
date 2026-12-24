@@ -12,6 +12,7 @@ import {
   currentTurn,
   findRecipient,
   flush,
+  flushInBackground,
   frame,
   HeldForApproval,
   heldBecause,
@@ -31,6 +32,7 @@ import type { Remote } from "./remotes";
 import * as remotesModule from "./remotes";
 import type { Saved } from "./saved-sessions";
 import type { Session } from "./sessions";
+import * as settings from "./settings";
 import * as tmux from "./tmux";
 
 const roots: string[] = [];
@@ -589,6 +591,42 @@ test("collectReplies posts clean mail under stable ids, acks only posted ids, sk
     expect(peekUnread("claude:me", path)).toHaveLength(2);
   } finally {
     spy.mockRestore();
+  }
+});
+
+test("the list asks a device often for a recent sender's answers and seldom for a quiet one's", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = mkdtempSync(join(tmpdir(), "kiln-collect-pace-"));
+  roots.push(Bun.env.XDG_STATE_HOME);
+  const start = Date.now();
+  const clock = spyOn(Date, "now").mockReturnValue(start);
+  const device: Remote = { name: "paced", device: "paced", paths: [], remoteRoot: "/", transport: ["false"] };
+  const loaded = spyOn(settings, "loadSettings").mockReturnValue({ ...settings.defaults, remotes: [device] });
+  const asked: string[] = [];
+  const spy = spyOn(remotesModule, "runRemote").mockImplementation(async (_remote, args) => {
+    asked.push(String(args[3]).split(":").at(-1) ?? "");
+    return "[]";
+  });
+  const askedAt = async (ms: number) => {
+    asked.length = 0;
+    clock.mockReturnValue(start + ms);
+    flushInBackground([]);
+    await Bun.sleep(20);
+    return [...asked];
+  };
+  try {
+    post("@quiet", "paced/claude:you", "request", undefined, start - 2 * 3_600_000);
+    post("@recent", "paced/claude:you", "request", undefined, start);
+    expect(await askedAt(0)).toEqual(["quiet", "recent"]);
+    expect(await askedAt(5_000)).toEqual([]);
+    expect(await askedAt(16_000)).toEqual(["recent"]);
+    expect(await askedAt(301_000)).toEqual(["quiet", "recent"]);
+  } finally {
+    spy.mockRestore();
+    loaded.mockRestore();
+    clock.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
   }
 });
 

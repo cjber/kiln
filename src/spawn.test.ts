@@ -1745,6 +1745,29 @@ test("an outbox full name that matches no session goes to the awaySender peer th
   }
 });
 
+test("an away sender's name goes to its address even while discovery is down", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "outbox-away-down-state");
+  const name = "outbox-away-down-child";
+  const discovery = spyOn(sessions, "listSessions").mockRejectedValue(new Error("Claude unavailable"));
+  try {
+    expect(start(name, paneDir, ["sleep", "60"], "outbox-away-down", true)).toBe(true);
+    recordSpawn({ agent: "codex", id: "outbox-down-thread", cwd: paneDir, startedAt: Date.now(), pane: name });
+    const away = "@desk:claude:down-parent";
+    mailbox.post(away, "claude:here", "earlier from the session away");
+    mkdirSync(outboxPath(name), { recursive: true });
+    writeOutbox(outboxPath(name), "claude:down-parent", "reply from the child");
+    kill(name);
+    await reportSpawnExit(name, "codex:outbox-down-thread", "claude:outbox-parent", "");
+    expect(peekUnread(away).map(({ body }) => body)).toEqual(["reply from the child"]);
+  } finally {
+    discovery.mockRestore();
+    kill(name);
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+  }
+});
+
 test("the host relays one handoff receipt from its successor's outbox while the process is live", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   const outbox = Bun.env.KILN_OUTBOX;

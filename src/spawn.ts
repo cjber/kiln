@@ -612,6 +612,7 @@ function drainOutbox(
       // it. A peer is a mailbox, never a session, so its name is posted as given.
       if (!sessions) {
         if (!full && !isPeer(message.to)) continue;
+        to = awaySender(message.to) ?? to;
       } else if (!isPeer(message.to))
         try {
           to = sessionIdentity(findRecipient(sessions, message.to));

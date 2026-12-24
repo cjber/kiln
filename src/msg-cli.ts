@@ -4,10 +4,10 @@ import { parseArgs } from "node:util";
 import { conversationReader, namedConversationReader, type Page, remoteConversation } from "./conversation";
 import {
   acknowledge,
-  awayName,
   awaySender,
   handoffBox,
   handoffReceipt,
+  isAway,
   isPeer,
   peekUnread,
   peerName,
@@ -360,7 +360,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
             : await locate(name, {
                 peers: true,
                 // Another kiln passed this on to a session here; a miss is its answer, not a reason to pass it on again.
-                skipRemotes: values.phone !== undefined || (as !== undefined && /^@[\w.-]+:/.test(as)),
+                skipRemotes: values.phone !== undefined || (as !== undefined && isAway(as)),
               });
       const { peer: peerTarget, sessions: found } = located;
       const candidates = located.session ? [located.session] : name === undefined ? found : [];
@@ -398,7 +398,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
           return {
             to: message.to,
             delivered: false,
-            reason: awayName(message.to)
+            reason: isAway(message.to)
               ? "queued; its computer collects it while kiln runs there"
               : "it is not a running session; it reads the message with kiln msg inbox",
           };
@@ -413,7 +413,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
             result.delivered
               ? `${result.to}: delivered`
               : isPeer(result.to)
-                ? awayName(result.to)
+                ? isAway(result.to)
                   ? `${result.to}: queued; its computer collects it while kiln runs there`
                   : `${result.to}: queued; read with kiln msg inbox --as ${result.to}`
                 : `${result.to}: queued; ${result.reason}. It is delivered when that changes, or read with kiln msg inbox.`,
@@ -448,7 +448,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
         messages = read();
       }
       while (!messages.length && Date.now() < deadline) {
-        collectInBackground(sources, [me]);
+        for (const remote of sources) collectInBackground(remote, [me]);
         await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
         messages = read();
       }

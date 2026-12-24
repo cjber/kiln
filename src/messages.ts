@@ -833,15 +833,18 @@ export async function collectReplies(
 
 const collecting = new Set<string>();
 const collectAfter = new Map<string, number>();
+const collectQuietAfter = new Map<string, number>();
 
-/** Collect from each device in the background, one pass and at most every 15 s per device, never throwing. */
-export function collectInBackground(remotes: readonly Remote[], names: readonly string[]): void {
-  for (const remote of remotes) {
-    if (collecting.has(remote.name) || Date.now() < (collectAfter.get(remote.name) ?? 0)) continue;
-    collecting.add(remote.name);
-    collectAfter.set(remote.name, Date.now() + 15_000);
-    void collectReplies([remote], names).finally(() => collecting.delete(remote.name));
-  }
+/**
+ * Collect from a device in the background, one pass and at most every 15 s per device, never throwing. Returns whether
+ * a pass started.
+ */
+export function collectInBackground(remote: Remote, names: readonly string[]): boolean {
+  if (collecting.has(remote.name) || Date.now() < (collectAfter.get(remote.name) ?? 0)) return false;
+  collecting.add(remote.name);
+  collectAfter.set(remote.name, Date.now() + 15_000);
+  void collectReplies([remote], names).finally(() => collecting.delete(remote.name));
+  return true;
 }
 
 let flushing = false;
@@ -854,10 +857,19 @@ export function flushInBackground(sessions: readonly Session[]): void {
   try {
     const remotes = loadSettings().remotes;
     if (remotes.length) {
-      const peers = remotes.flatMap((remote) => sendersTo(`${remote.name}/`)).filter(isPeer);
-      const local = sessions.filter((session) => !session.remote && reachable(session)).map(sessionIdentity);
-      // What it posts is delivered by the next refresh's pass, so two passes never type into one terminal at once.
-      collectInBackground(remotes, [...local, ...peers]);
+      const now = Date.now();
+      const local = new Set(sessions.filter((session) => !session.remote && reachable(session)).map(sessionIdentity));
+      for (const remote of remotes) {
+        // Each sender costs a command on the device, so one that last wrote there over an hour ago is asked for every
+        // five minutes.
+        const everyone = now >= (collectQuietAfter.get(remote.name) ?? 0);
+        const names = sendersTo(`${remote.name}/`, undefined, everyone ? 0 : now - 3_600_000).filter(
+          (name) => isPeer(name) || local.has(name),
+        );
+        // What it posts is delivered by the next refresh's pass, so two passes never type into one terminal at once.
+        if (names.length && collectInBackground(remote, names) && everyone)
+          collectQuietAfter.set(remote.name, now + 300_000);
+      }
     }
   } catch {
     // Collection never delays or fails local delivery.

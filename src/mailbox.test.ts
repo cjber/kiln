@@ -185,4 +185,10 @@ test("sendersTo matches prefixes literally, and awaySender finds the latest comp
   expect(awaySender("claude:x", path)).toBe("@pc2:claude:x");
   expect(awaySender("pc2", path)).toBeUndefined();
   expect(awaySender("claude:unknown", path)).toBeUndefined();
+
+  // The conversation moved here and wrote under its plain name, so its old address no longer reaches it.
+  post("claude:x", "claude:local", "from here", path, 10_000);
+  expect(awaySender("claude:x", path)).toBeUndefined();
+  post("@pc1:claude:x", "claude:local", "back on pc1", path, 11_000);
+  expect(awaySender("claude:x", path)).toBe("@pc1:claude:x");
 });

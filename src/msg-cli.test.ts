@@ -689,6 +689,9 @@ test("send falls back to awaySender, survives a failing remote listing, and neve
     );
     await runMsgCli(["send", "@plain", "three"]);
     expect(String(printed.mock.calls.at(-1)?.[0])).toContain("read with kiln msg inbox --as @plain");
+    // Reading a remote program's mailbox here would take the answer before its computer collects it.
+    await runMsgCli(["send", "@desk:nebula", "hi"]);
+    expect(printed.mock.calls.at(-1)?.[0]).toBe("@desk:nebula: queued; its computer collects it while kiln runs there");
 
     failRemotes = true;
     await runMsgCli(["send", "claude:away", "four"]);
@@ -736,6 +739,7 @@ test("inbox collects from remotes only after a local read, in one pass without -
   });
   const background = spyOn(messages, "collectInBackground").mockImplementation(() => {
     mailbox.post("work/claude:you", "@me", "background reply", undefined, Date.now(), "away:work:c2");
+    return true;
   });
   const printed = spyOn(console, "log").mockImplementation(() => {});
   try {
