@@ -10,7 +10,7 @@ verbatim.
 ## [Unreleased]
 
 - **`kiln resume` works on a busy computer.** Right after a restart it could fail with "Stopped sessions unavailable: database is locked", again and again, because each kiln process held its session database while it looked up every stopped session. Kiln now does those lookups first and holds the database only to save a change.
-- **Failed phone messages are tagged "not confirmed".** A message that failed to deliver kept the "queued" tag in the web and Android apps even though kiln never retries it. It now shows a "not confirmed" tag with the reason, while messages still waiting keep "queued".
+- **Failed phone messages are tagged "not confirmed".** A message whose delivery could not be confirmed kept the "queued" tag in the web and Android apps even though kiln never retries it. It now shows a "not confirmed" tag with the reason, while messages still waiting keep "queued".
 
 ## [0.49.0] - 2026-12-24
 
