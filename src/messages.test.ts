@@ -261,6 +261,29 @@ test("flush types each deliverable message once, framed with its sender, and kee
   expect(typed).toHaveLength(1);
 });
 
+test("a second flush waits for the first to finish with the same recipient", async () => {
+  const path = mailbox();
+  const idle = session({ id: "idle" });
+  const first = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const send = {
+    tmux: async (_target: Session, text: string) => {
+      const body = text.includes("alpha") ? "alpha" : "beta";
+      events.push(`start ${body}`);
+      if (body === "alpha") await first.promise;
+      events.push(`end ${body}`);
+    },
+  } as unknown as Transports;
+  post("codex:s1", "claude:idle", "alpha", path);
+  const slow = flush([idle], { path, send });
+  post("codex:s1", "claude:idle", "beta", path);
+  const next = flush([idle], { path, send });
+  await Bun.sleep(5);
+  first.resolve();
+  await Promise.all([slow, next]);
+  expect(events).toEqual(["start alpha", "end alpha", "start beta", "end beta"]);
+});
+
 test("a phone prompt held for typing holds a later peer message to the same Claude, so order is kept", async () => {
   const path = mailbox();
   const pushed: string[] = [];

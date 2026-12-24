@@ -1134,9 +1134,11 @@ test("a send whose delivery outlasts the wait answers that it is on its way and 
   const deliveredIds: string[] = [];
   const ctx = remoteMessageFixture(async () => {
     calls += 1;
+    // As flush does, claim before the slow part, which takes the message out of pending().
+    const messages = pending();
+    for (const message of messages) claim(message.id);
     await gate;
-    const outcomes = pending().map((message) => {
-      claim(message.id);
+    const outcomes = messages.map((message) => {
       deliveredIds.push(message.id);
       return { message, delivered: true as const };
     });
@@ -1154,6 +1156,11 @@ test("a send whose delivery outlasts the wait answers that it is on its way and 
     // Answered while delivery is still running, not after it finished.
     expect(calls).toBe(1);
     expect(deliveredIds).toEqual([]);
+    const sending = await ctx.view();
+    expect(sending.queued.map((item) => item.text)).toEqual(["hello over ssh"]);
+    expect(sending.waiting).toBe("It is on its way to work-box");
+    // A retry of the same message neither sends it again nor claims it arrived.
+    expect(await (await ctx.send("hello over ssh", "slow-message-0001")).json()).toEqual(body);
 
     finishDelivery();
     await backgroundDone;
@@ -1208,9 +1215,14 @@ test("a delivery that fails after the answer shows in the view until the next se
     expect(pending()).toEqual([]);
     const failedView = await ctx.view();
     expect(failedView.queued).toEqual([
-      { id: expect.any(String), from: "phone:Pixel", text: "first", at: expect.any(Number) },
+      {
+        id: expect.any(String),
+        from: "phone:Pixel",
+        text: "first\n\n(Not confirmed: ssh: connection to work-box lost)",
+        at: expect.any(Number),
+      },
     ]);
-    expect(failedView.waiting).toBe("ssh: connection to work-box lost");
+    expect(failedView.waiting).toBeNull();
 
     const second = await ctx.send("second", "late-message-0002");
     expect(await second.json()).toEqual({ delivered: true });

@@ -535,6 +535,20 @@ export function heldBecause(
 
 export type Outcome = { message: Message; delivered: true } | { message: Message; delivered: false; reason: string };
 
+const recipientLocks = new Map<string, Promise<void>>();
+
+/** Serialize delivery per recipient in-process so concurrent flushes cannot interleave tmux pastes or turns. */
+async function serializeRecipient(recipient: string, run: () => Promise<void>): Promise<void> {
+  const previous = recipientLocks.get(recipient) ?? Promise.resolve();
+  const current = previous.catch(() => {}).then(run);
+  recipientLocks.set(recipient, current);
+  try {
+    await current;
+  } finally {
+    if (recipientLocks.get(recipient) === current) recipientLocks.delete(recipient);
+  }
+}
+
 /**
  * Put every pending message that can be delivered in front of its recipient. The list, the phone server and each
  * `kiln msg` call this; a message is claimed before it is sent, so only one of them sends it.
@@ -557,24 +571,10 @@ export async function flush(
     queue.push(message);
     queues.set(message.to, queue);
   }
-  const recipientLocks = new Map<string, Promise<void>>();
-
-  /** Serialize delivery per recipient in-process so concurrent flushes cannot interleave tmux pastes or turns. */
-  async function serializeRecipient(recipient: string, run: () => Promise<void>): Promise<void> {
-    const previous = recipientLocks.get(recipient) ?? Promise.resolve();
-    const current = previous.catch(() => {}).then(run);
-    recipientLocks.set(recipient, current);
-    try {
-      await current;
-    } finally {
-      if (recipientLocks.get(recipient) === current) recipientLocks.delete(recipient);
-    }
-  }
-
   const outcomes = new Map<string, Outcome>();
   await Promise.all(
     [...queues.entries()].map(([recipient, queue]) =>
-      serializeRecipient(recipient, async () => {
+      serializeRecipient(`${path}\0${recipient}`, async () => {
         // The route depends on the sender, so a message held for typing must also hold the ones queued behind it, or a
         // later message reaches the agent first.
         let held: string | undefined;

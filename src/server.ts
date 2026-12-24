@@ -11,7 +11,7 @@ import { collisionWatch, warn } from "./collisions";
 import { conversationReader, namedFiles, remoteConversation } from "./conversation";
 import { ledgers, turnSummaries } from "./edits";
 import { closeSession, isStopped, remoteTerminal, resumeStopped, startFromPhone } from "./launcher";
-import { type Message, pending, post } from "./mailbox";
+import { type Message, pending, post, posted } from "./mailbox";
 import {
   flush,
   flushInBackground,
@@ -280,7 +280,7 @@ export function startServer({
   settings?: () => Settings;
   start?: typeof startFromPhone;
   resume?: (session: Session, settings: Settings) => ReturnType<typeof resumeStopped>;
-  deliver?: (sessions: readonly Session[]) => ReturnType<typeof flush>;
+  deliver?: (sessions: readonly Session[], options?: { recipients?: ReadonlySet<string> }) => ReturnType<typeof flush>;
   /** When the person last looked at each kiln terminal, by tmux name. */
   seen?: () => Promise<Map<string, number>>;
   /** The directories a phone may start in, given the listed sessions. */
@@ -421,8 +421,11 @@ export function startServer({
       return [];
     }
   };
-  /** The last message to each session whose delivery failed after the phone was told it was on its way. */
-  const lateFailures = new Map<string, { message: Message; reason: string }>();
+  /**
+   * Phone messages answered before their delivery ended, by id. The mailbox counts them as delivered while they are
+   * being sent, so the phone sees them from here until they arrive, or until it sends again after a failure.
+   */
+  const slow = new Map<string, { message: Message; reason: string; failed: boolean }>();
   const sendMessage = async (device: { id: string; name: string }, id: string, request: Request) => {
     writeSettings();
     const body = await jsonBody(request, 4 * promptLimit, "Invalid message");
@@ -443,9 +446,12 @@ export function startServer({
     } catch (error) {
       throw new Refusal(429, error instanceof Error ? error.message : "Too many messages");
     }
-    lateFailures.delete(identity);
+    const known = slow.get(message.id);
+    if (known) return { delivered: false, reason: known.reason };
+    for (const [key, entry] of slow)
+      if (entry.failed && entry.message.to === identity && entry.message.from === message.from) slow.delete(key);
     // SSH delivery to another computer can take minutes, past Bun's quiet timeout and the phone's own.
-    const delivery = Promise.resolve().then(() => deliver(listed));
+    const delivery = Promise.resolve().then(() => deliver(listed, { recipients: new Set([identity]) }));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const outcomes = await Promise.race([
@@ -455,24 +461,18 @@ export function startServer({
         }),
       ]);
       if (!outcomes) {
+        const reason = recipient.remote ? `It is on its way to ${recipient.remote.device.name}` : "It is on its way";
+        slow.set(message.id, { message, reason, failed: false });
         void delivery
-          .then(
-            (all) => all.find((item) => item.message.id === message.id),
-            (error: unknown) => ({
-              message,
-              delivered: false as const,
-              reason: error instanceof Error ? error.message : String(error),
-            }),
-          )
-          .then((late) => {
-            // One still in the mailbox is listed from there and may yet be delivered.
-            if (late && !late.delivered && !pending().some((item) => item.id === message.id))
-              lateFailures.set(identity, late);
-          });
-        return {
-          delivered: false,
-          reason: recipient.remote ? `It is on its way to ${recipient.remote.device.name}` : "It is on its way",
-        };
+          .then((all) => {
+            const late = all.find((item) => item.message.id === message.id);
+            // One that was refused rather than failed waits in the mailbox, and the view lists it from there.
+            if (late && !late.delivered && posted(message.id)?.failedAt)
+              slow.set(message.id, { message, reason: late.reason, failed: true });
+            else slow.delete(message.id);
+          })
+          .catch(() => slow.delete(message.id));
+        return { delivered: false, reason };
       }
       const outcome = outcomes.find((item) => item.message.id === message.id);
       // Another pass claimed it first, which is a delivery too, as `kiln msg send` reports it.
@@ -522,20 +522,23 @@ export function startServer({
     const prompt = waitingOn(session) ?? null;
     const identity = sessionIdentity(session);
     // Mailbox messages are separate from the provider transcript until delivery, so the phone can show them now.
-    const queued = pending()
-      .filter((message) => message.to === identity)
-      .map(({ id: messageId, from, body, createdAt }) => ({ id: messageId, from, text: body, at: createdAt }));
-    const late = lateFailures.get(identity);
-    if (late) {
-      const { id: messageId, from, body, createdAt } = late.message;
-      queued.push({ id: messageId, from, text: body, at: createdAt });
-    }
+    const held = pending().filter((message) => message.to === identity);
+    const sending = [...slow.values()].filter(
+      ({ message }) => message.to === identity && !held.some((item) => item.id === message.id),
+    );
+    const queued = [
+      ...sending.flatMap(({ message, reason, failed }) => {
+        // Reading it in the inbox settles a failed one.
+        const row = posted(message.id);
+        if (failed && (!row || row.readAt)) return [];
+        return [{ ...message, body: failed ? `${message.body}\n\n(Not confirmed: ${reason})` : message.body }];
+      }),
+      ...held,
+    ].map(({ id: messageId, from, body, createdAt }) => ({ id: messageId, from, text: body, at: createdAt }));
     // Why they wait, so the phone can say they send by themselves; read only while something waits.
-    const waiting = late
-      ? late.reason
-      : queued.length
-        ? (heldBecause(session, undefined, queued[0]?.from) ?? null)
-        : null;
+    const waiting =
+      sending.find((item) => !item.failed)?.reason ??
+      (held.length ? (heldBecause(session, undefined, held[0]?.from) ?? null) : null);
     if (session.remote && abilities.read) {
       const { device, name } = session.remote;
       try {
