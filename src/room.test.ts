@@ -12,16 +12,18 @@ test("kiln room only reads, and a chosen checkout is fast-forwarded without losi
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
     return result.stdout.toString().trim();
   };
-  const room = async (dir: string) => {
+  const room = async (dir: string, branch: string | null = "main") => {
     const printed: string[] = [];
     const log = spyOn(console, "log").mockImplementation((line) => printed.push(String(line)));
     try {
-      expect(await runCli(["room", "--json", `--dir=${dir}`, "--branch=main"])).toBe(0);
+      expect(await runCli(["room", "--json", `--dir=${dir}`, ...(branch === null ? [] : [`--branch=${branch}`])])).toBe(
+        0,
+      );
     } finally {
       log.mockRestore();
     }
     expect(printed).toHaveLength(1);
-    return JSON.parse(printed[0] ?? "") as { available: number; ready: boolean };
+    return JSON.parse(printed[0] ?? "") as { available: number; directory: boolean; ready: boolean };
   };
   try {
     const source = join(root, "source");
@@ -38,11 +40,14 @@ test("kiln room only reads, and a chosen checkout is fast-forwarded without losi
     const same = await room(join(root, "same"));
     expect(checkoutAt(join(root, "same"), "main", first)).toBe(true);
     expect(same.ready).toBe(true);
+    expect(same.directory).toBe(true);
     expect(Number.isFinite(same.available)).toBe(true);
     expect(same.available).toBeGreaterThanOrEqual(0);
 
     writeFileSync(join(root, "same", "file.txt"), "dirty\n");
-    expect((await room(join(root, "same"))).ready).toBe(false);
+    const dirty = await room(join(root, "same"));
+    expect(dirty.directory).toBe(true);
+    expect(dirty.ready).toBe(false);
     expect(checkoutAt(join(root, "same"), "main", first)).toBe(false);
 
     writeFileSync(join(source, "file.txt"), "two\n");
@@ -55,6 +60,14 @@ test("kiln room only reads, and a chosen checkout is fast-forwarded without losi
     expect(git(join(root, "behind"), "rev-parse", "HEAD")).toBe(first);
     expect(checkoutAt(join(root, "behind"), "main", second)).toBe(true);
     expect(git(join(root, "behind"), "rev-parse", "HEAD")).toBe(second);
+    const noBranch = await room(join(root, "behind"), null);
+    expect(noBranch.directory).toBe(true);
+    expect(noBranch.ready).toBe(false);
+
+    const plain = join(root, "plain");
+    mkdirSync(plain);
+    expect(await room(plain, null)).toMatchObject({ directory: true, ready: false });
+    expect(await room(join(root, "missing"), null)).toMatchObject({ directory: false, ready: false });
 
     writeFileSync(join(root, "ignored", ".git", "info", "exclude"), "local.env\n");
     writeFileSync(join(root, "ignored", "local.env"), "mine\n");

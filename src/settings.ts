@@ -153,7 +153,8 @@ agy = ["agy"]
 # Run sessions from these directories on another computer: a Nebula device, or with ssh = "host" in
 # place of device, a host from your SSH config (or from the file ssh_config names). With balance = true, a new session in
 # a clean git checkout outside these paths runs on the balancing device with the most available
-# memory when it has more than this computer; paths and remote_root may then be left out.
+# memory when it has more than this computer. With balance = "prefer" on one remote, new sessions with no computer chosen
+# start there when it has the directory, whatever the memory. paths and remote_root may be left out for either.
 # [[remotes]]
 # name = "work"
 # device = "my-device"
@@ -248,8 +249,9 @@ function parseRemote(path: string, entry: unknown): Remote {
     (typeof ssh_config !== "string" || !isAbsolute(expandHome(ssh_config)) || ssh_config.includes("\0"))
   )
     fail(path, 'remotes.ssh_config must be an absolute file, or one under "~"');
-  if (balance !== undefined && typeof balance !== "boolean") fail(path, "remotes.balance must be true or false");
-  const balanced = balance === true;
+  if (balance !== undefined && typeof balance !== "boolean" && balance !== "prefer")
+    fail(path, 'remotes.balance must be true, false or "prefer"');
+  const balanced = Boolean(balance);
   if (balanced && (paths === undefined) !== (remote_root === undefined))
     fail(path, `remotes.${paths === undefined ? "paths" : "remote_root"} is required when the other is given`);
   let directories: string[] = [];
@@ -278,7 +280,7 @@ function parseRemote(path: string, entry: unknown): Remote {
     remoteRoot: root,
     transport: ssh === undefined ? command : "ssh",
     ...(typeof ssh_config === "string" ? { sshConfig: expandHome(ssh_config) } : {}),
-    ...(balanced ? { balance: true } : {}),
+    ...(balance ? { balance } : {}),
   };
 }
 
@@ -389,9 +391,14 @@ export function parseSettings(source: string, path = settingsPath()): Settings {
   }
   const remoteNames = new Set<string>();
   const remotePaths = new Set<string>();
+  let preferred: string | undefined;
   for (const remote of settings.remotes) {
     if (remoteNames.has(remote.name)) fail(path, `remote "${remote.name}" is listed twice`);
     remoteNames.add(remote.name);
+    if (remote.balance === "prefer") {
+      if (preferred !== undefined) fail(path, 'only one remote can have balance = "prefer"');
+      preferred = remote.name;
+    }
     for (const directory of remote.paths) {
       if (remotePaths.has(directory)) fail(path, `remotes: ${directory} is listed twice`);
       remotePaths.add(directory);

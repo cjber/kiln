@@ -356,10 +356,18 @@ git checkout, has uncommitted changes or has a pin for the agent, a start with a
 the phone, a resumed conversation and a `kiln msg spawn`. Claude asks whether to trust a folder the first
 time it runs there on each computer.
 
+Set `balance = "prefer"` on one `[[remotes]]` entry to start new sessions on that computer by default,
+whatever its memory, as if you had picked it by hand. That includes directories that are not a git
+checkout, and ones with uncommitted changes here, which the other computer will not have. When that
+computer does not answer within 30 seconds or does not have the directory, the session starts here, or on
+another entry with `balance = true` by the rules above. A mapped path, a pinned directory and an account
+chosen on the phone still decide first, and resumed conversations and `kiln msg spawn` are not affected.
+The picker's first choice then reads `NAME first`.
+
 To choose the computer yourself, press Tab after `n`: the picker cycles any computer, this computer and
 each remote. The web and Android forms have the same choice. Any computer follows the rules above. This
 computer starts the session here. A remote starts it there or not at all, in its mapped directory or, with
-`balance = true`, at the same path. It uses its own accounts and ignores pins made here, and when its
+`balance` set to `true` or `"prefer"`, at the same path. It uses its own accounts and ignores pins made here, and when its
 checkout cannot be brought to your commit the session starts from the checkout as it is.
 
 The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
