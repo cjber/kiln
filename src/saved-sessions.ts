@@ -96,8 +96,6 @@ function open(path: string): Database {
     db.exec(
       "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS sessions (agent TEXT NOT NULL, id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT, startedAt REAL NOT NULL, lastActiveAt REAL, boot TEXT NOT NULL, pid INTEGER, goneAt REAL, parent TEXT, pane TEXT, runBound INTEGER, account TEXT, brief TEXT, handoffReceipt TEXT, replacedSessions TEXT, continuationDigest TEXT, tried TEXT, interactive INTEGER, claudeHome TEXT, server INTEGER, serverStart INTEGER, paneId TEXT, PRIMARY KEY (agent, id)); CREATE TABLE IF NOT EXISTS closed (boot TEXT NOT NULL, server INTEGER NOT NULL, serverStart INTEGER NOT NULL, pane TEXT NOT NULL, PRIMARY KEY (boot, server, serverStart, pane));",
     );
-    // Read and alter inside one immediate transaction, so two processes opening an old database at once
-    // cannot both see a column missing and the second fail adding it.
     const added: [string, string][] = [
       ["parent", "TEXT"],
       ["pane", "TEXT"],
@@ -115,17 +113,26 @@ function open(path: string): Database {
       ["paneId", "TEXT"],
     ];
     const created = db;
-    const migrate = created.transaction(() => {
-      const columns = new Set(
+    const columns = () =>
+      new Set(
         created
           .query<{ name: string }, []>("PRAGMA table_info(sessions)")
           .all()
           .map((column) => column.name),
       );
-      for (const [name, type] of added)
-        if (!columns.has(name)) created.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
-    });
-    migrate.immediate();
+    // A database that has every column opens without the write lock, so a reader never waits on a writer just to open.
+    const existing = columns();
+    if (added.some(([name]) => !existing.has(name))) {
+      // Read and alter inside one immediate transaction, so two processes opening an old database at once
+      // cannot both see a column missing and the second fail adding it.
+      created
+        .transaction(() => {
+          const present = columns();
+          for (const [name, type] of added)
+            if (!present.has(name)) created.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
+        })
+        .immediate();
+    }
     databases.set(path, db);
   }
   return db;
@@ -201,6 +208,8 @@ function resumable(session: Session): session is Session & { id: string } {
  * the pane each listed process on it runs in, by pid. A row whose conversation its provider lists as finished, whose conversation
  * `hasConversation` cannot find, or whose run `closed` finds ended cleanly in its pane, is dropped: there is nothing a
  * restart cut off to resume. A gone row whose pane `paneKept` still finds stays until its exit report reaps that pane.
+ * Stopped rows get no `branch` here: `restartStopped` fills it after its transaction, so a git read never runs under
+ * the write lock.
  */
 export function reconcile(
   saved: readonly Saved[],
@@ -339,7 +348,6 @@ export function reconcile(
         startedAt: item.startedAt,
         lastActiveAt: item.lastActiveAt,
         lifecycle: "stopped" as const,
-        branch: gitBranch(item.cwd),
         ...(item.account === undefined ? {} : { account: item.account }),
         place: { kind: "saved" as const },
       })),
@@ -397,30 +405,56 @@ export function restartStopped(
   const boot = bootId();
   if (!boot) return [];
   const db = open(path);
-  return db
+  // Transcript globs and tmux reads are slow, so the pass under the write lock reuses the answers of the one before it
+  // and probes only what changed in between. `/proc` checks stay fresh in both.
+  const conversations = new Map<string, boolean>();
+  const cutOffPanes = new Map<string, boolean>();
+  const remember = (cache: Map<string, boolean>, id: string, probe: () => boolean): boolean => {
+    const cached = cache.get(id);
+    if (cached !== undefined) return cached;
+    const answer = probe();
+    cache.set(id, answer);
+    return answer;
+  };
+  const load = () => ({
+    before: read(db),
+    closed: new Set(
+      db
+        .query<{ boot: string; server: number; serverStart: number; pane: string }, []>("SELECT * FROM closed")
+        .all()
+        .map(paneKey),
+    ),
+  });
+  const refresh = ({ before, closed }: ReturnType<typeof load>) => {
+    const { saved, stopped } = reconcile(
+      before,
+      sessions,
+      boot,
+      Date.now(),
+      (pid) => existsSync(`/proc/${pid}`),
+      processStartTicks,
+      (item) => remember(conversations, key(item), () => savedConversation(item)),
+      // An agent that exits with status 0 quit on its own, as a person closing it leaves it.
+      (pane) => remember(cutOffPanes, pane, () => (endedPane(pane)?.status ?? 0) !== 0),
+      (pane) => panes?.has(pane) ?? true,
+      kiln,
+      (item) => closed.has(savedPaneKey(item) ?? ""),
+    );
+    // Fields are compared whatever their order: a row read back lists them as its columns are, not as they were built.
+    return { saved, stopped, changed: panes !== undefined && !Bun.deepEquals(saved, before) };
+  };
+  const withBranches = (stopped: Session[]): Session[] =>
+    stopped.map((session) => ({ ...session, branch: gitBranch(session.cwd) }));
+  // Without the write lock first: a listing that changes nothing never takes it, and one that does has run its slow
+  // probes by then, so other kiln processes do not time out waiting for it. Rows and close evidence come from one
+  // snapshot, since another process drops the evidence along with its row.
+  const first = refresh(db.transaction(load)());
+  if (!first.changed) return withBranches(first.stopped);
+  const stopped = db
     .transaction(() => {
-      const before = read(db);
-      const closed = new Set(
-        db
-          .query<{ boot: string; server: number; serverStart: number; pane: string }, []>("SELECT * FROM closed")
-          .all()
-          .map(paneKey),
-      );
-      const result = reconcile(
-        before,
-        sessions,
-        boot,
-        Date.now(),
-        (pid) => existsSync(`/proc/${pid}`),
-        processStartTicks,
-        savedConversation,
-        // An agent that exits with status 0 quit on its own, as a person closing it leaves it.
-        (pane) => (endedPane(pane)?.status ?? 0) !== 0,
-        (pane) => panes?.has(pane) ?? true,
-        kiln,
-        (item) => closed.has(savedPaneKey(item) ?? ""),
-      );
-      if (panes && JSON.stringify(result.saved) !== JSON.stringify(before)) {
+      // Another process may have written since the unlocked read, so read again and never write from that first read.
+      const result = refresh(load());
+      if (result.changed) {
         db.exec("DELETE FROM sessions");
         for (const item of result.saved) insert(db, item);
         // A listing taken in this boot can still write a row for a pane closed meanwhile, so only an earlier boot's
@@ -432,6 +466,7 @@ export function restartStopped(
       return result.stopped;
     })
     .immediate();
+  return withBranches(stopped);
 }
 
 /** Record a child started by `kiln msg spawn`, so its parent survives process ancestry and daemon lookup. */

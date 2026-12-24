@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **`kiln resume` works on a busy computer.** Right after a restart it could fail with "Stopped sessions unavailable: database is locked", again and again, because each kiln process held its session database while it looked up every stopped session. Kiln now does those lookups first and holds the database only to save a change.
+
 ## [0.49.0] - 2026-12-24
 
 - **Prefer one computer for new sessions.** Set `balance = "prefer"` on one `[[remotes]]` entry to start new sessions there by default, whatever its memory, as if it had been picked by hand. A session starts here when that computer does not answer in time or has no such directory, and `paths` and `remote_root` may be left out as with `balance = true`.

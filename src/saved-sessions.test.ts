@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -562,6 +562,127 @@ test("a state file that cannot be read is an error, not an empty list", () => {
   writeFileSync(path, "not a database");
   expect(() => restartStopped([], new Set(), path)).toThrow();
 });
+
+test("a fresh process lists unchanged stopped sessions while another connection holds the write lock", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-saved-locked-"));
+  const path = join(dir, "sessions.sqlite");
+  recordSpawn({ agent: "codex", id: "stopped-one", cwd: dir, startedAt: 1 }, path);
+  const holder = new Database(path);
+  try {
+    holder.query("UPDATE sessions SET boot = 'earlier-boot' WHERE id = 'stopped-one'").run();
+    holder.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    // A subprocess opens the state file with an empty module cache, as a fresh `kiln resume` does. Its listing
+    // changes nothing, so neither opening the database nor refreshing it needs the write lock the holder keeps.
+    const script = `
+      import { restartStopped } from ${JSON.stringify(join(import.meta.dir, "saved-sessions"))};
+      const stopped = restartStopped([], new Set(), process.env.KILN_TEST_DB);
+      process.stdout.write(JSON.stringify(stopped));
+    `;
+    const run = Bun.spawnSync([process.execPath, "-e", script], {
+      env: { ...Bun.env, KILN_TEST_DB: path, TMUX: "", TMUX_PANE: "" },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 15_000,
+    });
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+    expect(JSON.parse(run.stdout.toString())).toMatchObject([
+      { agent: "codex", id: "stopped-one", cwd: dir, lifecycle: "stopped", place: { kind: "saved" } },
+    ]);
+  } finally {
+    holder.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("a running child that has not changed is listed while another connection holds the write lock", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-child-")), "sessions.sqlite");
+  const child: Session = {
+    agent: "claude",
+    id: "child-one",
+    pid: process.pid,
+    cwd: "/work",
+    startedAt: 1,
+    spawnParent: "claude:parent-one",
+    place: { kind: "kiln", name: "child-pane" },
+  };
+  restartStopped([child], new Set(["child-pane"]), path);
+  const holder = new Database(path);
+  try {
+    holder.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    expect(restartStopped([child], new Set(["child-pane"]), path)).toEqual([]);
+  } finally {
+    holder.close();
+  }
+}, 15_000);
+
+test("slow probes run without the write lock, and their answers are reused inside it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiln-saved-probe-"));
+  const path = join(dir, "sessions.sqlite");
+  const log = join(dir, "probes.log");
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  // A fake tmux that tries for the write lock with no wait and records whether another process holds it. A cut-off
+  // pane (dead with status 1) is reported, so a probe under the write lock fails to lock and marks it busy.
+  writeFileSync(
+    join(bin, "tmux"),
+    `#!${process.execPath}
+import { Database } from "bun:sqlite";
+import { appendFileSync } from "node:fs";
+const db = new Database(process.env.KILN_TEST_DB, { strict: true });
+db.exec("PRAGMA busy_timeout=0");
+let lock = "busy";
+try {
+  db.exec("BEGIN IMMEDIATE");
+  lock = "free";
+} catch {}
+db.close();
+appendFileSync(process.env.KILN_TEST_LOG, lock + "\\n");
+if (process.argv.includes("display-message")) process.stdout.write("1 1 0 %1 gen 123 456\\n");
+else process.stdout.write("pane output\\n");
+`,
+    { mode: 0o755 },
+  );
+  try {
+    // A spawn from this boot whose process is gone; `endedPane` on its pane decides whether it was cut off.
+    recordSpawn({ agent: "codex", id: "cut-one", cwd: dir, startedAt: 1, pane: "cut-pane" }, path);
+    // Also a running session to save, so this listing really changes a row and runs the write pass under the lock.
+    const live: Session = {
+      agent: "codex",
+      id: "live-one",
+      pid: process.pid,
+      cwd: dir,
+      startedAt: 2,
+      place: { kind: "kiln", name: "live-pane" },
+    };
+    const script = `
+      import { restartStopped } from ${JSON.stringify(join(import.meta.dir, "saved-sessions"))};
+      const stopped = restartStopped(JSON.parse(process.env.KILN_TEST_SESSIONS ?? "[]"), new Set(["cut-pane"]), process.env.KILN_TEST_DB);
+      process.stdout.write(JSON.stringify(stopped));
+    `;
+    const run = Bun.spawnSync([process.execPath, "-e", script], {
+      env: {
+        ...Bun.env,
+        PATH: `${bin}:${Bun.env.PATH ?? ""}`,
+        KILN_TEST_DB: path,
+        KILN_TEST_LOG: log,
+        KILN_TEST_SESSIONS: JSON.stringify([live]),
+        TMUX: "",
+        TMUX_PANE: "",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 15_000,
+    });
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+    expect((JSON.parse(run.stdout.toString()) as Session[]).map((session) => session.id)).toEqual(["cut-one"]);
+    expect(savedRow({ agent: "codex", id: "live-one" }, path)).toBeDefined();
+    const locks = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+    expect(locks.length).toBeGreaterThan(0);
+    expect(locks.filter((lock) => lock !== "free")).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
 
 test("a parent recorded for a spawn survives reconciliation and reaches the session", () => {
   const path = join(mkdtempSync(join(tmpdir(), "kiln-saved-")), "kiln", "sessions.sqlite");
