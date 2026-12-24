@@ -9,6 +9,11 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.48.2] - 2026-12-24
+
+- **Send from the phone to a session on a slow or distant computer.** The phone hears within five seconds that the message is on its way, instead of showing an error for a message that was still being delivered. If delivery then fails, the message stays in the conversation with the reason until you send another.
+- **Agents share pages by private link.** The kiln skill tells an agent on another computer to give you a link that opens where you are, never its own `localhost`.
+
 ## [0.48.1] - 2026-12-24
 
 - **Replies cross computers.** A session that gets a message from another computer can now answer it, even when its own computer has no `[[remotes]]` route back: the answer waits there until the computer that asked collects it, usually within 15 seconds while its list or `kiln serve` runs. A full `agent:id` name also finds a session on a configured computer, except from a sandboxed child, which gives `device/agent:id`, and `kiln msg list --json` gives that name in `aliases`.
