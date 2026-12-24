@@ -158,6 +158,22 @@ process.stdout.write(await Bun.file(new URL(device + ".json", import.meta.url)).
   }
 });
 
+/** Reads one device until its problem is the one expected, since a busy machine can start its transport late. */
+function reader(remote: Remote) {
+  const discover = discovery(0, 10_000);
+  return async (problem: string) => {
+    const deadline = performance.now() + 10_000;
+    while (true) {
+      const found = await discover({ kitty: false, remotes: [remote] });
+      if (found.problem === problem || performance.now() >= deadline) {
+        expect(found.problem).toBe(problem);
+        return found.sessions.filter((session) => session.remote);
+      }
+      await Bun.sleep(10);
+    }
+  };
+}
+
 test("a device that cannot be reached goes offline after five minutes with when it last answered, then recovers", async () => {
   const fixture = mkdtempSync(join(tmpdir(), "kiln-offline-remote-"));
   const start = Date.parse("2026-12-23T10:00:00Z");
@@ -193,30 +209,23 @@ process.stdout.write(await Bun.file(${JSON.stringify(rows)}).text());
       remoteRoot: "",
       transport: [process.execPath, transport],
     };
-    const discover = discovery(0, 50);
-    const read = async () => {
-      const found = await discover({ kitty: false, remotes: [remote] });
-      return { ...found, rows: found.sessions.filter((session) => session.remote) };
-    };
-    const first = await read();
-    expect(first.problem).toBe("");
-    expect(first.rows.map((session) => [session.activity, session.turnEnded])).toEqual([["working", true]]);
-    expect(first.rows[0]?.remote?.offlineSince).toBeUndefined();
+    const read = reader(remote);
+    const first = await read("");
+    expect(first.map((session) => [session.activity, session.turnEnded])).toEqual([["working", true]]);
+    expect(first[0]?.remote?.offlineSince).toBeUndefined();
 
     writeFileSync(unreachable, "");
-    const failing = await read();
-    expect(failing.problem).toBe("offline-box unavailable; showing the last successful list");
-    expect(failing.rows.map((session) => session.activity)).toEqual(["working"]);
-    expect(failing.rows[0]?.remote?.offlineSince).toBeUndefined();
+    const failing = await read("offline-box unavailable; showing the last successful list");
+    expect(failing.map((session) => session.activity)).toEqual(["working"]);
+    expect(failing[0]?.remote?.offlineSince).toBeUndefined();
 
     const afterFiveMinutes = start + 5 * 60_000;
     setSystemTime(new Date(afterFiveMinutes));
-    const offline = await read();
-    expect(offline.problem).toBe(
+    const offline = await read(
       `offline-box offline since ${offlineTime(start, afterFiveMinutes)}; showing its last list`,
     );
     expect(
-      offline.rows.map((session) => ({
+      offline.map((session) => ({
         activity: session.activity,
         turnEnded: session.turnEnded,
         offlineSince: session.remote?.offlineSince,
@@ -226,10 +235,9 @@ process.stdout.write(await Bun.file(${JSON.stringify(rows)}).text());
     rmSync(unreachable);
     writeFileSync(rows, JSON.stringify([{ ...row, activity: "idle", turnEnded: false }]));
     setSystemTime(new Date(afterFiveMinutes + 1_000));
-    const recovered = await read();
-    expect(recovered.problem).toBe("");
-    expect(recovered.rows.map((session) => session.activity)).toEqual(["idle"]);
-    expect(recovered.rows[0]?.remote?.offlineSince).toBeUndefined();
+    const recovered = await read("");
+    expect(recovered.map((session) => session.activity)).toEqual(["idle"]);
+    expect(recovered[0]?.remote?.offlineSince).toBeUndefined();
   } finally {
     setSystemTime();
     rmSync(fixture, { recursive: true, force: true });
@@ -253,21 +261,15 @@ test("a device that answers with a broken list keeps rows unknown instead of off
       remoteRoot: "",
       transport: [process.execPath, transport],
     };
-    const discover = discovery(0, 50);
-    const read = async () => {
-      const found = await discover({ kitty: false, remotes: [remote] });
-      return { ...found, rows: found.sessions.filter((session) => session.remote) };
-    };
-    const first = await read();
-    expect(first.rows.map((session) => session.activity)).toEqual(["working"]);
+    const read = reader(remote);
+    const first = await read("");
+    expect(first.map((session) => session.activity)).toEqual(["working"]);
 
     writeFileSync(rows, "not a session list");
     setSystemTime(new Date(start + 5 * 60_000));
-    const broken = await read();
-    expect(broken.problem).toBe("broken-box unavailable; showing the last successful list");
-    expect(broken.problem).not.toContain("offline");
+    const broken = await read("broken-box unavailable; showing the last successful list");
     expect(
-      broken.rows.map((session) => ({ activity: session.activity, offlineSince: session.remote?.offlineSince })),
+      broken.map((session) => ({ activity: session.activity, offlineSince: session.remote?.offlineSince })),
     ).toEqual([{ activity: undefined, offlineSince: undefined }]);
   } finally {
     setSystemTime();

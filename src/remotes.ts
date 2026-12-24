@@ -93,7 +93,7 @@ process.once("exit", () => {
   for (const child of running) child.kill();
 });
 
-/** The transport got no answer from the remote computer. */
+/** The transport could not connect to the remote computer. One stopped by its timeout may only be slow to answer. */
 export class Unreachable extends Error {}
 
 export async function runRemote(
@@ -112,7 +112,7 @@ export async function runRemote(
   const code = await child.exited;
   running.delete(child);
   // A transport's own child can hold the pipes open after the timeout has killed the transport.
-  if (child.signalCode) throw new Unreachable(`${remote.name}: no answer, transport stopped by ${child.signalCode}`);
+  if (child.signalCode) throw new Error(`${remote.name}: no answer, transport stopped by ${child.signalCode}`);
   const [stdout, stderr] = await output;
   if (code !== 0) {
     const message = `${remote.name}: ${stderr.trim() || `transport exited ${code}`}`;
