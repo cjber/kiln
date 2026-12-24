@@ -23,6 +23,7 @@ import {
   reportOrphan,
   route,
 } from "./messages";
+import { isNebulaRun } from "./nebula-runs";
 import { nativeNotifications } from "./notifications";
 import { opencodeLinks, opencodeToken, servedOpencodeOrigin } from "./opencode-web";
 import { orphanedChildren } from "./orphans";
@@ -169,7 +170,7 @@ export function phoneSession(
     parentId: parent ? sessionIdentity(parent) : undefined,
     agent: session.agent,
     title: sessionTitle(session),
-    /** The computer the session runs on: this machine's short hostname, or a remote device's configured name. Cloud tasks have none. */
+    /** The computer the session runs on: this machine's short hostname, a remote device's configured name, or a Nebula run's own computer. Other cloud tasks have none. */
     computer: sessionComputer(session),
     cwd: sessionDirectory(session),
     /** The repository a worktree belongs to, which the phone groups by as the list does. */
@@ -196,6 +197,9 @@ export function phoneSession(
     /** When the person last attached to or typed in its terminal here, so a phone clears what they have read. */
     seenAt,
     handoff: phoneHandoff(session, codexHost, opencodeLink),
+    /** A Nebula run's Channel or workspace, and its Nebula agent and that agent's current step. */
+    group: session.place.kind === "cloud" ? session.place.nebula?.group : undefined,
+    doing: session.place.kind === "cloud" ? session.place.nebula?.doing : undefined,
     /** How far its branch has got: no pull request yet, its checks, or merged. Cloud tasks have none. */
     stage: session.place.kind === "cloud" ? undefined : stageOf(prs[0]),
     /** The most urgent of `prs`, for phones that show one. */
@@ -344,6 +348,8 @@ export function startServer({
     write: writable(),
     sort: order(),
     sessions: [] as ReturnType<typeof phoneSession>[],
+    /** Nebula runs, apart from the sessions because an app from before them refuses a whole list naming an unknown agent. */
+    runs: [] as ReturnType<typeof phoneSession>[],
   };
   let listed: Session[] = [];
   const offered = () => offer(listed, settings());
@@ -850,7 +856,12 @@ export function startServer({
             .catch(() => {});
         }
         // A list that failed to load keeps the last decision rather than letting the computer sleep mid-turn.
-        awake(keepingAwake() && sessions.some((session) => !session.remote && session.activity === "working"));
+        awake(
+          keepingAwake() &&
+            sessions.some(
+              (session) => !session.remote && session.place.kind !== "cloud" && session.activity === "working",
+            ),
+        );
       }
       const codexHost = sessions.some((row) => !row.remote && row.agent === "codex" && row.place.kind !== "cloud")
         ? await codexRemoteHost()
@@ -872,16 +883,19 @@ export function startServer({
         sequence: snapshot.sequence + 1,
         // Phones time freshness from this, so it moves only on a full successful load.
         updatedAt: nativeStale ? snapshot.updatedAt : Date.now(),
-        sessions: sessions.map((session) =>
-          phoneSession(
-            session,
-            parents.get(session),
-            codexHost.id,
-            opencodeLink,
-            session.place.kind === "kiln" ? looked.get(session.place.name) : undefined,
-            found.get(session),
+        sessions: sessions
+          .filter((session) => !isNebulaRun(session))
+          .map((session) =>
+            phoneSession(
+              session,
+              parents.get(session),
+              codexHost.id,
+              opencodeLink,
+              session.place.kind === "kiln" ? looked.get(session.place.name) : undefined,
+              found.get(session),
+            ),
           ),
-        ),
+        runs: sessions.filter(isNebulaRun).map((session) => phoneSession(session)),
         problem,
         write: writable(),
         sort: order(),

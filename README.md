@@ -251,6 +251,10 @@ Desktop notifications fire only when a top-level session goes from working to ne
 
 Claude cloud sessions retain their provider status and verified HTTPS links, and open in a browser. They cannot be closed or prompted from kiln.
 
+Kiln also lists your [Nebula](https://nebula.gg) agent runs in every workspace while they work or wait for you, whether a run is in the cloud or on one of your computers. The computer column says which, runs are grouped by Channel, and the footer names the Nebula agent and its current step. `Enter` opens the run's thread in a browser. A run whose own session kiln already lists, here or on a remote device, appears once, as that session. This needs the `nebula-ai` CLI on `PATH`, signed in, in a version that has `nebula-ai runs list`; without it kiln lists no runs and shows no error.
+
+<img src="assets/nebula.png" alt="Two Nebula runs in one Channel, one in the cloud and one on another computer" />
+
 ## Edits
 
 <img src="assets/edits.png" alt="Edits by prompt" /> <img src="assets/edits-file.png" alt="A file with the lines each agent wrote marked" />
@@ -285,6 +289,7 @@ zoxide = true
 cloud = true
 notifications = true
 claude_cloud = false
+nebula = true
 remote_control = true
 edit_messages = true
 keep_awake = true
@@ -303,7 +308,7 @@ Set an agent command to `[]` to hide it from the new-session picker. `detach_key
 
 `sort` accepts `project`, `directory`, `last_active`, `age` and `harness`. `project` groups sessions by git repository, with linked worktrees under the repository that owns them; a directory outside git is its own group. Within a group, sessions are ordered by their most recent provider update, and the time since that update fades from green to grey as it ages. Branches are reread from the session directory on refresh.
 
-Claude cloud listing is opt-in because it uses Claude's internal API. It reads an existing OAuth login and never accepts arbitrary API origins. Cloud reads are cached and refreshed asynchronously at most once per minute; provider failures retain the last successful list and show an error.
+Claude cloud listing is opt-in because it uses Claude's internal API. It reads an existing OAuth login and never accepts arbitrary API origins. Cloud reads are cached and refreshed asynchronously, Claude at most once per minute, and Nebula every 30 seconds while a run is listed or every minute otherwise, once for every kiln on the computer; provider failures retain the last successful list and show an error. `nebula = false` leaves Nebula runs out, and `cloud = false` leaves out both.
 
 ## Remote devices
 

@@ -14,6 +14,8 @@ Supported top-level settings:
   It requires a desktop notification service; approval pauses are not completion.
 - `claude_cloud`: boolean, default `false`; uses Claude's internal cloud API and
   existing login. Enable alongside `cloud` for Claude cloud rows.
+- `nebula`: boolean, default `true`; with `cloud`, lists the signed-in person's Nebula runs, in the cloud
+  and on any computer, through `nebula-ai runs list`. Lists none without that CLI or a sign-in.
 - `pr_messages`: boolean, default `false`; `kiln serve` messages a session's agent when its pull
   request's checks fail, it conflicts, gets a review or merges. Needs `gh` and the `kiln setup` service.
 - `[agents]`: `claude`, `codex`, `opencode`, `pi`, `muse` and `agy` are arrays of command arguments. An empty

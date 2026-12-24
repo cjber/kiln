@@ -6,6 +6,7 @@ import { agentColor, createEditsView } from "./edits-view";
 import { closeSession, createSession, type Outcome, openSession, sessionAction } from "./launcher";
 import { post } from "./mailbox";
 import { flushInBackground, reachable, route, terminal } from "./messages";
+import { isNebulaRun } from "./nebula-runs";
 import { nativeNotifications } from "./notifications";
 import { type PullRequest, pullRequests, type Stage, stageOf } from "./pull-requests";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
@@ -106,7 +107,9 @@ function startChoices(settings: Settings): AgentChoice[] {
 }
 
 function label(session: Session): string {
-  return session.place.kind === "cloud" ? session.place.title : tilde(sessionDirectory(session));
+  if (session.place.kind !== "cloud") return tilde(sessionDirectory(session));
+  const { nebula, title } = session.place;
+  return nebula ? [nebula.group, nebula.doing].filter(Boolean).join(" · ") : title;
 }
 
 const graphemes = new Intl.Segmenter();
@@ -685,9 +688,10 @@ export function createApp({
     );
     const anyAccount = sessions.some((session) => session.account !== undefined);
     const showAccount = width >= 60 && anyAccount;
-    // The pc column appears once remotes are configured or listed, sized to the longest computer name, while
-    // the title keeps at least 12 columns beside it.
-    const anyComputer = settings.remotes.length > 0 || sessions.some((session) => session.remote);
+    // The pc column appears once remotes are configured or listed, or a Nebula run is, sized to the longest computer
+    // name, while the title keeps at least 12 columns beside it.
+    const anyComputer =
+      settings.remotes.length > 0 || sessions.some((session) => session.remote || isNebulaRun(session));
     const computerWidth = Math.max(
       4,
       Math.min(20, Math.max(0, ...sessions.map((session) => displayWidth(sessionComputer(session) ?? ""))) + 2),
