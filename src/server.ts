@@ -670,8 +670,8 @@ export function startServer({
             computers: startComputers(current),
           });
         }
+        // A start or resume can take minutes, and Bun closes a connection that is quiet for ten seconds.
         if (request.method === "POST" && path === "/v1/sessions") {
-          // A start on another computer can take minutes, and Bun closes a connection that is quiet for ten seconds.
           server.timeout(request, 0);
           return response(await startSession(device, request));
         }
@@ -681,8 +681,10 @@ export function startServer({
         const action = path.match(/^\/v1\/sessions\/([^/]+)\/(view|interrupt|prompt|files|file|resume|edits)$/);
         if (action?.[1] && action[2] === "edits" && request.method === "GET")
           return response(sessionEdits(decodeURIComponent(action[1])));
-        if (action?.[1] && action[2] === "resume" && request.method === "POST")
+        if (action?.[1] && action[2] === "resume" && request.method === "POST") {
+          server.timeout(request, 0);
           return response(await resumeSession(decodeURIComponent(action[1])));
+        }
         if (action?.[1] && action[2] === "view" && request.method === "GET")
           return response(
             await viewSession(decodeURIComponent(action[1]), new URL(request.url).searchParams.get("cursor")),

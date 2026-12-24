@@ -26,8 +26,8 @@ class Connection(
     },
 ) {
     /**
-     * Another computer gets up to four minutes to start a session; giving up sooner invites a
-     * second one.
+     * A session gets up to four minutes to start or resume, longer on another computer; giving up
+     * sooner invites a second one.
      */
     private val startClient =
         client
@@ -175,6 +175,7 @@ class Connection(
             "POST",
             "/v1/sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/resume",
             JSONObject(),
+            startClient,
         ) { body, problem ->
             val terminal = body?.let { runCatching { parseStarted(it) }.getOrNull() }
             done(terminal, if (body != null && terminal == null) "Invalid response" else problem)

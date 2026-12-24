@@ -93,21 +93,25 @@ class ConnectionTest {
     }
 
     @Test
-    fun startSessionWaitsForASlowComputer() =
+    fun startAndResumeWaitForASlowComputer() =
         withServer({
             readTimeout(100, TimeUnit.MILLISECONDS)
             callTimeout(200, TimeUnit.MILLISECONDS)
         }) { server, connection ->
             val results = LinkedBlockingQueue<Pair<String?, String>>()
             val host = Host(server.url("/").toString().removeSuffix("/"), "machine", "t".repeat(43))
-            server.enqueue(
-                MockResponse()
-                    .setHeadersDelay(600, TimeUnit.MILLISECONDS)
-                    .setBody("""{"terminal":"claude-1"}""")
-            )
+            repeat(2) {
+                server.enqueue(
+                    MockResponse()
+                        .setHeadersDelay(600, TimeUnit.MILLISECONDS)
+                        .setBody("""{"terminal":"claude-1"}""")
+                )
+            }
             connection.startSession(host, Agent.CLAUDE, "/repo", "go", null, "work-box") { t, p ->
                 results.add(t to p)
             }
+            assertEquals("claude-1" to "", results.poll(3, TimeUnit.SECONDS))
+            connection.resume(host, "claude:1") { t, p -> results.add(t to p) }
             assertEquals("claude-1" to "", results.poll(3, TimeUnit.SECONDS))
         }
 
