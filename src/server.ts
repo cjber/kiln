@@ -11,7 +11,7 @@ import { collisionWatch, warn } from "./collisions";
 import { conversationReader, namedFiles, remoteConversation } from "./conversation";
 import { ledgers, turnSummaries } from "./edits";
 import { closeSession, isStopped, remoteTerminal, resumeStopped, startFromPhone } from "./launcher";
-import { pending, post } from "./mailbox";
+import { type Message, pending, post } from "./mailbox";
 import {
   flush,
   flushInBackground,
@@ -229,6 +229,7 @@ export function startServer({
   interval = 2_000,
   idleInterval = 60_000,
   pushInterval = 10_000,
+  sendWait = 5_000,
   opencode = opencodeLinks((origin) => opencodeToken(origin, spawn)),
   tls,
   push = sendPush,
@@ -270,6 +271,8 @@ export function startServer({
   idleInterval?: number;
   /** Refresh period with no phone connected but a phone registered for pushes. */
   pushInterval?: number;
+  /** The most time sending a prompt from the phone waits for delivery before answering it is on its way. */
+  sendWait?: number;
   /** Only the QA harness serves TLS itself; a real server sits behind Tailscale Serve or the user's tunnel. */
   tls?: Bun.TLSOptions;
   push?: (target: Parameters<typeof sendPush>[0], alert: PushAlert) => ReturnType<typeof sendPush>;
@@ -418,6 +421,8 @@ export function startServer({
       return [];
     }
   };
+  /** The last message to each session whose delivery failed after the phone was told it was on its way. */
+  const lateFailures = new Map<string, { message: Message; reason: string }>();
   const sendMessage = async (device: { id: string; name: string }, id: string, request: Request) => {
     writeSettings();
     const body = await jsonBody(request, 4 * promptLimit, "Invalid message");
@@ -429,24 +434,59 @@ export function startServer({
     if (!recipient) throw new Refusal(404, "That session is not running");
     const way = route(recipient, undefined, phoneSender(device.name));
     if ("refused" in way) throw new Refusal(409, `That session cannot receive messages: ${way.refused}`);
+    const identity = sessionIdentity(recipient);
     let message: ReturnType<typeof post>;
     try {
       const key = body.id === undefined ? undefined : `phone-${device.id}-${body.id}`;
       // The mailbox is read under the session's identity, whichever of its names the phone still holds.
-      message = post(phoneSender(device.name), sessionIdentity(recipient), text, undefined, undefined, key);
+      message = post(phoneSender(device.name), identity, text, undefined, undefined, key);
     } catch (error) {
       throw new Refusal(429, error instanceof Error ? error.message : "Too many messages");
     }
-    const outcome = (await deliver(listed)).find((item) => item.message.id === message.id);
-    // Another pass claimed it first, which is a delivery too, as `kiln msg send` reports it.
-    if (outcome && !outcome.delivered) return { delivered: false, reason: outcome.reason };
-    // Claude frames a message on its inbox socket as another session's, so it will not take it as the owner's approval.
-    return "push" in way && way.push === "claude"
-      ? {
-          delivered: true,
-          note: "This session reads it as another agent's message and cannot take it as an approval. Resume it through kiln to approve from the phone.",
-        }
-      : { delivered: true };
+    lateFailures.delete(identity);
+    // SSH delivery to another computer can take minutes, past Bun's quiet timeout and the phone's own.
+    const delivery = Promise.resolve().then(() => deliver(listed));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const outcomes = await Promise.race([
+        delivery,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), sendWait);
+        }),
+      ]);
+      if (!outcomes) {
+        void delivery
+          .then(
+            (all) => all.find((item) => item.message.id === message.id),
+            (error: unknown) => ({
+              message,
+              delivered: false as const,
+              reason: error instanceof Error ? error.message : String(error),
+            }),
+          )
+          .then((late) => {
+            // One still in the mailbox is listed from there and may yet be delivered.
+            if (late && !late.delivered && !pending().some((item) => item.id === message.id))
+              lateFailures.set(identity, late);
+          });
+        return {
+          delivered: false,
+          reason: recipient.remote ? `It is on its way to ${recipient.remote.device.name}` : "It is on its way",
+        };
+      }
+      const outcome = outcomes.find((item) => item.message.id === message.id);
+      // Another pass claimed it first, which is a delivery too, as `kiln msg send` reports it.
+      if (outcome && !outcome.delivered) return { delivered: false, reason: outcome.reason };
+      // Claude frames a message on its inbox socket as another session's, so it will not take it as the owner's approval.
+      return "push" in way && way.push === "claude"
+        ? {
+            delivered: true,
+            note: "This session reads it as another agent's message and cannot take it as an approval. Resume it through kiln to approve from the phone.",
+          }
+        : { delivered: true };
+    } finally {
+      clearTimeout(timer);
+    }
   };
   const resumeSession = async (id: string) => {
     const current = writeSettings();
@@ -480,12 +520,22 @@ export function startServer({
     const session = listedSession(id);
     const abilities = sessionAbilities(session);
     const prompt = waitingOn(session) ?? null;
+    const identity = sessionIdentity(session);
     // Mailbox messages are separate from the provider transcript until delivery, so the phone can show them now.
     const queued = pending()
-      .filter((message) => message.to === sessionIdentity(session))
+      .filter((message) => message.to === identity)
       .map(({ id: messageId, from, body, createdAt }) => ({ id: messageId, from, text: body, at: createdAt }));
+    const late = lateFailures.get(identity);
+    if (late) {
+      const { id: messageId, from, body, createdAt } = late.message;
+      queued.push({ id: messageId, from, text: body, at: createdAt });
+    }
     // Why they wait, so the phone can say they send by themselves; read only while something waits.
-    const waiting = queued.length ? (heldBecause(session, undefined, queued[0]?.from) ?? null) : null;
+    const waiting = late
+      ? late.reason
+      : queued.length
+        ? (heldBecause(session, undefined, queued[0]?.from) ?? null)
+        : null;
     if (session.remote && abilities.read) {
       const { device, name } = session.remote;
       try {

@@ -9,6 +9,9 @@ verbatim.
 
 ## [Unreleased]
 
+- **Send from the phone to a session on a slow or distant computer.** The phone hears within five seconds that the message is on its way, instead of showing an error for a message that was still being delivered. If delivery then fails, the message stays in the conversation with the reason until you send another.
+- **Agents share pages by private link.** The kiln skill tells an agent on another computer to give you a link that opens where you are, never its own `localhost`.
+
 ## [0.48.0] - 2026-12-24
 
 - **Choose which computer a new session starts on.** With remotes configured, Tab in the new-session picker cycles any computer, this computer and each remote, and the web and Android forms offer the same choice. Any computer lets kiln choose as before. A computer you name is the only one tried: when it cannot start the session, kiln says why and starts nothing elsewhere.
