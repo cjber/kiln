@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-24
+
 - **Choose which computer a new session starts on.** With remotes configured, Tab in the new-session picker cycles any computer, this computer and each remote, and the web and Android forms offer the same choice. Any computer lets kiln choose as before. A computer you name is the only one tried: when it cannot start the session, kiln says why and starts nothing elsewhere.
 - **The phone and web app wait for a slow start or resume.** Kiln closed the connection after ten seconds and the phone gave up after fifteen, so a session that was still starting looked failed and a second try could start another.
 - **Sessions on a computer that cannot be reached show offline.** A remote computer that stops answering keeps its last list, and after five minutes its sessions show `offline` with when it last answered instead of `unknown`. Their statuses return once the computer answers again. The phone, web app and `kiln msg list` show `offline` too, and a stopped session there cannot be resumed while its computer is offline.
