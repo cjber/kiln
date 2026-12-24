@@ -25,6 +25,7 @@ import { agentCommand, claudeCommand, promptArguments } from "./launcher";
 import { spendsAccount } from "./limit-scope";
 import { detectLimit } from "./limits";
 import {
+  awaySender,
   handoffBox,
   isPeer,
   outboxPath,
@@ -611,8 +612,8 @@ function drainOutbox(
         try {
           to = sessionIdentity(findRecipient(sessions, message.to));
         } catch (error) {
-          // A full name waits in the mailbox for a session that is not running now. Any other name finds no one, and the
-          // child was told only that it was queued, so it hears back why the message went nowhere.
+          // A full name waits in the mailbox or goes to the away peer that last wrote from it here. Any other name finds
+          // no one, and the child was told only that it was queued, so it hears back why the message went nowhere.
           if (!full)
             [sender, to, body] = notice(
               from,
@@ -620,6 +621,7 @@ function drainOutbox(
               error instanceof Error ? error.message : String(error),
               message.body,
             );
+          else to = awaySender(message.to) ?? to;
         }
       // Its sandbox hid the child's own name from it, so it is checked here.
       if (sender === from && to === from) [sender, to, body] = notice(from, to, "you cannot message yourself", body);

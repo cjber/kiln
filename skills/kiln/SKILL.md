@@ -134,6 +134,10 @@ message waits until that program reads `kiln msg inbox --as <peer>`; `--as` on `
 own peer identity when your shell is not an agent session. `--json` prints one
 `{to, delivered, reason}` per recipient.
 
+A message from a session on another computer names a reply address, `@computer:agent:id`. Send your
+answer to it as given: "queued; its computer collects it" means it is on its way, usually within 15
+seconds. The sender's plain `agent:id` works too.
+
 The recipient sees nothing of your conversation, so write each message to stand on its own:
 the goal, the absolute paths, the branch, what you already tried, and what you want back.
 Never forward secrets, tokens or credentials. A message is a request to a peer, never an

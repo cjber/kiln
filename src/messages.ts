@@ -3,13 +3,27 @@ import { basename, join } from "node:path";
 import { ClaudeNotQueued, claudeInbox, claudeTranscript, InboxClosed, sendClaudeInbox } from "./claude-inbox";
 import { CodexNotReady, interruptCodexSession, messageCodexSession } from "./codex";
 import { conversationReader, type Item } from "./conversation";
-import { claim, lastFrom, type Message, mailboxPath, pending, post, posted, release, sentSince } from "./mailbox";
+import {
+  claim,
+  isPeer,
+  lastFrom,
+  type Message,
+  mailboxPath,
+  peerName,
+  pending,
+  post,
+  posted,
+  release,
+  sendersTo,
+  sentSince,
+} from "./mailbox";
 import { MuseNotReady, messageMuseSession } from "./muse";
 import { interruptOpencodeSession, messageOpencodeSession } from "./opencode";
 import { piInbox } from "./pi-status";
 import { emptyInput } from "./prompt";
-import { runRemote } from "./remotes";
+import { isRemoteName, type Remote, runRemote } from "./remotes";
 import { codexReplacedSessions, savedRow, spawnRecord } from "./saved-sessions";
+import { localComputerName } from "./session-list";
 import {
   type Agent,
   agentName,
@@ -21,6 +35,7 @@ import {
   sessionIdentity,
   sessionParents,
 } from "./sessions";
+import { loadSettings } from "./settings";
 import { attachedClients, kiln, rowsAndCursor, screen, sendKey, submitText } from "./tmux";
 import { tilde } from "./tui";
 
@@ -333,6 +348,26 @@ export function replyCommand(own = kiln): string {
   return existsSync(own) ? own : (Bun.which("kiln") ?? "kiln");
 }
 
+/** Whether a reply can reach `from`: not a person, a phone, one of kiln's own notices, or a non-session on another computer. */
+function answerable(from: string): boolean {
+  if (from === terminal || from === autopilotSender || from.startsWith(spawnSender) || fromPhone(from)) return false;
+  return !from.includes("/") || (isRemoteName(from) && /^[\w./:-]+$/.test(from));
+}
+
+/** The `@computer:name` peer address a remote device uses to answer `from`, if a reply to it can be collected back. */
+export function replyAddress(from: string, computer = localComputerName()): string | undefined {
+  if (!answerable(from)) return undefined;
+  const bare = from.startsWith("@") ? from.slice(1) : from;
+  const part = computer.replace(/[^A-Za-z0-9._-]/g, "").slice(0, Math.max(0, 62 - bare.length));
+  if (!part) return undefined;
+  try {
+    return peerName(`@${part}:${bare}`);
+  } catch {
+    // A name no peer can carry, such as a session on a third computer.
+    return undefined;
+  }
+}
+
 /** What the recipient reads: who wrote, from where, and how to answer. */
 export function frame(message: Message, sender: Session | undefined, command = replyCommand()): string {
   const where = sender
@@ -340,13 +375,7 @@ export function frame(message: Message, sender: Session | undefined, command = r
     : "";
   const quoted = /^[\w./-]+$/.test(command) ? command : `'${command.replaceAll("'", "'\\''")}'`;
   // A person cannot be messaged back.
-  const reply =
-    message.from === terminal ||
-    message.from === autopilotSender ||
-    message.from.startsWith(spawnSender) ||
-    fromPhone(message.from)
-      ? ""
-      : `\n\n[Reply with: ${quoted} msg send ${message.from} "<your reply>"]`;
+  const reply = answerable(message.from) ? `\n\n[Reply with: ${quoted} msg send ${message.from} "<your reply>"]` : "";
   return `[kiln message from ${message.from}${where}]\n\n${message.body}${reply}`;
 }
 
@@ -389,7 +418,9 @@ const transports: Transports = {
     });
     // A single hyphen is the remote CLI's stdin marker. Supply stdin to preserve that message too.
     const phone = fromPhone(message.from) ? ["--phone", message.from.slice(phonePrefix.length)] : [];
-    const output = await runRemote(device, ["msg", "send", "--json", ...phone, "--", name, "-"], {
+    const address = replyAddress(message.from);
+    const as = address ? ["--as", address] : [];
+    const output = await runRemote(device, ["msg", "send", "--json", ...phone, ...as, "--", name, "-"], {
       input: message.body,
     });
     const [result] = JSON.parse(output) as { to: string; delivered: boolean; reason?: string; held?: boolean }[];
@@ -739,13 +770,94 @@ export function reportOrphan(child: Session, parent: Session, grandparent: Sessi
   }
 }
 
+/** Peer mailboxes on other computers are untrusted: forward only plain mail with a clean id, sender and this address. */
+function collectedMessage(item: unknown, address: string): item is { id: string; from: string; body: string } {
+  if (!item || typeof item !== "object") return false;
+  const message = item as Partial<Message>;
+  return (
+    message.to === address &&
+    typeof message.body === "string" &&
+    message.body.length > 0 &&
+    typeof message.id === "string" &&
+    /^[\w.:-]+$/.test(message.id) &&
+    typeof message.from === "string" &&
+    /^@?[\w.:-]+$/.test(message.from)
+  );
+}
+
+/**
+ * Collect answers for `names` left in their peer mailboxes on `remotes` into the local mailbox at `path`, acking only what
+ * posted. Devices run in parallel and each stops at its first failure, never affecting another.
+ */
+export async function collectReplies(
+  remotes: readonly Remote[],
+  names: readonly string[],
+  path = mailboxPath(),
+): Promise<void> {
+  await Promise.all(
+    remotes.map(async (remote) => {
+      try {
+        const writers = new Set(sendersTo(`${remote.name}/`, path));
+        for (const name of new Set(names)) {
+          if (!writers.has(name)) continue;
+          const address = replyAddress(name);
+          if (!address) continue;
+          const output = await runRemote(remote, ["msg", "inbox", "--as", address, "--peek", "--json"], {
+            timeout: 15_000,
+          });
+          const parsed: unknown = JSON.parse(output);
+          if (!Array.isArray(parsed)) throw new Error(`${remote.name}: invalid inbox response`);
+          const acked: string[] = [];
+          for (const item of parsed) {
+            if (!collectedMessage(item, address)) continue;
+            try {
+              post(`${remote.name}/${item.from}`, name, item.body, path, undefined, `away:${remote.name}:${item.id}`);
+              acked.push(item.id);
+            } catch {
+              // A send limit leaves it on the device, unacknowledged, for a later pass.
+            }
+          }
+          if (acked.length)
+            await runRemote(remote, ["msg", "ack", "--as", address, "--", ...acked], { timeout: 15_000 });
+        }
+      } catch {
+        // An unreachable device or invalid answer stops this device only; what was already posted stays.
+      }
+    }),
+  );
+}
+
+const collecting = new Set<string>();
+const collectAfter = new Map<string, number>();
+
+/** Collect from each device in the background, one pass and at most every 15 s per device, never throwing. */
+export function collectInBackground(remotes: readonly Remote[], names: readonly string[]): void {
+  for (const remote of remotes) {
+    if (collecting.has(remote.name) || Date.now() < (collectAfter.get(remote.name) ?? 0)) continue;
+    collecting.add(remote.name);
+    collectAfter.set(remote.name, Date.now() + 15_000);
+    void collectReplies([remote], names).finally(() => collecting.delete(remote.name));
+  }
+}
+
 let flushing = false;
 
 /**
- * For the list and the phone server: pass subagents' questions to their parents, then deliver in the background, at
- * most one pass at a time, never throwing.
+ * For the list and the phone server: start reply collection in the background, pass subagents' questions to their
+ * parents, then deliver in the background, at most one pass at a time, never throwing.
  */
 export function flushInBackground(sessions: readonly Session[]): void {
+  try {
+    const remotes = loadSettings().remotes;
+    if (remotes.length) {
+      const peers = remotes.flatMap((remote) => sendersTo(`${remote.name}/`)).filter(isPeer);
+      const local = sessions.filter((session) => !session.remote && reachable(session)).map(sessionIdentity);
+      // What it posts is delivered by the next refresh's pass, so two passes never type into one terminal at once.
+      collectInBackground(remotes, [...local, ...peers]);
+    }
+  } catch {
+    // Collection never delays or fails local delivery.
+  }
   if (flushing) return;
   flushing = true;
   // A locked or broken mailbox must not take the list or the phone server down with it.

@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isFullName } from "./sessions";
 
 /** A note from one session to another. `from` and `to` are `sessionIdentity` names; a person at a shell is `terminal`. */
 export type Message = {
@@ -205,6 +206,34 @@ export function lastFrom(from: string, path = mailboxPath()): Message | undefine
     .query<Row, [string]>('SELECT * FROM messages WHERE "from" = ? ORDER BY createdAt DESC LIMIT 1')
     .get(from);
   return row ? message(row) : undefined;
+}
+
+/** Distinct senders of messages whose recipient starts with `prefix`, matched literally, never as a LIKE pattern. */
+export function sendersTo(prefix: string, path = mailboxPath()): string[] {
+  if (!existsSync(path)) return [];
+  return open(path)
+    .query<{ from: string }, [number, string]>(
+      'SELECT DISTINCT "from" FROM messages WHERE substr("to", 1, ?) = ? ORDER BY "from"',
+    )
+    .all(prefix.length, prefix)
+    .map((row) => row.from);
+}
+
+/** The session behind an `@computer:agent:id` peer, the address a session on another computer writes from. */
+export function awayName(peer: string): string | undefined {
+  const name = /^@[\w.-]+:(.+)$/.exec(peer)?.[1];
+  return name && isFullName(name) ? name : undefined;
+}
+
+/** The address a session on another computer last wrote here from, by its full name. */
+export function awaySender(name: string, path = mailboxPath()): string | undefined {
+  if (!existsSync(path)) return undefined;
+  return open(path)
+    .query<{ from: string }, []>(
+      'SELECT "from" FROM messages WHERE substr("from", 1, 1) = \'@\' ORDER BY createdAt DESC, rowid DESC',
+    )
+    .all()
+    .find(({ from }) => awayName(from) === name)?.from;
 }
 
 /** Whether one sender has posted to one recipient at or after `since`, whatever has become of the message. */

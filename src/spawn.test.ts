@@ -1719,6 +1719,32 @@ test("an exit watcher relays what a sandboxed child left in its outbox, as from 
   }
 });
 
+test("an outbox full name that matches no session goes to the awaySender peer that last wrote from it", async () => {
+  const state = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(paneDir, "outbox-away-state");
+  const name = "outbox-away-child";
+  const discovery = spyOn(sessions, "listSessions").mockResolvedValue([]);
+  try {
+    expect(start(name, paneDir, ["sleep", "60"], "outbox-away", true)).toBe(true);
+    recordSpawn({ agent: "codex", id: "outbox-away-thread", cwd: paneDir, startedAt: Date.now(), pane: name });
+    const away = "@desk:claude:away-parent";
+    mailbox.post(away, "claude:here", "earlier from the session away");
+    mkdirSync(outboxPath(name), { recursive: true });
+    writeOutbox(outboxPath(name), "claude:away-parent", "reply from the child");
+    kill(name);
+    await reportSpawnExit(name, "codex:outbox-away-thread", "claude:outbox-parent", "");
+    expect(peekUnread(away).map(({ from, to, body }) => ({ from, to, body }))).toEqual([
+      { from: "codex:outbox-away-thread", to: away, body: "reply from the child" },
+    ]);
+    expect(peekUnread("claude:away-parent")).toEqual([]);
+  } finally {
+    discovery.mockRestore();
+    kill(name);
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+  }
+});
+
 test("the host relays one handoff receipt from its successor's outbox while the process is live", async () => {
   const state = Bun.env.XDG_STATE_HOME;
   const outbox = Bun.env.KILN_OUTBOX;

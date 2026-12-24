@@ -4,12 +4,15 @@ import { parseArgs } from "node:util";
 import { conversationReader, namedConversationReader, type Page, remoteConversation } from "./conversation";
 import {
   acknowledge,
+  awayName,
+  awaySender,
   handoffBox,
   handoffReceipt,
   isPeer,
   peekUnread,
   peerName,
   post,
+  sendersTo,
   takeUnread,
   writeOutbox,
 } from "./mailbox";
@@ -17,6 +20,8 @@ import {
   agentAncestor,
   callerIdentity,
   callerReplacedSessions,
+  collectInBackground,
+  collectReplies,
   findRecipient,
   flush,
   frame,
@@ -93,10 +98,37 @@ async function observe(
 
 const sessions = async () => (await observe()).sessions;
 
-/** A session by name. One a failed listing may have left out is not called exited or unknown. */
-async function recipient(name: string): Promise<Session> {
-  const found = await observe(name);
-  return findRecipient(found.sessions, name, undefined, found.missing);
+/**
+ * A single recipient: locally first, then by bare full name on configured remotes, then (with `peers`) the
+ * `@computer:name` peer that last wrote from it. A session comes with the session list containing it, for `flush`.
+ */
+async function locate(
+  name: string,
+  { peers = false, skipRemotes = false }: { peers?: boolean; skipRemotes?: boolean } = {},
+): Promise<{ session?: Session; peer?: string; sessions: Session[] }> {
+  const local = await observe(name);
+  try {
+    return { session: findRecipient(local.sessions, name, undefined, local.missing), sessions: local.sessions };
+  } catch (error) {
+    if (!isFullName(name)) throw error;
+    if (!skipRemotes && loadSettings().remotes.length > 0) {
+      let listed: Session[] | undefined;
+      try {
+        listed = (await observe(undefined, true)).sessions;
+      } catch {
+        // A failed remote listing still falls through to awaySender.
+      }
+      if (listed) {
+        const matches = listed.filter((session) => session.remote?.name === name);
+        if (matches.length > 1)
+          throw new Error(`${name} matches ${matches.map(sessionIdentity).join(", ")}; give device/name`);
+        if (matches[0]) return { session: matches[0], sessions: listed };
+      }
+    }
+    const away = peers ? awaySender(name) : undefined;
+    if (away) return { peer: away, sessions: local.sessions };
+    throw error;
+  }
 }
 
 /**
@@ -114,8 +146,9 @@ function queueUnseen(
 ): { to: string; delivered: false; reason: string } {
   if (name === undefined) throw new Error(`${hidden}; name the recipient, and kiln delivers it from outside`);
   if (name === me) throw new Error("you cannot message yourself");
+  // The outbox's relay finds an away sender itself: this sandbox cannot open the mailbox.
   if (outbox) writeOutbox(outbox, name, body);
-  else if (isFullName(name) || isRemoteName(name) || isPeer(name)) post(me ?? terminal, name, body);
+  else if (isFullName(name) || isRemoteName(name) || isPeer(name)) post(me ?? terminal, awaySender(name) ?? name, body);
   else
     throw new Error(
       `${hidden}; name the recipient in full, as agent:id or device/agent:id, and kiln delivers it from outside`,
@@ -136,7 +169,13 @@ async function transcriptReader(name: string): Promise<(cursor?: string) => Page
   if (remote) return (cursor) => remoteConversation(remote, name.slice(remote.name.length + 1), cursor);
   const named = namedConversationReader(name);
   if (named) return named;
-  const reader = conversationReader(await recipient(name));
+  const { session } = await locate(name);
+  if (!session) throw new Error(`no running session is called ${name}; run kiln msg list`);
+  if (session.remote) {
+    const { device, name: remoteName } = session.remote;
+    return (cursor) => remoteConversation(device, remoteName, cursor);
+  }
+  const reader = conversationReader(session);
   if (!reader) throw new Error("this session has no readable transcript");
   return reader;
 }
@@ -241,7 +280,7 @@ export async function runMsgCli(args: string[]): Promise<void> {
         const parent = parents.get(session);
         return {
           name: sessionIdentity(session),
-          aliases: sessionAliases(session),
+          aliases: session.remote ? [...sessionAliases(session), session.remote.name] : sessionAliases(session),
           agent: session.agent,
           computer: sessionComputer(session),
           title: session.title,
@@ -303,11 +342,20 @@ export async function runMsgCli(args: string[]): Promise<void> {
         console.log(values.json ? JSON.stringify([result], null, 2) : `${result.to}: queued; ${result.reason}.`);
         return;
       }
-      const observed = peer === undefined ? await observe(name) : { sessions: [], missing: undefined };
-      const found = observed.sessions;
-      const chosen = (
-        peer !== undefined ? [] : name === undefined ? found : [findRecipient(found, name, undefined, observed.missing)]
-      ).filter((session) => sessionIdentity(session) !== me);
+      const located: Awaited<ReturnType<typeof locate>> =
+        peer !== undefined
+          ? { peer, sessions: [] }
+          : name === undefined
+            ? { sessions: await sessions() }
+            : await locate(name, {
+                peers: true,
+                // Another kiln passed this on to a session here; a miss is its answer, not a reason to pass it on again.
+                skipRemotes: values.phone !== undefined || (as !== undefined && /^@[\w.-]+:/.test(as)),
+              });
+      const { peer: peerTarget, sessions: found } = located;
+      const candidates = located.session ? [located.session] : name === undefined ? found : [];
+      const chosen = candidates.filter((session) => sessionIdentity(session) !== me);
+      if (peerTarget !== undefined && peerTarget === me) throw new Error("you cannot message yourself");
       // A message that no transport can ever hand to a run is refused, not queued for a reader that never comes.
       const refusals = chosen.flatMap((session) => {
         const way = route(session, undefined, from);
@@ -328,19 +376,21 @@ export async function runMsgCli(args: string[]): Promise<void> {
         return;
       }
       const recipients =
-        peer !== undefined
-          ? [peer]
+        peerTarget !== undefined
+          ? [peerTarget]
           : chosen.map(sessionIdentity).filter((recipient) => !refusals.some((refusal) => refusal.to === recipient));
       if (!recipients.length && !refusals.length) throw new Error("there is no other session to message");
       const sent = recipients.map((recipient) => post(from, recipient, body));
-      const outcomes = peer === undefined ? await flush(found, { recipients: new Set(recipients) }) : [];
+      const outcomes = peerTarget === undefined ? await flush(found, { recipients: new Set(recipients) }) : [];
       const results = sent.map((message) => {
         const outcome = outcomes.find((item) => item.message.id === message.id);
         if (isPeer(message.to))
           return {
             to: message.to,
             delivered: false,
-            reason: "it is not a running session; it reads the message with kiln msg inbox",
+            reason: awayName(message.to)
+              ? "queued; its computer collects it while kiln runs there"
+              : "it is not a running session; it reads the message with kiln msg inbox",
           };
         return outcome && !outcome.delivered
           ? { to: message.to, delivered: false, reason: outcome.reason }
@@ -353,7 +403,9 @@ export async function runMsgCli(args: string[]): Promise<void> {
             result.delivered
               ? `${result.to}: delivered`
               : isPeer(result.to)
-                ? `${result.to}: queued; read with kiln msg inbox --as ${result.to}`
+                ? awayName(result.to)
+                  ? `${result.to}: queued; its computer collects it while kiln runs there`
+                  : `${result.to}: queued; read with kiln msg inbox --as ${result.to}`
                 : `${result.to}: queued; ${result.reason}. It is delivered when that changes, or read with kiln msg inbox.`,
           );
         for (const refusal of refusals) console.log(`${refusal.to}: not sent; ${refusal.reason}`);
@@ -378,7 +430,15 @@ export async function runMsgCli(args: string[]): Promise<void> {
         }
       };
       let messages = read();
+      const sources = messages.length
+        ? []
+        : loadSettings().remotes.filter((remote) => sendersTo(`${remote.name}/`).includes(me));
+      if (sources.length && !waitSeconds) {
+        await collectReplies(sources, [me]);
+        messages = read();
+      }
       while (!messages.length && Date.now() < deadline) {
+        collectInBackground(sources, [me]);
         await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
         messages = read();
       }
@@ -435,7 +495,8 @@ export async function runMsgCli(args: string[]): Promise<void> {
         as
       )
         break;
-      const session = await recipient(rest[0]);
+      const { session } = await locate(rest[0]);
+      if (!session) throw new Error(`no running session is called ${rest[0]}; run kiln msg list`);
       const name = sessionIdentity(session);
       if (name === me) throw new Error("you cannot interrupt yourself");
       const stopped = await interrupt(session);

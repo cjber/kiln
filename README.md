@@ -355,6 +355,12 @@ The terminal picker, `kiln msg spawn --dir` and paired phone starts use these ro
 rows use names such as `work/claude:abc123` for `kiln attach`,
 `kiln close`, `kiln resume`, and `kiln msg send`, `view` and `interrupt`. `kiln msg list` includes them, with the computer in its own text column when remotes are configured or listed and in `computer` in `--json`.
 
+A session can message one on the other computer with `kiln msg send work/<agent:id>`, and that one can
+answer even when it has no route back: the answer waits on its computer until yours collects it, which
+happens while your list or `kiln serve` runs, or when you read `kiln msg inbox`. Answers arrive within
+about 15 seconds. To list the other computer's sessions, or to message one first, a computer needs its
+own `[[remotes]]` entry.
+
 On clients that show a computer column, a local session names this computer's short hostname and a remote one its configured device name, separate from the title. The terminal list and `kiln msg list` show it when `[[remotes]]` is configured or a remote row is listed; the phone app and web client show it on each row when the sessions listed run on more than one computer, and phone session rows carry `computer` in the API. Session details name the computer where the session runs.
 The device supplies activity and account information. Kiln keeps the last rows if a device is unreachable, with activity unknown until
 the next successful read. Disconnecting leaves the device's sessions running.

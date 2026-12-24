@@ -9,6 +9,7 @@ verbatim.
 
 ## [Unreleased]
 
+- **Replies cross computers.** A session that gets a message from another computer can now answer it, even when its own computer has no `[[remotes]]` route back: the answer waits there until the computer that asked collects it, usually within 15 seconds while its list or `kiln serve` runs. A full `agent:id` name also finds a session on a configured computer, and `kiln msg list --json` gives that name in `aliases`.
 - **Agents account for you being at a different computer.** The kiln skill now tells an agent on another computer that its `localhost`, files and screen do not reach you, so it gives you an address that opens where you are, or a port forward to run there.
 
 ## [0.47.2] - 2026-12-23
