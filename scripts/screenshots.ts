@@ -171,6 +171,41 @@ const demo: Session[] = [
   },
 ];
 
+/** One run in the cloud and one on another computer, in the same Nebula Channel. */
+const demoRuns: Session[] = [
+  {
+    agent: "nebula",
+    cwd: "",
+    lastActiveAt: minutes(3),
+    startedAt: minutes(12),
+    activity: "working",
+    place: {
+      kind: "cloud",
+      id: "turn_demo",
+      title: "Check the nightly build",
+      nebula: { computer: "cloud", group: "#releases", doing: "Nebula · Reading the build log" },
+    },
+  },
+  {
+    agent: "claude",
+    cwd: "",
+    lastActiveAt: minutes(4),
+    startedAt: minutes(9),
+    activity: "waiting",
+    place: {
+      kind: "cloud",
+      id: "rpc_demo",
+      title: "Bump the pinned toolchain",
+      nebula: {
+        deviceRunId: "rpc_demo",
+        computer: "work-pc",
+        group: "#releases",
+        doing: "Builder · Waiting for approval",
+      },
+    },
+  },
+];
+
 const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const cssColor = (value: Color, fallback: string) =>
   typeof value === "string" && value.startsWith("#") ? value : fallback;
@@ -267,7 +302,12 @@ async function shoot(
           loadSkills: () => demoSkills,
         })
       : createApp({
-          initialSettings: defaults,
+          initialSettings: {
+            ...defaults,
+            remotes: [
+              { name: "cloud-dev", device: "dev", paths: [], remoteRoot: "", transport: ["false"], balance: true },
+            ],
+          },
           onQuit: () => {},
           loadQuota: async () => demoQuota,
           loadSessions: async () =>
@@ -309,7 +349,9 @@ async function shoot(
                             }
                           : session,
                       )
-                    : demo,
+                    : name === "nebula"
+                      ? [...demo, ...demoRuns]
+                      : demo,
             ),
         });
   await capture(view, name, keys, expected, initial, rows);
@@ -451,9 +493,10 @@ async function shootEdits(
 
 try {
   await shoot("list", ["j"], ["Codex · fix/retry-backoff", "cloud-dev", "Cache map tiles"]);
+  await shoot("nebula", ["j"], ["#releases", "work-pc", "Builder · Waiting for approval"], "kiln 10 tasks");
   await shoot("unavailable", [], ["status unavailable from provider"]);
   await shoot("archive", ["j", "x"], ["archive Codex in ~/code/atlas? y to confirm"]);
-  await shoot("new", ["n", "l", "l"], ["[Codex]", "h/l or j/k pick agent"]);
+  await shoot("new", ["n", "l", "l", "tab", "tab"], ["[Codex]", "on ‹cloud-dev›"]);
   await shoot("skills", ["p"], ["kiln skills · project"], "kiln skills");
   await shootEdits("edits", [], ["f follow newest edit"]);
   await shootEdits("edits-file", ["enter"], ["]/[ next change"]);

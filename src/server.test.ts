@@ -465,13 +465,21 @@ test("phone rows name their computer for local and remote sessions and leave tit
   expect(phoneSession(remote).computer).toBe("work-box");
   expect(phoneSession(remote).title).toBe("Tidy notes");
 
+  const nebula = { computer: "cloud", group: "#ops", doing: "Nebula · Thinking" };
+  const run: Session = {
+    agent: "nebula",
+    cwd: "",
+    startedAt: 1,
+    activity: "working",
+    place: { kind: "cloud", id: "turn_1", title: "Weekly digest", url: "https://app.nebula.gg/x", nebula },
+  };
   const server = startServer({
     port: 0,
     pairing,
     seen: async () => new Map(),
     interval: 20,
     idleInterval: 20,
-    discover: async () => ({ sessions: [local, remote], problem: "", stale: false }),
+    discover: async () => ({ sessions: [local, remote, run], problem: "", stale: false }),
     prs: pullRequests({ gh: false, exec: async () => "[]" }),
   });
   const origin = `http://127.0.0.1:${server.port}`;
@@ -480,10 +488,11 @@ test("phone rows name their computer for local and remote sessions and leave tit
     if (!paired) throw new Error("pairing failed");
     const headers = { Authorization: `Bearer ${paired.token}` };
     let rows: { computer?: string; title: string }[] = [];
+    let runs: unknown[] = [];
     for (let tick = 0; tick < 50 && rows.length < 2; tick++) {
       const response = await fetch(`${origin}/v1/sessions`, { headers });
       expect(response.status).toBe(200);
-      rows = ((await response.json()) as { sessions: { computer?: string; title: string }[] }).sessions;
+      ({ sessions: rows, runs } = (await response.json()) as { sessions: typeof rows; runs: unknown[] });
       if (rows.length < 2) await Bun.sleep(10);
     }
     expect(rows.map((row) => [row.title, row.computer]).sort()).toEqual(
@@ -492,6 +501,60 @@ test("phone rows name their computer for local and remote sessions and leave tit
         ["Tidy notes", "work-box"],
       ].sort(),
     );
+    // An app that does not know the agent `nebula` refuses a session list naming it, so runs go beside the sessions.
+    expect(runs).toMatchObject([{ agent: "nebula", ...nebula, handoff: { label: "Open in Nebula" } }]);
+  } finally {
+    server.stop();
+    pairing.close();
+  }
+});
+
+test("phone rows carry when an offline computer last answered and are not resumable", async () => {
+  const { pairing } = fixture();
+  const offlineSince = 1_700_000_000_000;
+  const session: Session = {
+    id: "r",
+    agent: "claude",
+    title: "Tidy notes",
+    cwd: "/srv/work",
+    startedAt: 1,
+    lifecycle: "stopped",
+    place: { kind: "remote" },
+    remote: {
+      device: {
+        name: "work-box",
+        device: "device-one",
+        paths: ["/srv"],
+        remoteRoot: "/srv",
+        transport: ["ssh"],
+      },
+      name: "claude:r",
+      repository: "/srv/work",
+      offlineSince,
+    },
+  };
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    idleInterval: 20,
+    discover: async () => ({ sessions: [session], problem: "", stale: false }),
+  });
+  const origin = `http://127.0.0.1:${server.port}`;
+  try {
+    const paired = pairing.exchange(pairing.invite(), "test");
+    if (!paired) throw new Error("pairing failed");
+    const headers = { Authorization: `Bearer ${paired.token}` };
+    let rows: { id: string; offlineSince?: number; resumable: boolean; activity?: string }[] = [];
+    for (let tick = 0; tick < 50 && !rows.length; tick++) {
+      const response = await fetch(`${origin}/v1/sessions`, { headers });
+      expect(response.status).toBe(200);
+      rows = ((await response.json()) as { sessions: typeof rows }).sessions;
+      if (!rows.length) await Bun.sleep(10);
+    }
+    expect(rows).toMatchObject([{ id: "work-box/claude:r", offlineSince, resumable: false }]);
+    expect(rows[0]?.activity).toBeUndefined();
   } finally {
     server.stop();
     pairing.close();
@@ -595,6 +658,8 @@ test("phone writes pass the gate only when on, for an offered directory, an enab
         { agent: "claude", name: "default", state: "ok" },
         { agent: "claude", name: "work", state: "spent", until: 4_000_000_000_000 },
       ],
+      // No remotes are configured, so there is no computer to choose.
+      computers: [],
     });
     expect((await call("/v1/sessions", { ...request, account: 7 })).status).toBe(400);
     // An account at its limit, and one kiln does not have, are refused before the start is counted.
@@ -607,6 +672,9 @@ test("phone writes pass the gate only when on, for an offered directory, an enab
     expect((await call("/v1/sessions", { ...request, agent: "codex" })).status).toBe(400);
     expect((await call("/v1/sessions", { ...request, prompt: "x".repeat(promptLimit + 1) })).status).toBe(413);
     expect((await call("/v1/sessions", { ...request, prompt: " " })).status).toBe(400);
+    const noComputer = await call("/v1/sessions", { ...request, computer: "work-box" });
+    expect(noComputer.status).toBe(400);
+    expect(await noComputer.json()).toEqual({ error: "Pick a computer from the list" });
     expect(started).toEqual([]);
 
     const ok = await call("/v1/sessions", { ...request, prompt: "x".repeat(promptLimit) });
@@ -627,6 +695,78 @@ test("phone writes pass the gate only when on, for an offered directory, an enab
     expect((await call("/v1/sessions", request)).status).toBe(401);
     expect((await call("/v1/sessions/claude%3Arunning/messages", { text: "hi" })).status).toBe(401);
     expect(pairing.starts(paired.device.id)).toEqual([]);
+  } finally {
+    server.stop();
+    pairing.close();
+    if (previousState === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = previousState;
+  }
+});
+
+test("a phone picks which computer a session starts on and only checks local accounts when this computer starts", async () => {
+  const { directory, pairing } = fixture();
+  const previousState = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = directory;
+  const project = mkdtempSync(join(directory, "project-"));
+  const remote = {
+    name: "work-box",
+    device: "my-device",
+    paths: [],
+    remoteRoot: "",
+    transport: ["nebula-ai", "devices", "ssh"],
+    balance: true,
+  };
+  const current: Settings = { ...defaults, zoxide: false, phoneWrite: true, remotes: [remote] };
+  const started: [string, string, string, string | undefined, string | undefined][] = [];
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    settings: () => current,
+    discover: keepLast(
+      async () => [
+        { agent: "claude", id: "running", cwd: project, startedAt: 1, place: { kind: "kiln", name: "claude-1" } },
+      ],
+      "Session host",
+    ),
+    start: async (agent, cwd, prompt, _settings, account, computer) => {
+      started.push([agent, cwd, prompt, account, computer]);
+      return { kind: "attach", name: "claude-new" };
+    },
+    quota: async () => [
+      { agent: "claude", name: "default", windows: [], source: "none" },
+      { agent: "claude", name: "work", windows: [], spentUntil: 4_000_000_000_000, source: "none" },
+    ],
+  });
+  const paired = pairing.exchange(pairing.invite(), "Pixel");
+  if (!paired) throw new Error("pairing failed");
+  const call = (path: string, body?: unknown) =>
+    fetch(`http://127.0.0.1:${server.port}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { Authorization: `Bearer ${paired.token}`, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    await Bun.sleep(40);
+    const offer = (await (await call("/v1/directories")).json()) as { computers: string[] };
+    expect(offer.computers).toEqual([localComputerName(), "work-box"]);
+    const request = { agent: "claude", directory: project, prompt: "fix the tests" };
+    const unknown = await call("/v1/sessions", { ...request, computer: "nowhere" });
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toEqual({ error: "Pick a computer from the list" });
+    expect((await call("/v1/sessions", { ...request, computer: 7 })).status).toBe(400);
+    // This computer's accounts are checked only when it is chosen or kiln chooses.
+    expect((await call("/v1/sessions", { ...request, computer: localComputerName(), account: "work" })).status).toBe(
+      400,
+    );
+    expect(started).toEqual([]);
+    expect((await call("/v1/sessions", { ...request, computer: "work-box", account: "work" })).status).toBe(200);
+    expect((await call("/v1/sessions", { ...request, computer: localComputerName() })).status).toBe(200);
+    expect(started.map(([, , , account, computer]) => [account, computer])).toEqual([
+      ["work", "work-box"],
+      [undefined, localComputerName()],
+    ]);
   } finally {
     server.stop();
     pairing.close();

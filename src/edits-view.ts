@@ -29,6 +29,7 @@ export const agentColor: Record<Agent, Color> = {
   pi: color.purple,
   muse: color.yellow,
   agy: color.peach,
+  nebula: color.tealBright,
 };
 
 /** Line backgrounds: the turn being reviewed, lines written since the view opened, the cursor and a selection. */

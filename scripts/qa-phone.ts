@@ -13,7 +13,7 @@ import type { Outcome } from "../src/messages";
 import { Pairing } from "../src/pairing";
 import { agentName, type Session, sessionDirectory, sessionIdentity } from "../src/sessions";
 import { defaults } from "../src/settings";
-import { seededTranscript, seeds } from "./qa-sessions";
+import { remotes, seededTranscript, seeds } from "./qa-sessions";
 
 const write = Bun.argv.includes("--write");
 const seed = Bun.argv.slice(2).find((arg) => arg !== "--write") ?? "short";
@@ -147,8 +147,9 @@ try {
   device("push", file("ca.pem"), `/data/misc/user/0/cacerts-added/${hash}.0`);
   device("shell", "chmod", "644", `/data/misc/user/0/cacerts-added/${hash}.0`);
 
-  device("install", "-r", join(root, "android/app/build/outputs/apk/debug/app-debug.apk"));
-  device("shell", "pm", "clear", "com.cjber.kiln");
+  // Another computer or checkout signs its debug build with another key, which cannot replace the installed one.
+  Bun.spawnSync([adb, "-s", serial, "uninstall", "com.cjber.kiln"], { stdout: "ignore", stderr: "ignore" });
+  device("install", join(root, "android/app/build/outputs/apk/debug/app-debug.apk"));
 
   // Sessions change over time so live updates, waiting counts and reconnects have something to show.
   let tick = 0;
@@ -168,7 +169,7 @@ try {
     pairing,
     discover: async () => ({ sessions: sessions(), problem: "", stale: false }),
     tls: { cert: Bun.file(file("leaf.pem")), key: Bun.file(file("leaf.key")) },
-    settings: () => ({ ...defaults, zoxide: false, phoneWrite: write }),
+    settings: () => ({ ...defaults, zoxide: false, phoneWrite: write, remotes }),
     offer: (listed) => [...new Set(listed.map(sessionDirectory))],
     start: async (choice, cwd, prompt) => {
       const agent = choice === "auto" ? "claude" : choice;

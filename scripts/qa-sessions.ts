@@ -1,4 +1,5 @@
 /** Seeded sessions for exploratory QA of the list (`qa-drive.ts`) and the phone app (`qa-phone.ts`). */
+import type { Remote } from "../src/remotes";
 import type { Session } from "../src/sessions";
 
 const now = Date.now();
@@ -53,6 +54,22 @@ export const short: Session[] = [
       device: { name: "cloud-dev", device: "dev", paths: [], remoteRoot: "/srv/atlas", transport: [] },
       name: "claude:r7e8",
       repository: "/srv/atlas",
+    },
+  },
+  {
+    agent: "claude",
+    id: "o9f1",
+    title: "Render the weekly report",
+    cwd: "/srv/reports",
+    branch: "main",
+    startedAt: now - 90 * minute,
+    lastActiveAt: now - 45 * minute,
+    place: { kind: "remote" },
+    remote: {
+      device: { name: "studio", device: "studio", paths: [], remoteRoot: "/srv/reports", transport: [] },
+      name: "claude:o9f1",
+      repository: "/srv/reports",
+      offlineSince: now - 40 * minute,
     },
   },
   {
@@ -122,6 +139,16 @@ export const many: Session[] = Array.from({ length: 60 }, (_, index) => ({
   startedAt: now - index * 37 * minute,
   lastActiveAt: now - index * 11 * minute,
   place: { kind: "kiln", name: `many-${index}` },
+}));
+
+/** The computers a new session can be offered; a start on one is refused, since neither is real. */
+export const remotes: Remote[] = ["cloud-dev", "studio"].map((name) => ({
+  name,
+  device: name,
+  paths: [],
+  remoteRoot: "",
+  transport: ["false"],
+  balance: true,
 }));
 
 export const seeds: Record<string, Session[]> = { empty: [], short, many };

@@ -116,6 +116,7 @@ fun agentColor(agent: Agent): Color =
         Agent.PI -> Tui.purple
         Agent.MUSE -> Tui.yellow
         Agent.AGY -> Tui.peach
+        Agent.NEBULA -> Tui.tealBright
     }
 
 fun agentName(agent: Agent): String =
@@ -127,6 +128,7 @@ fun agentName(agent: Agent): String =
         Agent.PI -> "Pi"
         Agent.MUSE -> "Muse"
         Agent.AGY -> "Agy"
+        Agent.NEBULA -> "Nebula"
     }
 
 fun activityName(activity: Activity): String =
@@ -138,3 +140,10 @@ fun activityName(activity: Activity): String =
         Activity.STOPPED -> "Stopped"
         Activity.UNKNOWN -> "Unknown"
     }
+
+/** A row's status text and colour; an offline row reads offline in the muted unknown colour. */
+data class SessionStatus(val label: String, val color: Color)
+
+fun sessionStatus(row: Row): SessionStatus =
+    if (row.offlineSince != null) SessionStatus("offline", activityColor(Activity.UNKNOWN))
+    else SessionStatus(activityName(row.activity).lowercase(), activityColor(row.activity))

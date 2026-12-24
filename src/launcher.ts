@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { accountAgents, defaultAccount, pinFor } from "./accounts";
@@ -11,8 +11,15 @@ import { focus } from "./kitty";
 import { afterMuseWord } from "./muse";
 import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
-import { balancedDirectory, type Remote, remoteCommand, remoteDirectory, runRemote } from "./remotes";
-import { checkoutAt } from "./room";
+import {
+  balancedDirectory,
+  type Remote,
+  remoteCommand,
+  remoteDirectory,
+  remoteDirectoryFor,
+  runRemote,
+} from "./remotes";
+import { checkoutAt, cleanCheckout } from "./room";
 import {
   type AgentChoice,
   autoChain,
@@ -25,7 +32,7 @@ import {
   withProviderFallback,
 } from "./routing";
 import { forget, restoreRow, savedRow } from "./saved-sessions";
-import { sessionTitle } from "./session-list";
+import { localComputerName, sessionTitle } from "./session-list";
 import { type Agent, agentName, listSessions, processStartTicks, type Session } from "./sessions";
 import { loadSettings, type Settings } from "./settings";
 import { closedHook, headlessSpawn, resumeOnAnyAccount } from "./spawn";
@@ -102,10 +109,17 @@ function returnedTerminal(output: string): string {
   return value.terminal;
 }
 
-/** Whether a balanced `kiln start` answered that it started nothing. */
-function startRefused(output: string): boolean {
+/**
+ * Why a `kiln start` answered that it started nothing, or undefined when it started a terminal. `checkout` says it
+ * stopped at the branch and commit asked for, before it launched anything.
+ */
+function startRefused(output: string): { reason: string; checkout: boolean } | undefined {
   const value: unknown = JSON.parse(output);
-  return typeof value === "object" && value !== null && "refused" in value;
+  if (typeof value !== "object" || value === null || !("refused" in value)) return undefined;
+  return {
+    reason: typeof value.refused === "string" ? value.refused : "not started",
+    checkout: "checkout" in value && value.checkout === true,
+  };
 }
 
 function isDirectory(path: string): boolean {
@@ -162,12 +176,11 @@ export async function openSession(session: Session, settings: Settings): Promise
     case "remote":
       return notice("no remote device for this session");
     case "cloud": {
-      if (!place.url) return notice("this Claude cloud session has no verified link");
-      if (!Bun.which("xdg-open")) return notice("opening a Claude cloud session needs xdg-open on PATH");
+      const what = place.nebula ? "Nebula run" : "Claude cloud session";
+      if (!place.url) return notice(`this ${what} has no verified link`);
+      if (!Bun.which("xdg-open")) return notice(`opening a ${what} needs xdg-open on PATH`);
       const child = Bun.spawn(["xdg-open", place.url], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-      return (await child.exited) === 0
-        ? { kind: "done" }
-        : notice("could not open this Claude cloud session in the browser");
+      return (await child.exited) === 0 ? { kind: "done" } : notice(`could not open this ${what} in the browser`);
     }
   }
 }
@@ -202,6 +215,8 @@ export function promptArguments(agent: Agent, prompt: string | undefined): strin
       return [`--prompt=${prompt}`];
     case "agy":
       return [`--prompt-interactive=${prompt}`];
+    case "nebula":
+      return [];
   }
 }
 
@@ -254,6 +269,8 @@ export function agentCommand(
     }
     case "agy":
       return [...command, ...(resume ? ["--conversation", resume] : []), ...first];
+    case "nebula":
+      throw new Error("kiln lists Nebula runs and cannot start one");
   }
 }
 
@@ -288,7 +305,7 @@ async function launch(
     if (!command[0] || !Bun.which(command[0])) throw new Error(`${command[0] ?? agentName(agent)} is not on PATH`);
     const remoteProblem = agent === "codex" && settings.remoteControl ? await startCodexRemoteControl() : undefined;
     const codeMode = agent === "claude" && resume !== undefined && claudeCodeMode(cwd, resume);
-    // A list resume moves to the account with most headroom, which can differ from the one the conversation began on.
+    // A resumed Claude session keeps the account it last ran on when that account can start a run.
     const env = {
       ...route.env,
       ...(codeMode ? { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } : {}),
@@ -439,9 +456,11 @@ export function codexReconnectCommand(settings: Settings, threadId: string): str
 }
 
 /**
- * The account a conversation is resumed on. Claude's accounts share one transcript store, so a conversation carries on
- * on whichever has the most headroom, and on kiln's own when none can be chosen. Another agent's conversation lives in
- * the account home it began in, so that account is asked for when it is configured.
+ * The account a conversation is resumed on. A pinned directory keeps its account. Claude's accounts share one
+ * transcript store, so a conversation stays on the account it last ran on when `routeNew` accepts it, and takes the
+ * account with the most headroom when that one is at its limit, signed out, disabled or no longer configured, or when
+ * none is recorded, else kiln's own. Another agent's conversation lives in the account home it began in, so that
+ * account is asked for when it is configured.
  */
 async function resumeRoute(
   agent: Agent,
@@ -450,11 +469,19 @@ async function resumeRoute(
   account?: string,
 ): Promise<Pick<Route, "env" | "unset">> {
   if (agent === "claude") {
+    const pinned = pinFor(settings, agent, cwd);
+    if (!pinned && account !== undefined) {
+      try {
+        return await routeNew(agent, settings, { cwd, requested: account });
+      } catch {
+        // The recorded account cannot start a run; take the one with the most headroom, else kiln's own.
+      }
+    }
     try {
       return await routeNew(agent, settings, { cwd });
     } catch (error) {
       // A pinned directory's sessions run on its account or not at all.
-      if (pinFor(settings, agent, cwd)) throw error;
+      if (pinned) throw error;
       return { env: {} };
     }
   }
@@ -463,9 +490,14 @@ async function resumeRoute(
   return routeNew(agent, settings, { cwd, requested: account ?? defaultAccount });
 }
 
-/** Start a new conversation on the account selected for this directory. */
-export async function createSession(agent: AgentChoice, cwd: string, settings: Settings): Promise<Outcome> {
-  return startSession(agent, cwd, settings);
+/** Start a new conversation on the account selected for this directory, or on the computer named. */
+export async function createSession(
+  agent: AgentChoice,
+  cwd: string,
+  settings: Settings,
+  computer?: string,
+): Promise<Outcome> {
+  return startSession(agent, cwd, settings, { computer });
 }
 
 /**
@@ -478,46 +510,91 @@ export async function startFromPhone(
   prompt: string,
   settings: Settings,
   account?: string,
+  computer?: string,
 ): Promise<Outcome> {
-  return startSession(agent, cwd, settings, { prompt, account, phone: true });
+  return startSession(agent, cwd, settings, { prompt, account, phone: true, computer });
+}
+
+type RemoteStart = {
+  remote: Remote;
+  cwd: string;
+  checkout?: { branch: string; head: string };
+  explicit: boolean;
+};
+
+/** Start on a remote computer. Explicit starts never fall back here; a balanced refusal returns undefined to start here. */
+async function startRemote(
+  agent: AgentChoice,
+  target: RemoteStart,
+  { from, prompt, account, phone }: { from: string; prompt?: string; account?: string; phone?: boolean },
+): Promise<Outcome | undefined> {
+  const { remote, checkout, explicit } = target;
+  const args = (branch?: { branch: string; head: string }) => [
+    "start",
+    agent,
+    `--dir=${target.cwd}`,
+    "--json",
+    ...(account === undefined ? [] : [`--account=${account}`]),
+    ...(prompt === undefined ? [] : [`--prompt=${prompt}`]),
+    ...(phone ? ["--phone"] : []),
+    ...(branch ? [`--branch=${branch.branch}`, `--at=${branch.head}`] : []),
+  ];
+  try {
+    let output = await runRemote(remote, args(checkout), { timeout: 120_000 });
+    let refused = startRefused(output);
+    if (refused && checkout && !explicit) return undefined;
+    // Only a refused checkout shows that nothing launched there; after any other answer a second start could double it.
+    if (refused?.checkout) {
+      output = await runRemote(remote, args(), { timeout: 120_000 });
+      refused = startRefused(output);
+    }
+    if (refused) return notice(`${remote.name}: ${refused.reason}`);
+    const terminal = returnedTerminal(output);
+    return phone
+      ? { kind: "attach", name: remoteTerminal(remote, terminal) }
+      : attachRemote(remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${from}`);
+  } catch (error) {
+    return notice(error instanceof Error ? error.message : String(error));
+  }
 }
 
 export async function startSession(
   agent: AgentChoice,
   cwd: string,
   settings: Settings,
-  { prompt, account, phone }: { prompt?: string; account?: string; phone?: boolean } = {},
+  { prompt, account, phone, computer }: { prompt?: string; account?: string; phone?: boolean; computer?: string } = {},
   local = false,
 ): Promise<Outcome> {
   try {
-    const routed = local ? undefined : remoteDirectory(settings, cwd);
-    // A pin names an account on this computer, which the device may not have.
-    const pinned = (agent === "auto" ? accountAgents : [agent]).some((choice) => pinFor(settings, choice, cwd));
-    const balanced =
-      local || routed || pinned || account !== undefined ? undefined : await balancedDirectory(settings, cwd);
-    const target = routed ?? balanced;
-    if (target) {
-      const output = await runRemote(
-        target.remote,
-        [
-          "start",
-          agent,
-          `--dir=${target.cwd}`,
-          "--json",
-          ...(account === undefined ? [] : [`--account=${account}`]),
-          ...(prompt === undefined ? [] : [`--prompt=${prompt}`]),
-          ...(phone ? ["--phone"] : []),
-          ...(balanced ? [`--branch=${balanced.checkout.branch}`, `--at=${balanced.checkout.head}`] : []),
-        ],
-        { timeout: 120_000 },
-      );
-      // Only the device's own refusal shows that nothing started there; after a lost connection a second start could double it.
-      if (!balanced || !startRefused(output)) {
-        const terminal = returnedTerminal(output);
-        return phone
-          ? { kind: "attach", name: remoteTerminal(target.remote, terminal) }
-          : attachRemote(target.remote, ["--pane", terminal], terminal, `${terminal.split("-")[0]} · ${cwd}`);
+    let target: RemoteStart | undefined;
+    let here = local;
+    if (computer !== undefined) {
+      if (computer === localComputerName()) here = true;
+      else {
+        const remote = settings.remotes.find((candidate) => candidate.name === computer);
+        if (!remote) return notice(`unknown computer ${computer}`);
+        const mapped = remoteDirectoryFor(remote, cwd);
+        if (mapped !== undefined) target = { remote, cwd: mapped, explicit: true };
+        else if (remote.balance === true) {
+          const path = resolve(cwd);
+          target = { remote, cwd: path, checkout: cleanCheckout(path), explicit: true };
+        } else return notice(`${remote.name} has no copy of ${cwd}`);
       }
+    }
+    if (!target && !here) {
+      const routed = remoteDirectory(settings, cwd);
+      if (routed) target = { remote: routed.remote, cwd: routed.cwd, explicit: false };
+      else {
+        // A pin names an account on this computer, which the device may not have.
+        const pinned = (agent === "auto" ? accountAgents : [agent]).some((choice) => pinFor(settings, choice, cwd));
+        const balanced = pinned || account !== undefined ? undefined : await balancedDirectory(settings, cwd);
+        if (balanced)
+          target = { remote: balanced.remote, cwd: balanced.cwd, checkout: balanced.checkout, explicit: false };
+      }
+    }
+    if (target) {
+      const outcome = await startRemote(agent, target, { from: cwd, prompt, account, phone });
+      if (outcome) return outcome;
     }
     const fallbacks = agent === "auto" ? autoChain : undefined;
     const options = { cwd, requested: account, ...(fallbacks ? { fallbacks } : {}) };
@@ -575,10 +652,11 @@ export async function runStartCli(args: string[]): Promise<number> {
     );
   const { dir, branch, at } = values;
   const balanced = branch !== undefined && at !== undefined;
-  const outcome: Outcome =
-    balanced && !checkoutAt(dir, branch, at)
-      ? notice(`${dir} cannot be brought to ${branch} at ${at}`)
-      : await startSession(agent, dir, loadSettings(), values, true);
+  if (balanced && !checkoutAt(dir, branch, at)) {
+    console.log(JSON.stringify({ refused: `${dir} cannot be brought to ${branch} at ${at}`, checkout: true }));
+    return 0;
+  }
+  const outcome = await startSession(agent, dir, loadSettings(), values, true);
   if (outcome.kind !== "attach") {
     const reason = outcome.kind === "notice" ? outcome.text : "not started";
     if (!balanced) throw new Error(reason);
@@ -612,7 +690,11 @@ export function sessionAction(session: Session): SessionAction {
     case "remote":
       return { verb: isStopped(session) ? "forget" : "close" };
     case "cloud":
-      return { reason: "cloud tasks are read-only and cannot be closed here" };
+      return {
+        reason: place.nebula
+          ? "Nebula runs are read-only here; stop one in its thread"
+          : "cloud tasks are read-only and cannot be closed here",
+      };
   }
 }
 

@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { offlineTime } from "./offline-time";
 import {
   alertTitle,
   localComputerName,
@@ -204,6 +205,39 @@ test("ready and completed sessions keep distinct labels and tones", () => {
   expect(ready.label).toBe("ready");
   expect(completed.label).toBe("completed");
   expect(ready.tone).not.toBe(completed.tone);
+});
+
+test("an offline remote row shows offline since its computer last answered", () => {
+  const offlineSince = new Date(2026, 11, 23, 22, 15).getTime();
+  const now = new Date(2026, 11, 24, 9, 0).getTime();
+  const remote = remoteSession.remote;
+  if (!remote) throw new Error("expected a remote session");
+  const session: Session = {
+    ...remoteSession,
+    lifecycle: "stopped",
+    activity: "idle",
+    remote: { ...remote, offlineSince },
+  };
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  try {
+    expect(sessionStatus(session)).toEqual({
+      label: "offline",
+      hint: "work-box offline since 23 Dec 22:15",
+      tone: "muted",
+    });
+    expect(offlineTime(offlineSince, now)).toBe("23 Dec 22:15");
+    const sameDay = new Date(2026, 11, 24, 8, 30).getTime();
+    expect(offlineTime(sameDay, now)).toBe("08:30");
+    expect(sessionStatus({ ...session, remote: { ...remote, offlineSince: sameDay } }).hint).toBe(
+      "work-box offline since 08:30",
+    );
+    const rows = sessionRows([session], "project", "offline", new Set());
+    expect(rows.flatMap((row) => (row.kind === "session" ? [row.session.remote?.device.name] : []))).toEqual([
+      "work-box",
+    ]);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 test("the viewport counts a session's detail line and keeps its heading pinned", () => {

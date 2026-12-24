@@ -108,7 +108,7 @@ class ProtocolTest {
     }
 
     @Test
-    fun newerServerValuesAreToleratedButUnknownAgentsAreNot() {
+    fun newerServerValuesAreToleratedAndUnknownAgentsAreLeftOut() {
         fun snapshot(agent: String) =
             parseSnapshot(
                 """{"version":1,"instance":"i","sequence":1,"updatedAt":1,"problem":"","sessions":[
@@ -119,7 +119,7 @@ class ProtocolTest {
         assertEquals(Place.OTHER, row.where)
         assertEquals(Activity.UNKNOWN, row.activity)
         assertTrue(isCurrentSession(row, 2 * 86_400_000L))
-        assertThrows(NoSuchElementException::class.java) { snapshot("gemini") }
+        assertTrue(snapshot("gemini").rows.isEmpty())
     }
 
     @Test
@@ -137,6 +137,43 @@ class ProtocolTest {
     }
 
     @Test
+    fun nebulaRunsJoinTheSessionsAndOpenTheirThread() {
+        fun runs(url: String) =
+            parseSnapshot(
+                    """{"version":1,"instance":"i","sequence":1,"updatedAt":1,"problem":"","sessions":[],
+                    "runs":[{"id":"claude:run_1","agent":"claude","title":"Fix the build","cwd":"",
+                    "where":"cloud","activity":"working","computer":"jenny-pc","group":"#ops",
+                    "doing":"Builder · Running tests","startedAt":1,
+                    "handoff":{"url":"$url","label":"Open in Nebula","exact":true}},
+                    {"id":"nebula:run_2","agent":"nebula","title":"Weekly digest","cwd":"",
+                    "where":"cloud","activity":"waiting","computer":"cloud","group":"#ops",
+                    "doing":"Nebula","startedAt":2,"handoff":{"reason":"r"}}]}"""
+                )
+                .rows
+        val thread = "https://app.nebula.gg/workspace/wsp_1/channel/ops/thr_1?message=evt_1"
+        val rows = runs(thread)
+        assertEquals(listOf(Agent.CLAUDE, Agent.NEBULA), rows.map { it.agent })
+        assertEquals(NebulaRun("#ops", "Builder · Running tests"), rows[0].nebula)
+        assertEquals(thread, rows[0].url)
+        assertNull(runs("https://app.nebula.gg.example.com/workspace").first().url)
+        assertNull(runs("https://claude.ai/code/session_1").first().url)
+        val items =
+            sessionItems(
+                rows,
+                SessionOrder.PROJECT,
+                "",
+                emptySet(),
+                SessionScope.LIVE,
+                3,
+                null,
+                null,
+                emptySet(),
+            )
+        assertEquals(1, items.filterIsInstance<SessionItem.Header>().size)
+        assertTrue(showsComputerColumn(rows))
+    }
+
+    @Test
     fun rowsNameTheirAccount() {
         val row =
             parseSnapshot(
@@ -147,6 +184,31 @@ class ProtocolTest {
                 .rows
                 .single()
         assertEquals("work", row.account)
+    }
+
+    @Test
+    fun rowsCarryWhenAnOfflineComputerLastAnswered() {
+        fun row(extra: String) =
+            parseSnapshot(
+                    """{"version":1,"instance":"i","sequence":1,"updatedAt":1,"problem":"","sessions":[
+                    {"id":"claude:1","agent":"claude","title":"t","cwd":"/w","where":"background",
+                    "startedAt":1,"lifecycle":"stopped","handoff":{"reason":"r"}$extra}]}"""
+                )
+                .rows
+                .single()
+        val offline = row(""","offlineSince":1700000000000""")
+        assertEquals(1_700_000_000_000L, offline.offlineSince)
+        assertEquals("offline", sessionStatus(offline).label)
+        assertEquals(activityColor(Activity.UNKNOWN), sessionStatus(offline).color)
+        val online = row("")
+        assertNull(online.offlineSince)
+        assertEquals("stopped", sessionStatus(online).label)
+    }
+
+    @Test
+    fun startOptionsTreatMissingComputersAsEmpty() {
+        val options = parseStartOptions("""{"directories":[],"agents":["auto"]}""")
+        assertEquals(emptyList<String>(), options.computers)
     }
 
     @Test

@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { Pairing } from "../src/pairing";
 import { type Session, sessionDirectory } from "../src/sessions";
 import { defaults } from "../src/settings";
-import { seededTranscript, seeds } from "./qa-sessions";
+import { remotes, seededTranscript, seeds } from "./qa-sessions";
 
 const seed = Bun.argv[2] ?? "short";
 const seeded = seeds[seed];
@@ -90,7 +90,7 @@ try {
     origin,
     discover: async () => ({ sessions: sessions(), problem: "", stale: false }),
     tls: { cert: Bun.file(file("leaf.pem")), key: Bun.file(file("leaf.key")) },
-    settings: () => ({ ...defaults, zoxide: false, phoneWrite: true }),
+    settings: () => ({ ...defaults, zoxide: false, phoneWrite: true, remotes }),
     offer: (listed) => [...new Set(listed.map(sessionDirectory))],
   });
   stop = () => listening.stop();

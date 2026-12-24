@@ -60,8 +60,14 @@ function ago(at) {
   return `${Math.round(seconds / 86400)}d`;
 }
 
+/** Every listed row: the sessions, then the Nebula runs, which name a `group` and report what they are doing. */
+function listedRows() {
+  return state.snapshot ? [...state.snapshot.sessions, ...state.snapshot.runs] : [];
+}
+
 function sessionState(row) {
-  if (row.where === "cloud") return "cloud";
+  if (row.offlineSince != null) return "offline";
+  if (row.where === "cloud" && !row.group) return "cloud";
   if (row.resumable) return "stopped";
   return row.activity ?? "unknown";
 }
@@ -149,7 +155,7 @@ function receive(snapshot) {
   byId("problem").textContent = snapshot.problem ?? "";
   byId("readonly").hidden = snapshot.write;
   byId("new").hidden = !snapshot.write;
-  const agents = [...new Set(snapshot.sessions.map((row) => row.agent))].sort();
+  const agents = [...new Set(listedRows().map((row) => row.agent))].sort();
   const filter = byId("agent-filter");
   const chosen = filter.value;
   filter.replaceChildren(
@@ -173,13 +179,13 @@ function visibleSessions() {
   const query = byId("search").value.trim().toLowerCase();
   const agent = byId("agent-filter").value;
   const wanted = byId("state-filter").value;
-  return state.snapshot.sessions
+  return listedRows()
     .filter((row) => !agent || row.agent === agent)
-    .filter((row) => !wanted || sessionState(row) === wanted)
+    .filter((row) => !wanted || sessionState(row) === wanted || (wanted === "cloud" && row.where === "cloud"))
     .filter(
       (row) =>
         !query ||
-        [row.title, row.cwd, row.repository, row.branch, row.agent, row.account, row.computer]
+        [row.title, row.cwd, row.repository, row.branch, row.agent, row.account, row.computer, row.group, row.doing]
           .filter(Boolean)
           .some((text) => text.toLowerCase().includes(query)),
     )
@@ -188,7 +194,11 @@ function visibleSessions() {
 
 /** The computer column shows only when the listed sessions run on more than one computer. */
 function showComputerColumn() {
-  const computers = new Set((state.snapshot?.sessions ?? []).map((row) => row.computer).filter(Boolean));
+  const computers = new Set(
+    listedRows()
+      .map((row) => row.computer)
+      .filter(Boolean),
+  );
   return computers.size > 1;
 }
 
@@ -213,7 +223,9 @@ function renderList() {
           el(
             "span",
             { class: "meta" },
-            [row.agent, sessionState(row), row.repository ?? row.cwd, row.branch].filter(Boolean).join(" · "),
+            [row.agent, sessionState(row), row.group, row.doing, row.repository ?? row.cwd, row.branch]
+              .filter(Boolean)
+              .join(" · "),
           ),
         ),
       ),
@@ -227,7 +239,7 @@ for (const id of ["search", "agent-filter", "state-filter"]) byId(id).addEventLi
 // Conversation
 
 function current() {
-  return state.snapshot?.sessions.find((row) => row.id === state.open);
+  return listedRows().find((row) => row.id === state.open);
 }
 
 function stopViewing() {
@@ -253,7 +265,9 @@ function openSession(id) {
   );
   renderHeader();
   renderList();
-  void readView(id);
+  if (current()?.where === "cloud")
+    renderUnreadable("Its conversation is not on this computer. Open it to read or reply.");
+  else void readView(id);
 }
 
 function renderHeader() {
@@ -276,9 +290,14 @@ function renderHeader() {
       el(
         "div",
         { class: "meta" },
-        [row.computer, row.agent, row.account, sessionState(row), row.cwd, row.branch].filter(Boolean).join(" · "),
+        [row.computer, row.agent, row.account, sessionState(row), row.group, row.doing, row.cwd, row.branch]
+          .filter(Boolean)
+          .join(" · "),
       ),
     ),
+    row.where === "cloud" && row.handoff.url
+      ? el("a", { href: row.handoff.url, target: "_blank", rel: "noreferrer" }, row.handoff.label)
+      : undefined,
     write && row.resumable ? el("button", { type: "button", onclick: () => act("resume") }, "Resume") : undefined,
     write && abilities?.stop
       ? el("button", { type: "button", class: "danger", onclick: () => act("interrupt") }, "Stop")
@@ -492,9 +511,21 @@ byId("new").addEventListener("click", async () => {
   byId("start-directory").replaceChildren(
     ...offer.directories.map((directory) => el("option", { value: directory }, directory)),
   );
+  const computers = offer.computers ?? [];
+  byId("start-computer").replaceChildren(
+    el("option", { value: "" }, "Any computer"),
+    ...computers.map((computer) => el("option", { value: computer }, computer)),
+  );
+  byId("start-computer").parentElement.hidden = computers.length < 2;
   fillAccounts();
   byId("start-dialog").showModal();
 });
+
+/** Accounts are this computer's, so another computer hides them and starts with its own. */
+function otherComputer() {
+  const computer = byId("start-computer").value;
+  return Boolean(computer) && computer !== (offer?.computers ?? [])[0];
+}
 
 function fillAccounts() {
   const agent = byId("start-agent").value;
@@ -509,10 +540,14 @@ function fillAccounts() {
       ),
     ),
   );
-  byId("start-account").parentElement.hidden = !accounts.length;
+  byId("start-account").parentElement.hidden = otherComputer() || !accounts.length;
 }
 
 byId("start-agent").addEventListener("input", fillAccounts);
+byId("start-computer").addEventListener("input", () => {
+  byId("start-account").value = "";
+  fillAccounts();
+});
 byId("start-cancel").addEventListener("click", () => byId("start-dialog").close());
 
 byId("start-form").addEventListener("submit", async (event) => {
@@ -525,7 +560,8 @@ byId("start-form").addEventListener("submit", async (event) => {
         agent: byId("start-agent").value,
         directory: byId("start-directory").value,
         prompt: byId("start-prompt").value,
-        account: byId("start-account").value || undefined,
+        computer: byId("start-computer").value || undefined,
+        account: otherComputer() ? undefined : byId("start-account").value || undefined,
       },
     });
     state.starting = result.terminal;

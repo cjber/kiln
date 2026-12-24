@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentCommand, resumeStopped } from "./launcher";
+import * as quota from "./quota";
 import { pickSessions } from "./resume-cli";
 import { restartStopped } from "./saved-sessions";
 import type { Session } from "./sessions";
@@ -400,6 +401,57 @@ test("Code Mode drops Remote Control, including from the configured command", ()
     "--resume",
     "abc",
   ]);
+});
+
+test("a resumed Claude session keeps its recorded account while it can start and moves when it is at its limit", async () => {
+  const work = join(dir, "account-work");
+  const personal = join(dir, "account-personal");
+  const kept = join(dir, "kept-account");
+  const moved = join(dir, "moved-account");
+  const usage = spyOn(quota, "readQuota").mockResolvedValue([
+    { agent: "claude", name: "work", windows: [{ label: "wk", percent: 90 }], source: "claude-usage" },
+    { agent: "claude", name: "personal", windows: [{ label: "wk", percent: 0 }], source: "claude-usage" },
+  ]);
+  const accounts = [
+    { agent: "claude" as const, name: "work", home: work },
+    { agent: "claude" as const, name: "personal", home: personal },
+  ];
+  const settingsFor = (out: string) => ({
+    ...defaults,
+    remoteControl: false,
+    accounts,
+    agents: {
+      ...defaults.agents,
+      claude: ["sh", "-c", `printf '%s\\n' "$CLAUDE_CONFIG_DIR" > ${out}; sleep 30`, "sh"],
+    },
+  });
+  try {
+    expect(
+      await resumeStopped(
+        { ...stopped("kept-account"), account: "work" },
+        settingsFor(kept),
+        undefined,
+        listedOnce(kept),
+      ),
+    ).toHaveProperty("name");
+    expect(readFileSync(kept, "utf8").trim()).toBe(work);
+
+    usage.mockResolvedValue([
+      { agent: "claude", name: "work", windows: [{ label: "wk", percent: 100 }], source: "claude-usage" },
+      { agent: "claude", name: "personal", windows: [{ label: "wk", percent: 20 }], source: "claude-usage" },
+    ]);
+    expect(
+      await resumeStopped(
+        { ...stopped("moved-account"), account: "work" },
+        settingsFor(moved),
+        undefined,
+        listedOnce(moved),
+      ),
+    ).toHaveProperty("name");
+    expect(readFileSync(moved, "utf8").trim()).toBe(personal);
+  } finally {
+    usage.mockRestore();
+  }
 });
 
 test("names pick stopped sessions by whole name or unique prefix", () => {

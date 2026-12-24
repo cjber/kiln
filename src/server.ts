@@ -23,6 +23,7 @@ import {
   reportOrphan,
   route,
 } from "./messages";
+import { isNebulaRun } from "./nebula-runs";
 import { nativeNotifications } from "./notifications";
 import { opencodeLinks, opencodeToken, servedOpencodeOrigin } from "./opencode-web";
 import { orphanedChildren } from "./orphans";
@@ -32,7 +33,7 @@ import { moves, parsePrompt } from "./prompt";
 import { type PullRequest, pullRequests, stageOf } from "./pull-requests";
 import { failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
-import { remoteDirectory } from "./remotes";
+import { remoteDirectory, startComputers } from "./remotes";
 import type { AgentChoice } from "./routing";
 import { reparent } from "./saved-sessions";
 import { serveFile } from "./session-files";
@@ -169,7 +170,7 @@ export function phoneSession(
     parentId: parent ? sessionIdentity(parent) : undefined,
     agent: session.agent,
     title: sessionTitle(session),
-    /** The computer the session runs on: this machine's short hostname, or a remote device's configured name. Cloud tasks have none. */
+    /** The computer the session runs on: this machine's short hostname, a remote device's configured name, or a Nebula run's own computer. Other cloud tasks have none. */
     computer: sessionComputer(session),
     cwd: sessionDirectory(session),
     /** The repository a worktree belongs to, which the phone groups by as the list does. */
@@ -189,11 +190,16 @@ export function phoneSession(
         : session.remote?.terminal
           ? remoteTerminal(session.remote.device, session.remote.terminal)
           : undefined,
-    /** A restart stopped it, and resuming starts its conversation again in kiln's tmux. */
-    resumable: isStopped(session) && Boolean(session.id),
+    /** A restart stopped it, and resuming starts its conversation again in kiln's tmux while it is online. */
+    resumable: isStopped(session) && Boolean(session.id) && session.remote?.offlineSince === undefined,
+    /** When a computer that cannot be reached last answered; absent while it answers. */
+    offlineSince: session.remote?.offlineSince,
     /** When the person last attached to or typed in its terminal here, so a phone clears what they have read. */
     seenAt,
     handoff: phoneHandoff(session, codexHost, opencodeLink),
+    /** A Nebula run's Channel or workspace, and its Nebula agent and that agent's current step. */
+    group: session.place.kind === "cloud" ? session.place.nebula?.group : undefined,
+    doing: session.place.kind === "cloud" ? session.place.nebula?.doing : undefined,
     /** How far its branch has got: no pull request yet, its checks, or merged. Cloud tasks have none. */
     stage: session.place.kind === "cloud" ? undefined : stageOf(prs[0]),
     /** The most urgent of `prs`, for phones that show one. */
@@ -342,6 +348,8 @@ export function startServer({
     write: writable(),
     sort: order(),
     sessions: [] as ReturnType<typeof phoneSession>[],
+    /** Nebula runs, apart from the sessions because an app from before them refuses a whole list naming an unknown agent. */
+    runs: [] as ReturnType<typeof phoneSession>[],
   };
   let listed: Session[] = [];
   const offered = () => offer(listed, settings());
@@ -363,8 +371,17 @@ export function startServer({
     const account = body.account;
     if (account !== undefined && (typeof account !== "string" || !account || account.length > 64))
       throw new Refusal(400, "Invalid account");
+    const computers = startComputers(current);
+    const computer = body.computer;
+    if (computer !== undefined && (typeof computer !== "string" || !computers.includes(computer)))
+      throw new Refusal(400, "Pick a computer from the list");
+    // A pin and its account names are on this computer; an explicit remote takes its own accounts.
+    const certainlyRemote =
+      computer === undefined
+        ? remoteDirectory(current, body.directory) !== undefined
+        : computer !== localComputerName();
     // Refused before the start is counted, with the reason the sheet shows for that account.
-    if (account !== undefined && !remoteDirectory(current, body.directory)) {
+    if (account !== undefined && !certainlyRemote) {
       const found = (await offeredAccounts(current)).find((row) => row.agent === agent && row.name === account);
       if (found?.state !== "ok")
         throw new Refusal(
@@ -377,7 +394,7 @@ export function startServer({
     } catch (error) {
       throw new Refusal(429, error instanceof Error ? error.message : "Too many sessions started");
     }
-    const outcome = await start(agent, body.directory, prompt, current, account);
+    const outcome = await start(agent, body.directory, prompt, current, account, computer);
     if (outcome.kind !== "attach") throw new Refusal(500, outcome.kind === "notice" ? outcome.text : "Not started");
     void refresh();
     return { terminal: outcome.name };
@@ -656,17 +673,24 @@ export function startServer({
             directories: offered(),
             agents: offeredAgents(current),
             accounts: await offeredAccounts(current),
+            computers: startComputers(current),
           });
         }
-        if (request.method === "POST" && path === "/v1/sessions") return response(await startSession(device, request));
+        // A start or resume can take minutes, and Bun closes a connection that is quiet for ten seconds.
+        if (request.method === "POST" && path === "/v1/sessions") {
+          server.timeout(request, 0);
+          return response(await startSession(device, request));
+        }
         const messages = path.match(/^\/v1\/sessions\/([^/]+)\/messages$/)?.[1];
         if (request.method === "POST" && messages)
           return response(await sendMessage(device, decodeURIComponent(messages), request));
         const action = path.match(/^\/v1\/sessions\/([^/]+)\/(view|interrupt|prompt|files|file|resume|edits)$/);
         if (action?.[1] && action[2] === "edits" && request.method === "GET")
           return response(sessionEdits(decodeURIComponent(action[1])));
-        if (action?.[1] && action[2] === "resume" && request.method === "POST")
+        if (action?.[1] && action[2] === "resume" && request.method === "POST") {
+          server.timeout(request, 0);
           return response(await resumeSession(decodeURIComponent(action[1])));
+        }
         if (action?.[1] && action[2] === "view" && request.method === "GET")
           return response(
             await viewSession(decodeURIComponent(action[1]), new URL(request.url).searchParams.get("cursor")),
@@ -832,7 +856,12 @@ export function startServer({
             .catch(() => {});
         }
         // A list that failed to load keeps the last decision rather than letting the computer sleep mid-turn.
-        awake(keepingAwake() && sessions.some((session) => !session.remote && session.activity === "working"));
+        awake(
+          keepingAwake() &&
+            sessions.some(
+              (session) => !session.remote && session.place.kind !== "cloud" && session.activity === "working",
+            ),
+        );
       }
       const codexHost = sessions.some((row) => !row.remote && row.agent === "codex" && row.place.kind !== "cloud")
         ? await codexRemoteHost()
@@ -854,16 +883,19 @@ export function startServer({
         sequence: snapshot.sequence + 1,
         // Phones time freshness from this, so it moves only on a full successful load.
         updatedAt: nativeStale ? snapshot.updatedAt : Date.now(),
-        sessions: sessions.map((session) =>
-          phoneSession(
-            session,
-            parents.get(session),
-            codexHost.id,
-            opencodeLink,
-            session.place.kind === "kiln" ? looked.get(session.place.name) : undefined,
-            found.get(session),
+        sessions: sessions
+          .filter((session) => !isNebulaRun(session))
+          .map((session) =>
+            phoneSession(
+              session,
+              parents.get(session),
+              codexHost.id,
+              opencodeLink,
+              session.place.kind === "kiln" ? looked.get(session.place.name) : undefined,
+              found.get(session),
+            ),
           ),
-        ),
+        runs: sessions.filter(isNebulaRun).map((session) => phoneSession(session)),
         problem,
         write: writable(),
         sort: order(),

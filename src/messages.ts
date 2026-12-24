@@ -77,7 +77,7 @@ const phonePrefix = phoneSender("");
 const fromPhone = (from: string) => from.startsWith(phonePrefix);
 
 /** Each agent puts its own session id in the environment of the commands it runs. */
-const sessionVariables: Record<Agent, string> = {
+const sessionVariables: Record<Exclude<Agent, "nebula">, string> = {
   claude: "CLAUDE_CODE_SESSION_ID",
   codex: "CODEX_THREAD_ID",
   opencode: "OPENCODE_SESSION_ID",
@@ -251,6 +251,8 @@ export function route(session: Session, inboxExists: (pid: number) => boolean = 
       return session.place.kind === "kiln"
         ? (busy() ?? { push: "tmux" })
         : { inbox: "kiln can only type into agy sessions it started" };
+    case "nebula":
+      return { refused: "it is a Nebula run; answer it in its Nebula thread" };
   }
 }
 
@@ -295,6 +297,8 @@ export function interruption(session: Session): Interruption {
       return { unsupported: "kiln can only press keys in Pi sessions it started" };
     case "agy":
       return { unsupported: "kiln can only press keys in agy sessions it started" };
+    case "nebula":
+      return { unsupported: "it is a Nebula run; stop it in its Nebula thread" };
   }
 }
 

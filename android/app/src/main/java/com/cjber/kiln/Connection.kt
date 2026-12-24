@@ -25,6 +25,17 @@ class Connection(
         "Cannot reach the machine. Check Tailscale and kiln serve."
     },
 ) {
+    /**
+     * A session gets up to four minutes to start or resume, longer on another computer; giving up
+     * sooner invites a second one.
+     */
+    private val startClient =
+        client
+            .newBuilder()
+            .readTimeout(0, TimeUnit.SECONDS)
+            .callTimeout(250, TimeUnit.SECONDS)
+            .build()
+
     private var socket: WebSocket? = null
     private var call: Call? = null
     @Volatile private var generation = 0
@@ -88,6 +99,7 @@ class Connection(
         method: String,
         path: String,
         body: JSONObject?,
+        client: OkHttpClient = this.client,
         done: (String?, String) -> Unit,
     ) {
         val request =
@@ -136,6 +148,8 @@ class Connection(
         prompt: String,
         /** One of the machine's accounts for `agent`, or null to let the machine choose. */
         account: String?,
+        /** One of the machine's computers, or null to let the machine choose. */
+        computer: String? = null,
         done: (String?, String) -> Unit,
     ) =
         call(
@@ -146,7 +160,9 @@ class Connection(
                 .put("agent", agent.id)
                 .put("directory", directory)
                 .put("prompt", prompt)
-                .putOpt("account", account),
+                .putOpt("account", account)
+                .putOpt("computer", computer),
+            startClient,
         ) { body, problem ->
             val terminal = body?.let { runCatching { parseStarted(it) }.getOrNull() }
             done(terminal, if (body != null && terminal == null) "Invalid response" else problem)
@@ -159,6 +175,7 @@ class Connection(
             "POST",
             "/v1/sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/resume",
             JSONObject(),
+            startClient,
         ) { body, problem ->
             val terminal = body?.let { runCatching { parseStarted(it) }.getOrNull() }
             done(terminal, if (body != null && terminal == null) "Invalid response" else problem)

@@ -14,6 +14,8 @@ Supported top-level settings:
   It requires a desktop notification service; approval pauses are not completion.
 - `claude_cloud`: boolean, default `false`; uses Claude's internal cloud API and
   existing login. Enable alongside `cloud` for Claude cloud rows.
+- `nebula`: boolean, default `true`; with `cloud`, lists the signed-in person's Nebula runs, in the cloud
+  and on any computer, through `nebula-ai runs list`. Lists none without that CLI or a sign-in.
 - `pr_messages`: boolean, default `false`; `kiln serve` messages a session's agent when its pull
   request's checks fail, it conflicts, gets a review or merges. Needs `gh` and the `kiln setup` service.
 - `[agents]`: `claude`, `codex`, `opencode`, `pi`, `muse` and `agy` are arrays of command arguments. An empty
@@ -39,7 +41,7 @@ Supported top-level settings:
   account is spent, the start is refused with the reason.
 
 A new session or `kiln msg spawn` uses the account with the most headroom and skips one at its limit;
-`--account NAME` pins one. `--model M` and `--effort E` (Claude and Antigravity `--effort`, Codex `-c model_reasoning_effort`, Pi `--thinking`, Muse `--reasoning-effort`; refused for OpenCode) apply to that spawn only, not to a restart on another account. When a spawned run ends on the provider's usage-limit signal, kiln records
+`--account NAME` pins one. A resumed Claude session keeps the account it last ran on while that account can start a run; when it cannot, kiln uses the account with the most headroom, or kiln's own. A pinned directory keeps its account. `--model M` and `--effort E` (Claude and Antigravity `--effort`, Codex `-c model_reasoning_effort`, Pi `--thinking`, Muse `--reasoning-effort`; refused for OpenCode) apply to that spawn only, not to a restart on another account. When a spawned run ends on the provider's usage-limit signal, kiln records
 the account as spent until its reset (shown red in the footer) and starts the work again on another
 account. Claude resumes the same conversation, since its accounts share one transcript store; Codex, Muse and
 OpenCode start fresh with the brief and the last output, and the parent is told which happened.

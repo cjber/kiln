@@ -1,5 +1,6 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { availableMemory, cleanCheckout } from "./room";
+import { localComputerName } from "./session-list";
 import { isFullName } from "./sessions";
 import type { Settings } from "./settings";
 import { shellCommand } from "./tmux";
@@ -23,17 +24,34 @@ export function isRemoteName(name: string): boolean {
   return slash > 0 && /^[\w.-]+$/.test(name.slice(0, slash)) && isFullName(name.slice(slash + 1));
 }
 
+/** The computers a new session can start on: this computer first, then each remote, and none without remotes. */
+export function startComputers(settings: Settings, local = localComputerName()): string[] {
+  return settings.remotes.length ? [local, ...settings.remotes.map((remote) => remote.name)] : [];
+}
+
+function mappedDirectory(remote: Remote, cwd: string): { cwd: string; length: number } | undefined {
+  let match: { cwd: string; length: number } | undefined;
+  for (const prefix of remote.paths) {
+    const suffix = relative(prefix, cwd);
+    if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`)) continue;
+    if (!match || prefix.length > match.length) match = { cwd: join(remote.remoteRoot, suffix), length: prefix.length };
+  }
+  return match;
+}
+
+/** The mapped directory for one remote when its own `paths` contain `directory`. */
+export function remoteDirectoryFor(remote: Remote, directory: string): string | undefined {
+  return mappedDirectory(remote, resolve(directory))?.cwd;
+}
+
 export function remoteDirectory(settings: Settings, directory: string): { remote: Remote; cwd: string } | undefined {
   const cwd = resolve(directory);
-  let match: { remote: Remote; prefix: string; suffix: string } | undefined;
+  let match: { remote: Remote; cwd: string; length: number } | undefined;
   for (const remote of settings.remotes) {
-    for (const prefix of remote.paths) {
-      const suffix = relative(prefix, cwd);
-      if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`)) continue;
-      if (!match || prefix.length > match.prefix.length) match = { remote, prefix, suffix };
-    }
+    const mapped = mappedDirectory(remote, cwd);
+    if (mapped && (!match || mapped.length > match.length)) match = { remote, ...mapped };
   }
-  if (match) return { remote: match.remote, cwd: join(match.remote.remoteRoot, match.suffix) };
+  if (match) return { remote: match.remote, cwd: match.cwd };
 }
 
 /** The balancing device with the most available memory, when it has more than this computer and a clean checkout of the same branch. */
@@ -93,6 +111,9 @@ process.once("exit", () => {
   for (const child of running) child.kill();
 });
 
+/** The transport could not connect to the remote computer. One stopped by its timeout may only be slow to answer. */
+export class Unreachable extends Error {}
+
 export async function runRemote(
   remote: Remote,
   args: readonly string[],
@@ -111,6 +132,11 @@ export async function runRemote(
   // A transport's own child can hold the pipes open after the timeout has killed the transport.
   if (child.signalCode) throw new Error(`${remote.name}: no answer, transport stopped by ${child.signalCode}`);
   const [stdout, stderr] = await output;
-  if (code !== 0) throw new Error(`${remote.name}: ${stderr.trim() || `transport exited ${code}`}`);
+  if (code !== 0) {
+    const message = `${remote.name}: ${stderr.trim() || `transport exited ${code}`}`;
+    // ssh exits 255 when the connection itself failed; a command that ran on the device passes its own code through.
+    if (code === 255) throw new Unreachable(message);
+    throw new Error(message);
+  }
   return stdout;
 }

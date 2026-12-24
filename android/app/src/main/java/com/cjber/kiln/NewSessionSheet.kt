@@ -47,10 +47,11 @@ fun NewSessionSheet(
     problem: String,
     busy: Boolean,
     dismiss: () -> Unit,
-    start: (Agent, String, String, String?) -> Unit,
+    start: (Agent, String, String, String?, String?) -> Unit,
 ) {
     var agent by rememberSaveable { mutableStateOf<Agent?>(null) }
     var account by rememberSaveable { mutableStateOf<String?>(null) }
+    var computer by rememberSaveable { mutableStateOf<String?>(null) }
     var directory by rememberSaveable { mutableStateOf<String?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
     var prompt by rememberSaveable { mutableStateOf("") }
@@ -93,11 +94,41 @@ fun NewSessionSheet(
                     )
                 }
             }
+            if (options.computers.size >= 2)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = computer == null,
+                        onClick = {
+                            computer = null
+                            account = null
+                        },
+                        label = { Text("Any computer") },
+                        modifier = Modifier.semantics { selected = computer == null },
+                    )
+                    options.computers.forEach { name ->
+                        FilterChip(
+                            selected = computer == name,
+                            onClick = {
+                                computer = name
+                                account = null
+                            },
+                            label = { Text(name) },
+                            modifier = Modifier.semantics { selected = computer == name },
+                        )
+                    }
+                }
+            // Accounts listed are this computer's, so another computer starts with its own.
+            val otherComputer = computer != null && computer != options.computers.firstOrNull()
             val accounts = options.accounts.filter { it.agent == chosen }
             // An account that stopped being usable while the sheet was open is no longer the
             // choice.
-            val picked = account?.takeIf { name -> accounts.any { it.name == name && it.usable } }
-            if (accounts.isNotEmpty())
+            val picked =
+                if (otherComputer) null
+                else account?.takeIf { name -> accounts.any { it.name == name && it.usable } }
+            if (accounts.isNotEmpty() && !otherComputer)
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -174,7 +205,13 @@ fun NewSessionSheet(
             Button(
                 onClick = {
                     val path = directory ?: return@Button
-                    start(chosen ?: return@Button, path, prompt.trim(), picked)
+                    start(
+                        chosen ?: return@Button,
+                        path,
+                        prompt.trim(),
+                        if (otherComputer) null else picked,
+                        computer,
+                    )
                 },
                 enabled = !busy && chosen != null && directory != null && prompt.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),

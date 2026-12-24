@@ -213,7 +213,7 @@ Peer access trusts the local operating-system user: any program running as that 
 | --- | --- |
 | `j` `k`, arrows | Select a session |
 | `Enter` | Open a session or cloud task |
-| `n` | Choose an agent, then a directory through fzf |
+| `n` | Choose an agent, then a directory through fzf; Tab chooses the computer when remotes are configured |
 | `/` | Filter titles, computers, directories, agent names and status |
 | `Space` `Tab` `←` `→` | Expand or collapse children |
 | `e` | Review what the session edited |
@@ -237,7 +237,7 @@ Each session row carries a dim line with its repository, worktree, branch, pull 
 
 New sessions run inside kiln's private tmux server. `Ctrl+Q` returns to the list and leaves the session running. Existing Kitty sessions can be focused; loaded Codex daemon threads and Claude background sessions can be attached through their native commands. Sessions in other terminals show their location.
 
-Sessions running in a terminal survive a restart of the computer. They stay in the list as `stopped`: `Enter` resumes the conversation in a new kiln session in the same directory, and `x` forgets the row and leaves the conversation with its provider. `kiln resume` lists them, and `kiln resume --all` or `kiln resume <name...>` resumes them without the list, one at a time, with `--prompt TEXT` as each one's first prompt. A session counts as resumed once its agent has run for five seconds; one that quits sooner is started once more, then reported with what it printed. With `write = true` under `[phone]`, a stopped session's sheet on the phone has a Resume button too. A session closed before the restart is not kept, and neither is one without a provider session id, such as a Pi started outside kiln, nor a subagent or headless run such as `opencode run`: the agent that started it decides whether to run it again.
+Sessions running in a terminal survive a restart of the computer. They stay in the list as `stopped`: `Enter` resumes the conversation in a new kiln session in the same directory, and `x` forgets the row and leaves the conversation with its provider. `kiln resume` lists them, and `kiln resume --all` or `kiln resume <name...>` resumes them without the list, one at a time, with `--prompt TEXT` as each one's first prompt. A session counts as resumed once its agent has run for five seconds; one that quits sooner is started once more, then reported with what it printed. A resumed Claude session keeps the account it last ran on while that account can start a run; when it is at its limit, signed out, disabled or gone, kiln resumes it on the account with the most headroom, and otherwise on kiln's own. With `write = true` under `[phone]`, a stopped session's sheet on the phone has a Resume button too. A session closed before the restart is not kept, and neither is one without a provider session id, such as a Pi started outside kiln, nor a subagent or headless run such as `opencode run`: the agent that started it decides whether to run it again.
 
 If a Codex client is still in a Kiln pane but its shared daemon is disconnected, its activity is shown as `unknown`. Reconnect it explicitly with `kiln reconnect <name>`. Kiln only accepts an authoritative Codex thread UUID, refuses sessions with a known status, reuses the existing pane, and reports startup failures. Unknown status is not evidence that a turn is idle, so inspect the pane before reconnecting.
 
@@ -250,6 +250,10 @@ OpenCode status comes from its background service. Kiln starts each OpenCode ses
 Desktop notifications fire only when a top-level session goes from working to needs input (yellow) or ready or completed (green), and name that session. Enable `notify-send` and a desktop notification service to receive them.
 
 Claude cloud sessions retain their provider status and verified HTTPS links, and open in a browser. They cannot be closed or prompted from kiln.
+
+Kiln also lists your [Nebula](https://nebula.gg) agent runs in every workspace while they work or wait for you, whether a run is in the cloud or on one of your computers. The computer column says which, runs are grouped by Channel, and the footer names the Nebula agent and its current step. `Enter` opens the run's thread in a browser. A run whose own session kiln already lists, here or on a remote device, appears once, as that session. This needs the `nebula-ai` CLI on `PATH`, signed in, in a version that has `nebula-ai runs list`; without it kiln lists no runs and shows no error.
+
+<img src="assets/nebula.png" alt="Two Nebula runs in one Channel, one in the cloud and one on another computer" />
 
 ## Edits
 
@@ -285,6 +289,7 @@ zoxide = true
 cloud = true
 notifications = true
 claude_cloud = false
+nebula = true
 remote_control = true
 edit_messages = true
 keep_awake = true
@@ -303,7 +308,7 @@ Set an agent command to `[]` to hide it from the new-session picker. `detach_key
 
 `sort` accepts `project`, `directory`, `last_active`, `age` and `harness`. `project` groups sessions by git repository, with linked worktrees under the repository that owns them; a directory outside git is its own group. Within a group, sessions are ordered by their most recent provider update, and the time since that update fades from green to grey as it ages. Branches are reread from the session directory on refresh.
 
-Claude cloud listing is opt-in because it uses Claude's internal API. It reads an existing OAuth login and never accepts arbitrary API origins. Cloud reads are cached and refreshed asynchronously at most once per minute; provider failures retain the last successful list and show an error.
+Claude cloud listing is opt-in because it uses Claude's internal API. It reads an existing OAuth login and never accepts arbitrary API origins. Cloud reads are cached and refreshed asynchronously, Claude at most once per minute, and Nebula every 30 seconds while a run is listed or every minute otherwise, once for every kiln on the computer; provider failures retain the last successful list and show an error. `nebula = false` leaves Nebula runs out, and `cloud = false` leaves out both.
 
 ## Remote devices
 
@@ -351,6 +356,12 @@ git checkout, has uncommitted changes or has a pin for the agent, a start with a
 the phone, a resumed conversation and a `kiln msg spawn`. Claude asks whether to trust a folder the first
 time it runs there on each computer.
 
+To choose the computer yourself, press Tab after `n`: the picker cycles any computer, this computer and
+each remote. The web and Android forms have the same choice. Any computer follows the rules above. This
+computer starts the session here. A remote starts it there or not at all, in its mapped directory or, with
+`balance = true`, at the same path. It uses its own accounts and ignores pins made here, and when its
+checkout cannot be brought to your commit the session starts from the checkout as it is.
+
 The terminal picker, `kiln msg spawn --dir` and paired phone starts use these routes. Remote
 rows use names such as `work/claude:abc123` for `kiln attach`,
 `kiln close`, `kiln resume`, and `kiln msg send`, `view` and `interrupt`. `kiln msg list` includes them, with the computer in its own text column when remotes are configured or listed and in `computer` in `--json`.
@@ -362,8 +373,7 @@ about 15 seconds. To list the other computer's sessions, or to message one first
 own `[[remotes]]` entry.
 
 On clients that show a computer column, a local session names this computer's short hostname and a remote one its configured device name, separate from the title. The terminal list and `kiln msg list` show it when `[[remotes]]` is configured or a remote row is listed; the phone app and web client show it on each row when the sessions listed run on more than one computer, and phone session rows carry `computer` in the API. Session details name the computer where the session runs.
-The device supplies activity and account information. Kiln keeps the last rows if a device is unreachable, with activity unknown until
-the next successful read. Disconnecting leaves the device's sessions running.
+The device supplies activity and account information. Kiln keeps the last rows if a device is unreachable. After five minutes without an answer, its sessions show `offline` with when it last answered, and a stopped session there cannot be resumed until the device answers again. Disconnecting leaves the device's sessions running.
 
 A spawn that crosses machines starts a top-level session on the device. Its parent links
 and exit reports stay on the machine that owns the run. Attach to read the device's native
@@ -415,7 +425,7 @@ The progress tab groups the sessions on your computer by how far their branch ha
 
 On the phone, finished Claude background jobs show as Completed or Stopped and leave the list after a day. The phone's list opens in the order `sort` sets and orders sessions as the terminal list does.
 
-A paired phone only watches by default. To let it start sessions and send prompts, set `write = true` under `[phone]` in `config.toml`; a phone that can do this can run code on your computer. The app then shows a New session button: choose `auto` or an agent, a directory from the ones kiln already knows (the directories of listed sessions, then zoxide's list) and a first prompt of up to 16 KB. The session starts in kiln's tmux with the provider's remote control on, and it opens in the app as a live conversation. A running session's details also have a Send box, which delivers a prompt the way `kiln msg send` does and shows "Delivered" or why it waits. When the agent has more than one account, the sheet also offers them, each marked when it is at its limit, signed out or turned off; "Any account" lets kiln choose as it does for a session started on the computer. A session's details name its account. A phone can start 20 sessions in ten minutes, and `kiln devices` lists each phone's latest starts.
+A paired phone only watches by default. To let it start sessions and send prompts, set `write = true` under `[phone]` in `config.toml`; a phone that can do this can run code on your computer. The app then shows a New session button: choose `auto` or an agent, a directory from the ones kiln already knows (the directories of listed sessions, then zoxide's list) and a first prompt of up to 16 KB. With remotes configured, it also offers `Any computer`, this computer and each remote; choosing another computer uses its own accounts and hides this computer's. The session starts in kiln's tmux with the provider's remote control on, and it opens in the app as a live conversation. A running session's details also have a Send box, which delivers a prompt the way `kiln msg send` does and shows "Delivered" or why it waits. When the agent has more than one account, the sheet also offers them, each marked when it is at its limit, signed out or turned off; "Any account" lets kiln choose as it does for a session started on the computer. A session's details name its account. A phone can start 20 sessions in ten minutes, and `kiln devices` lists each phone's latest starts.
 
 Pairing invitations expire after five minutes and work once. The phone stores its bearer token privately. The server binds to localhost, refuses browser requests from any page but its own web client and checks pairing for each request and streamed update. Keep the tunnel origin HTTPS. Revocation disconnects the phone without affecting agent sessions.
 

@@ -42,6 +42,7 @@ fun SessionDetails(
     immersiveScreenshot: Boolean = false,
     screenshotReady: (() -> Unit)? = null,
 ) {
+    val status = sessionStatus(row)
     ModalBottomSheet(
         onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -83,7 +84,7 @@ fun SessionDetails(
         ) {
             Text(
                 row.title,
-                color = activityColor(row.activity),
+                color = status.color,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -94,14 +95,18 @@ fun SessionDetails(
                     color = agentColor(row.agent),
                 )
                 Text(
-                    activityName(row.activity).lowercase(),
+                    status.label,
                     style = MaterialTheme.typography.titleMedium,
-                    color = activityColor(row.activity),
+                    color = status.color,
                 )
             }
             SelectionContainer {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (row.where != Place.CLOUD) DetailField("Directory", tildePath(row.cwd))
+                    row.nebula?.let {
+                        if (it.doing.isNotEmpty()) DetailField("Doing", it.doing)
+                        DetailField("Channel or workspace", it.group)
+                    }
                     if (row.branch.isNotBlank()) DetailField("Branch", row.branch)
                     row.account?.let { DetailField("Account", it) }
                     if (row.pulls.isNotEmpty())
@@ -122,7 +127,7 @@ fun SessionDetails(
                     DetailField(
                         "Location",
                         when (row.where) {
-                            Place.CLOUD -> "Cloud task"
+                            Place.CLOUD -> if (row.nebula != null) "Nebula run" else "Cloud task"
                             Place.KILN -> "Managed by kiln"
                             Place.BACKGROUND -> "Native background session"
                             Place.KITTY,
@@ -131,6 +136,7 @@ fun SessionDetails(
                         },
                     )
                     DetailField("Last active", lastActive(row.active, row.started, now))
+                    row.offlineSince?.let { DetailField("Offline since", updateTime(it)) }
                     DetailField("Started", updateTime(row.started))
                 }
             }

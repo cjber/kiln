@@ -10,6 +10,15 @@ verbatim.
 ## [Unreleased]
 
 - **Replies cross computers.** A session that gets a message from another computer can now answer it, even when its own computer has no `[[remotes]]` route back: the answer waits there until the computer that asked collects it, usually within 15 seconds while its list or `kiln serve` runs. A full `agent:id` name also finds a session on a configured computer, and `kiln msg list --json` gives that name in `aliases`.
+
+## [0.48.0] - 2026-12-24
+
+- **Choose which computer a new session starts on.** With remotes configured, Tab in the new-session picker cycles any computer, this computer and each remote, and the web and Android forms offer the same choice. Any computer lets kiln choose as before. A computer you name is the only one tried: when it cannot start the session, kiln says why and starts nothing elsewhere.
+- **The phone and web app wait for a slow start or resume.** Kiln closed the connection after ten seconds and the phone gave up after fifteen, so a session that was still starting looked failed and a second try could start another.
+- **Sessions on a computer that cannot be reached show offline.** A remote computer that stops answering keeps its last list, and after five minutes its sessions show `offline` with when it last answered instead of `unknown`. Their statuses return once the computer answers again. The phone, web app and `kiln msg list` show `offline` too, and a stopped session there cannot be resumed while its computer is offline.
+- **A resumed Claude session keeps its account.** Kiln resumes a stopped Claude conversation on the account it last ran on while that account can start a run. When that account is at its limit, signed out, disabled or gone, kiln uses the account with the most headroom, or its own login. A pinned directory keeps its account.
+- **See your Nebula agents' runs in kiln.** With the `nebula-ai` CLI installed and signed in, the terminal list, the phone and the web app show every run working or waiting for you, in the cloud or on any of your computers. Each row names its computer, Channel, agent and current step, and opens the run's thread. A run kiln already lists as a session appears once; a remote computer needs this version for that too. Set `nebula = false` to leave runs out.
+- **The Android app keeps working when a newer kiln lists an agent it does not know.** It leaves that row out instead of refusing the whole list.
 - **Agents account for you being at a different computer.** The kiln skill now tells an agent on another computer that its `localhost`, files and screen do not reach you, so it gives you an address that opens where you are, or a port forward to run there.
 
 ## [0.47.2] - 2026-12-23
