@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pending } from "./mailbox";
+import { claim, pending, release } from "./mailbox";
 import { Pairing, serverOrigin, startLimit } from "./pairing";
 import { pullRequests } from "./pull-requests";
 import type { PushAlert } from "./push";
@@ -1059,6 +1059,200 @@ test("a session view reads its transcript, posts a retried reply once and refuse
     ] as const)
       if (value === undefined) delete Bun.env[key];
       else Bun.env[key] = value;
+  }
+});
+
+function remoteMessageFixture(deliver: NonNullable<Parameters<typeof startServer>[0]["deliver"]>, sendWait: number) {
+  const { directory, pairing } = fixture();
+  const previousState = Bun.env.XDG_STATE_HOME;
+  Bun.env.XDG_STATE_HOME = join(directory, "state");
+  const remote = {
+    name: "work-box",
+    device: "work-box",
+    paths: ["/project"],
+    remoteRoot: "/project",
+    transport: "ssh" as const,
+  };
+  const session: Session = {
+    agent: "claude",
+    id: "remote-claude-1",
+    cwd: "/project",
+    startedAt: 1,
+    activity: "working",
+    place: { kind: "remote" },
+    remote: { device: remote, name: "remote-claude-1", repository: "/project" },
+  };
+  const server = startServer({
+    port: 0,
+    pairing,
+    seen: async () => new Map(),
+    interval: 20,
+    settings: () => ({ ...defaults, zoxide: false, phoneWrite: true }),
+    // Stale skips the server's own background flush, so only the test's deliver touches the mailbox.
+    discover: async () => ({ sessions: [session], problem: "", stale: true }),
+    deliver,
+    sendWait,
+  });
+  const paired = pairing.exchange(pairing.invite(), "Pixel");
+  if (!paired) throw new Error("pairing failed");
+  const headers = { Authorization: `Bearer ${paired.token}`, "Content-Type": "application/json" };
+  const base = `http://127.0.0.1:${server.port}/v1/sessions/${encodeURIComponent("work-box/remote-claude-1")}`;
+  return {
+    send: (text: string, id: string) =>
+      fetch(`${base}/messages`, { method: "POST", headers, body: JSON.stringify({ id, text }) }),
+    view: async () =>
+      (await (await fetch(`${base}/view`, { headers })).json()) as {
+        queued: { id: string; from: string; text: string; at: number }[];
+        waiting: string | null;
+      },
+    ready: async () => {
+      for (let i = 0; i < 100; i++) {
+        if ((await fetch(`${base}/view`, { headers })).status === 200) return;
+        await Bun.sleep(5);
+      }
+      throw new Error("remote session was not listed");
+    },
+    close: () => {
+      server.stop();
+      pairing.close();
+      if (previousState === undefined) delete Bun.env.XDG_STATE_HOME;
+      else Bun.env.XDG_STATE_HOME = previousState;
+    },
+  };
+}
+
+test("a send whose delivery outlasts the wait answers that it is on its way and delivers once in the background", async () => {
+  let finishDelivery!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finishDelivery = resolve;
+  });
+  let delivered!: () => void;
+  const backgroundDone = new Promise<void>((resolve) => {
+    delivered = resolve;
+  });
+  let calls = 0;
+  const deliveredIds: string[] = [];
+  const ctx = remoteMessageFixture(async () => {
+    calls += 1;
+    // As flush does, claim before the slow part, which takes the message out of pending().
+    const messages = pending();
+    for (const message of messages) claim(message.id);
+    await gate;
+    const outcomes = messages.map((message) => {
+      deliveredIds.push(message.id);
+      return { message, delivered: true as const };
+    });
+    delivered();
+    return outcomes;
+  }, 50);
+  try {
+    await ctx.ready();
+    const response = await ctx.send("hello over ssh", "slow-message-0001");
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { delivered: boolean; reason?: string };
+    expect(body.delivered).toBe(false);
+    expect(body.reason).toContain("on its way");
+    expect(body.reason).toContain("work-box");
+    // Answered while delivery is still running, not after it finished.
+    expect(calls).toBe(1);
+    expect(deliveredIds).toEqual([]);
+    const sending = await ctx.view();
+    expect(sending.queued.map((item) => item.text)).toEqual(["hello over ssh"]);
+    expect(sending.waiting).toBe("It is on its way to work-box");
+    // A retry of the same message neither sends it again nor claims it arrived.
+    expect(await (await ctx.send("hello over ssh", "slow-message-0001")).json()).toEqual(body);
+
+    finishDelivery();
+    await backgroundDone;
+    await Bun.sleep(10);
+    expect(deliveredIds).toHaveLength(1);
+    expect(calls).toBe(1);
+    expect(pending()).toEqual([]);
+    const view = await ctx.view();
+    expect(view.queued).toEqual([]);
+    expect(view.waiting).toBeNull();
+  } finally {
+    ctx.close();
+  }
+});
+
+test("a delivery that fails after the answer shows in the view until the next send", async () => {
+  let failFirst!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    failFirst = resolve;
+  });
+  let failed!: () => void;
+  const firstFailed = new Promise<void>((resolve) => {
+    failed = resolve;
+  });
+  let calls = 0;
+  const ctx = remoteMessageFixture(async () => {
+    calls += 1;
+    if (calls === 1) {
+      await gate;
+      const outcomes = pending().map((message) => {
+        release(message.id, true);
+        return { message, delivered: false as const, reason: "ssh: connection to work-box lost" };
+      });
+      failed();
+      return outcomes;
+    }
+    return pending().map((message) => {
+      claim(message.id);
+      return { message, delivered: true as const };
+    });
+  }, 50);
+  try {
+    await ctx.ready();
+    const first = await ctx.send("first", "late-message-0001");
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ delivered: false });
+
+    failFirst();
+    await firstFailed;
+    await Bun.sleep(10);
+    // The failed message left pending(), so nothing in the mailbox can show it now.
+    expect(pending()).toEqual([]);
+    const failedView = await ctx.view();
+    expect(failedView.queued).toEqual([
+      {
+        id: expect.any(String),
+        from: "phone:Pixel",
+        text: "first\n\n(Not confirmed: ssh: connection to work-box lost)",
+        at: expect.any(Number),
+      },
+    ]);
+    expect(failedView.waiting).toBeNull();
+
+    const second = await ctx.send("second", "late-message-0002");
+    expect(await second.json()).toEqual({ delivered: true });
+    const nextView = await ctx.view();
+    expect(nextView.queued).toEqual([]);
+    expect(nextView.waiting).toBeNull();
+  } finally {
+    ctx.close();
+  }
+});
+
+test("a message held past the answer leaves the view once it is delivered", async () => {
+  const gate = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  const ctx = remoteMessageFixture(async () => {
+    await gate.promise;
+    held.resolve();
+    return pending().map((message) => ({ message, delivered: false as const, reason: "waiting for a prompt" }));
+  }, 50);
+  try {
+    await ctx.ready();
+    await ctx.send("held", "held-message-0001");
+    gate.resolve();
+    await held.promise;
+    await Bun.sleep(10);
+    expect((await ctx.view()).queued).toHaveLength(1);
+    for (const message of pending()) claim(message.id);
+    expect((await ctx.view()).queued).toEqual([]);
+  } finally {
+    ctx.close();
   }
 });
 
