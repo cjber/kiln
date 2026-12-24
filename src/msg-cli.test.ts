@@ -709,6 +709,9 @@ test("send falls back to awaySender, survives a failing remote listing, and neve
       await expect(runMsgCli(["send", "--as", "@desk:claude:other", "claude:shared", "hi"])).rejects.toThrow(
         "no running session is called claude:shared",
       );
+      await expect(runMsgCli(["send", "--as", "@desk:claude:other", "claude:away", "hi"])).rejects.toThrow(
+        "no running session is called claude:away",
+      );
       expect(remoteDiscoveries).toEqual([]);
       await runMsgCli(["send", "claude:shared", "direct"]);
       expect(printed.mock.calls.at(-1)?.[0]).toBe("work/claude:shared: delivered");

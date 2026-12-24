@@ -352,16 +352,14 @@ export async function runMsgCli(args: string[]): Promise<void> {
         console.log(values.json ? JSON.stringify([result], null, 2) : `${result.to}: queued; ${result.reason}.`);
         return;
       }
+      // Another kiln passed this on to a session here; a miss is its answer, not a reason to pass it on again.
+      const passedOn = values.phone !== undefined || (as !== undefined && isAway(as));
       const located: Awaited<ReturnType<typeof locate>> =
         peer !== undefined
           ? { peer, sessions: [] }
           : name === undefined
             ? { sessions: await sessions() }
-            : await locate(name, {
-                peers: true,
-                // Another kiln passed this on to a session here; a miss is its answer, not a reason to pass it on again.
-                skipRemotes: values.phone !== undefined || (as !== undefined && isAway(as)),
-              });
+            : await locate(name, { peers: !passedOn, skipRemotes: passedOn });
       const { peer: peerTarget, sessions: found } = located;
       const candidates = located.session ? [located.session] : name === undefined ? found : [];
       const chosen = candidates.filter((session) => sessionIdentity(session) !== me);
