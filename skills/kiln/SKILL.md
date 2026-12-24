@@ -9,6 +9,15 @@ Read [references/config.md](references/config.md) to change kiln's TOML settings
 cloud discovery or phone server. Read [references/skills.md](references/skills.md) to inspect or repair
 shared skills and their Claude or Pi links. Messaging other sessions is below.
 
+## The person may be at another computer
+
+kiln opens sessions that run on other computers (`[[remotes]]`), so the person reading yours may not be
+at the one you run on. `hostname` names yours; their own instructions, or they, say where they sit. When
+the two differ, your `localhost`, file paths, browser and desktop do not reach them. Give a URL that opens
+where they are, or an SSH port forward to run there (`ssh -N -L PORT:127.0.0.1:PORT HOST`), send files
+through the conversation, and say which computer each command runs on. Keep the server itself on
+`127.0.0.1`: a public tunnel needs their agreement.
+
 ## Message other agents
 
 `kiln msg` reaches any running session kiln lists. A message is stored first, then delivered

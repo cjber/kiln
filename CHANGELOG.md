@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Agents account for you being at a different computer.** The kiln skill now tells an agent on another computer that its `localhost`, files and screen do not reach you, so it gives you an address that opens where you are, or a port forward to run there.
+
 ## [0.47.2] - 2026-12-23
 
 - **What you type on your phone reaches Claude on your other computers as your own words.** Kiln passed it on without saying it came from you, so Claude took it for another session's message and refused it as an approval. It is now typed at Claude's prompt, as on this computer, and waits here while Claude is working. Both computers need this version.
