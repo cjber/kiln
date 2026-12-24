@@ -826,7 +826,9 @@ export function createApp({
       const choices = startChoices(settings);
       const names = choices.map((agent) => (agent === "auto" ? "Auto" : agentName(agent)));
       const computers = startComputers(settings);
-      const computer = computers.length ? `on ‹${computers[computerIndex - 1] ?? "any computer"}›` : "";
+      const preferred = settings.remotes.find((remote) => remote.balance === "prefer");
+      const automatic = preferred ? `${preferred.name} first` : "any computer";
+      const computer = computers.length ? `on ‹${computers[computerIndex - 1] ?? automatic}›` : "";
       const compact =
         names.reduce((total, name) => total + displayWidth(name) + 3, 4) + displayWidth(computer) > width - 2;
       if (!compact || 10 + displayWidth(names[agentIndex] ?? "") <= width - 2) write("new ", color.fgDim);

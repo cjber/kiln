@@ -130,3 +130,37 @@ remote_root = "/root/work"
   expect(() => parseSettings(config.replace('["/work"]', '["/work", "/work/."]'))).toThrow("/work is listed twice");
   expect(() => parseSettings(`${config}command = ["ssh"]`)).toThrow('unknown setting "remotes.command"');
 });
+
+test("a remote can be preferred for new sessions, and only one can be", () => {
+  const config = `[[remotes]]
+name = "work"
+device = "my-device"
+balance = "prefer"
+`;
+  expect(parseSettings(config).remotes).toEqual([
+    {
+      name: "work",
+      device: "my-device",
+      paths: [],
+      remoteRoot: "",
+      transport: ["nebula-ai", "devices", "ssh"],
+      balance: "prefer",
+    },
+  ]);
+  expect(() => parseSettings(config.replace('"prefer"', '"always"'), "config.toml")).toThrow(
+    'config.toml: remotes.balance must be true, false or "prefer"',
+  );
+  expect(() =>
+    parseSettings(
+      `${config}[[remotes]]
+name = "backup"
+device = "other-device"
+balance = "prefer"
+`,
+      "config.toml",
+    ),
+  ).toThrow('config.toml: only one remote can have balance = "prefer"');
+  expect(() =>
+    parseSettings(config.replace('balance = "prefer"', 'balance = "prefer"\npaths = ["/work"]'), "config.toml"),
+  ).toThrow("remotes.remote_root is required when the other is given");
+});

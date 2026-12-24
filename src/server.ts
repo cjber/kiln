@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
 import { hostname } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { failOverLimited } from "./account-failover";
@@ -34,6 +33,7 @@ import { type PullRequest, pullRequests, stageOf } from "./pull-requests";
 import { failingAlerts, type PushAlert, pushTarget, sendPush } from "./push";
 import { type QuotaAccount, readQuota, startLimitedUntil } from "./quota";
 import { remoteDirectory, startComputers } from "./remotes";
+import { isDirectory } from "./room";
 import type { AgentChoice } from "./routing";
 import { reparent } from "./saved-sessions";
 import { serveFile } from "./session-files";
@@ -92,14 +92,6 @@ function typedText(value: unknown, name: string): string {
   if (typeof value !== "string" || !value.trim()) throw new Refusal(400, `Write a ${name} first`);
   if (Buffer.byteLength(value) > promptLimit) throw new Refusal(413, `The ${name} is longer than 16 KB`);
   return value.trim();
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /**

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,13 +13,14 @@ import { archiveOpencodeSession, newOpencodeSessionId } from "./opencode";
 import { piExtensionPath } from "./pi-status";
 import {
   balancedDirectory,
+  preferredRemote,
   type Remote,
   remoteCommand,
   remoteDirectory,
   remoteDirectoryFor,
   runRemote,
 } from "./remotes";
-import { checkoutAt, cleanCheckout } from "./room";
+import { checkoutAt, cleanCheckout, isDirectory } from "./room";
 import {
   type AgentChoice,
   autoChain,
@@ -120,10 +121,6 @@ function startRefused(output: string): { reason: string; checkout: boolean } | u
     reason: typeof value.refused === "string" ? value.refused : "not started",
     checkout: "checkout" in value && value.checkout === true,
   };
-}
-
-function isDirectory(path: string): boolean {
-  return existsSync(path) && statSync(path).isDirectory();
 }
 
 /** Give a session with no terminal one of kiln's, reusing the pane from an earlier open. */
@@ -575,7 +572,7 @@ export async function startSession(
         if (!remote) return notice(`unknown computer ${computer}`);
         const mapped = remoteDirectoryFor(remote, cwd);
         if (mapped !== undefined) target = { remote, cwd: mapped, explicit: true };
-        else if (remote.balance === true) {
+        else if (remote.balance) {
           const path = resolve(cwd);
           target = { remote, cwd: path, checkout: cleanCheckout(path), explicit: true };
         } else return notice(`${remote.name} has no copy of ${cwd}`);
@@ -587,9 +584,16 @@ export async function startSession(
       else {
         // A pin names an account on this computer, which the device may not have.
         const pinned = (agent === "auto" ? accountAgents : [agent]).some((choice) => pinFor(settings, choice, cwd));
-        const balanced = pinned || account !== undefined ? undefined : await balancedDirectory(settings, cwd);
-        if (balanced)
-          target = { remote: balanced.remote, cwd: balanced.cwd, checkout: balanced.checkout, explicit: false };
+        if (!pinned && account === undefined) {
+          const path = resolve(cwd);
+          const preferred = await preferredRemote(settings, path);
+          if (preferred) target = { remote: preferred, cwd: path, checkout: cleanCheckout(path), explicit: true };
+          else {
+            const balanced = await balancedDirectory(settings, cwd);
+            if (balanced)
+              target = { remote: balanced.remote, cwd: balanced.cwd, checkout: balanced.checkout, explicit: false };
+          }
+        }
       }
     }
     if (target) {

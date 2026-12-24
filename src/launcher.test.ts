@@ -465,14 +465,20 @@ if (device === "gone") {
   console.error("device offline");
   process.exit(9);
 }
-const branched = args.some((arg) => arg.startsWith("--branch="));
-console.log(JSON.stringify(
-  device === "refusing"
-    ? { refused: "not here" }
-    : device === "busy" && branched
-      ? { refused: "on other work", checkout: true }
-      : { terminal: "pi-" + device },
-));
+if (args[0] === "room") {
+  console.log(JSON.stringify(
+    device === "old" ? { available: 1, ready: false } : { available: 1, directory: device !== "nodir", ready: false },
+  ));
+} else {
+  const branched = args.some((arg) => arg.startsWith("--branch="));
+  console.log(JSON.stringify(
+    device === "refusing"
+      ? { refused: "not here" }
+      : device === "busy" && branched
+        ? { refused: "on other work", checkout: true }
+        : { terminal: "pi-" + device },
+  ));
+}
 `,
     );
     const git = (...args: string[]) => {
@@ -563,6 +569,77 @@ test("a chosen remote uses its mapped directory and the named account, not a pin
     expect(calls()).toEqual([
       ["compute", "start", "pi", "--dir=/remote root/repo", "--json", "--account=team", "--prompt=go", "--phone"],
     ]);
+  }));
+
+test("a preferred remote starts new sessions there with a dirty checkout or a non-git directory", () =>
+  withPickedComputer(async ({ root, repo, checkout, remote, calls, pane }) => {
+    const settings = picking(remote("first", { balance: "prefer" }));
+    expect(await startFromPhone("pi", repo, "go", settings)).toMatchObject({ kind: "attach" });
+    expect(calls()).toEqual([
+      ["first", "room", "--json", `--dir=${repo}`],
+      ["first", "start", "pi", `--dir=${repo}`, "--json", "--prompt=go", "--phone", ...checkout],
+    ]);
+
+    writeFileSync(join(repo, "dirty.txt"), "uncommitted\n");
+    expect(await startFromPhone("pi", repo, "go", settings)).toMatchObject({ kind: "attach" });
+    expect(calls()).toEqual([
+      ["first", "room", "--json", `--dir=${repo}`],
+      ["first", "start", "pi", `--dir=${repo}`, "--json", "--prompt=go", "--phone"],
+    ]);
+
+    const plain = join(root, "plain");
+    mkdirSync(plain);
+    expect(await startFromPhone("pi", plain, "go", settings)).toMatchObject({ kind: "attach" });
+    expect(calls()).toEqual([
+      ["first", "room", "--json", `--dir=${plain}`],
+      ["first", "start", "pi", `--dir=${plain}`, "--json", "--prompt=go", "--phone"],
+    ]);
+    expect(pane).not.toHaveBeenCalled();
+  }));
+
+test("an unreachable preferred remote or one without the directory starts here", () =>
+  withPickedComputer(async ({ repo, remote, calls, pane }) => {
+    for (const [name, expectedPane] of [
+      ["gone", 1],
+      ["nodir", 2],
+      ["old", 3],
+    ] as const) {
+      const settings = picking(remote(name, { balance: "prefer" }));
+      expect(await startFromPhone("pi", repo, "go", settings)).toMatchObject({
+        kind: "attach",
+        name: expect.stringMatching(/^pi-/),
+      });
+      expect(calls()).toEqual([[name, "room", "--json", `--dir=${repo}`]]);
+      expect(pane).toHaveBeenCalledTimes(expectedPane);
+    }
+  }));
+
+test("a pin still starts here when a remote is preferred", () =>
+  withPickedComputer(async ({ root, repo, remote, calls, pane }) => {
+    const settings = {
+      ...picking(remote("first", { balance: "prefer" })),
+      pins: [{ dir: root, agent: "pi" as const, account: "default" }],
+    };
+    expect(await startFromPhone("pi", repo, "go", settings)).toMatchObject({
+      kind: "notice",
+      text: expect.stringContaining("is pinned to it"),
+    });
+    expect(calls()).toEqual([]);
+    expect(pane).not.toHaveBeenCalled();
+  }));
+
+test("a preferred remote that refuses is a notice and does not start here", () =>
+  withPickedComputer(async ({ repo, checkout, remote, calls, pane }) => {
+    const settings = picking(remote("refusing", { balance: "prefer" }));
+    expect(await startFromPhone("pi", repo, "go", settings)).toEqual({
+      kind: "notice",
+      text: "refusing: not here",
+    });
+    expect(calls()).toEqual([
+      ["refusing", "room", "--json", `--dir=${repo}`],
+      ["refusing", "start", "pi", `--dir=${repo}`, "--json", "--prompt=go", "--phone", ...checkout],
+    ]);
+    expect(pane).not.toHaveBeenCalled();
   }));
 
 test("opening a muse exec run resumes its conversation instead of attaching to its output pane", async () => {

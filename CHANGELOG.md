@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-24
+
+- **Prefer one computer for new sessions.** Set `balance = "prefer"` on one `[[remotes]]` entry to start new sessions there by default, whatever its memory, as if it had been picked by hand. A session starts here when that computer does not answer in time or has no such directory, and `paths` and `remote_root` may be left out as with `balance = true`.
+
 ## [0.48.2] - 2026-12-24
 
 - **Send from the phone to a session on a slow or distant computer.** The phone hears within five seconds that the message is on its way, instead of showing an error for a message that was still being delivered. If delivery then fails, the message stays in the conversation with the reason until you send another.

@@ -546,6 +546,31 @@ test("the new-session picker cycles computers with Tab and Shift+Tab and resets 
   }
 });
 
+test("the new-session picker names the preferred computer in its first choice", async () => {
+  const setup = render(
+    {
+      initialSettings: { ...defaults, cloud: false, remotes: [{ ...remoteRoute, balance: "prefer" }] },
+      onQuit: () => {},
+      loadSessions: async () => [],
+      loadQuota: async () => [],
+    },
+    { width: 110, height: 12 },
+  );
+  try {
+    await waitForFrame(setup, (frame) => frame.includes("n new"));
+    setup.press("n");
+    await waitForFrame(setup, (frame) => frame.includes("on ‹work-box first›"));
+    setup.press("tab");
+    await waitForFrame(setup, (frame) => frame.includes(`on ‹${localComputerName()}›`));
+    setup.press("tab");
+    await waitForFrame(setup, (frame) => frame.includes("on ‹work-box›"));
+    setup.press("tab");
+    await waitForFrame(setup, (frame) => frame.includes("on ‹work-box first›"));
+  } finally {
+    setup.stop();
+  }
+});
+
 test("the new-session picker names the computer Tab picks at any width, and offers none without remotes", async () => {
   const single = await frameAfter([], { width: 110, height: 12 }, ["n"], "new");
   expect(single).not.toContain("tab pc");
