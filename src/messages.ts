@@ -58,6 +58,9 @@ export function accountTransferNotice(name: string): string {
   return `${name}: open it in kiln and choose which account to continue on; Claude says "This session belongs to another account"`;
 }
 
+/** The name work from a `[[schedules]]` entry carries; nobody reads replies to it. */
+export const scheduleSender = "kiln-schedule";
+
 /** Each child reports under its own name, so one busy parent can collect more than the per-sender send limit. */
 export const spawnReportSender = (child: string) => `${spawnSender}:${child}`;
 
@@ -354,7 +357,14 @@ export function replyCommand(own = kiln): string {
 
 /** Whether a reply can reach `from`: not a person, a phone, one of kiln's own notices, or a non-session on another computer. */
 function answerable(from: string): boolean {
-  if (from === terminal || from === autopilotSender || from.startsWith(spawnSender) || fromPhone(from)) return false;
+  if (
+    from === terminal ||
+    from === autopilotSender ||
+    from === scheduleSender ||
+    from.startsWith(spawnSender) ||
+    fromPhone(from)
+  )
+    return false;
   return !from.includes("/") || (isRemoteName(from) && /^[\w./:-]+$/.test(from));
 }
 

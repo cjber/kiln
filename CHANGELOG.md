@@ -9,6 +9,9 @@ verbatim.
 
 ## [Unreleased]
 
+- **Projects run a stream of work through one coordinator.** Add a `[[projects]]` entry with a name, a directory and a goal, then `kiln project send <project> "<work>"`. Kiln starts a Claude session that hands the work to threads on any agent, or passes the work to it when it already runs. Every thread starts with the project's goal, its instructions file and the notes `kiln project remember` adds, and at most `max_threads` are busy at once. `kiln project show` lists the threads that need input first.
+- **Schedules start work at set times.** A `[[schedules]]` entry takes a cron time and a prompt, work for a project, or a command, and `kiln serve` runs it. A run is skipped while the last one is still going, or when its `check` command exits 3. One run makes up for times missed while the computer slept. `computer` names the one computer that runs it when several share a settings file. `kiln schedule list` shows the next and last runs, and a failed run sends a desktop notification.
+
 ## [0.49.3] - 2026-12-25
 
 - **A message to a bare `@computer` is refused with the addresses that work.** `kiln msg send @barry` queued the message for a peer named `@barry`, which nothing on that computer reads, so it waited forever. Kiln now refuses it and lists that computer's sessions that have written here, as `@barry:claude:<id>`, which their computer collects.

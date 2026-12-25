@@ -80,7 +80,7 @@ export function nativeNotifications(
  * The notification server's category for each kind of kiln notification, so a desktop can give each its own
  * sound or style (mako matches `[app-name=kiln category=kiln.needs-input]`).
  */
-export type NotificationCategory = "kiln.needs-input" | "kiln.turn-finished";
+export type NotificationCategory = "kiln.needs-input" | "kiln.turn-finished" | "kiln.schedule-failed";
 
 function notifySessionEvent(session: Session): void {
   const waiting = session.activity === "waiting" && !session.lifecycle;
@@ -92,7 +92,7 @@ function notifySessionEvent(session: Session): void {
 }
 
 /** A desktop notification from kiln; `body` is plain text. */
-function notify(category: NotificationCategory, summary: string, body = ""): void {
+export function notify(category: NotificationCategory, summary: string, body = ""): void {
   const command = Bun.which("notify-send");
   if (!command) return;
   try {

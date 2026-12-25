@@ -55,7 +55,7 @@ test("a retired dashboard_window setting is ignored rather than failing startup"
 
 test("the README settings example matches the shipped defaults", async () => {
   const readme = await Bun.file(new URL("../README.md", import.meta.url)).text();
-  const example = readme.match(/```toml\n([\s\S]*?)```/);
+  const example = readme.slice(readme.indexOf("\n## Settings\n")).match(/```toml\n([\s\S]*?)```/);
   expect(example).not.toBeNull();
   expect(parseSettings(example?.[1] ?? "", "README.md")).toEqual(defaults);
 });
