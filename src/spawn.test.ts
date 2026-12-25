@@ -1681,6 +1681,8 @@ test("an exit watcher relays what a sandboxed child left in its outbox, as from 
     writeOutbox(outboxPath(name), "reviewer", "lost?");
     writeOutbox(outboxPath(name), "codex:outbox-thread", "me");
     writeOutbox(outboxPath(name), "@nebula", "for the peer");
+    mailbox.post("@pc1:claude:away", "claude:someone", "from pc1");
+    writeOutbox(outboxPath(name), "@pc1", "for the computer");
     let messages: mailbox.Message[] = [];
     for (let waited = 0; !messages.length && waited < 2_000; waited += 20) {
       await Bun.sleep(20);
@@ -1697,6 +1699,10 @@ test("an exit watcher relays what a sandboxed child left in its outbox, as from 
     // Sends in one millisecond have no order between them, so these are compared sorted.
     const notices = peekUnread("codex:outbox-thread").map(({ from, body }) => ({ from, body }));
     expect(notices.sort((a, b) => a.body.localeCompare(b.body))).toEqual([
+      {
+        from: "kiln-spawn:codex:outbox-thread",
+        body: "Your message to @pc1 was not delivered: @pc1 names a computer, not a session or peer, and nothing there reads it. Message one of its sessions that has written here: @pc1:claude:away\n\nfor the computer",
+      },
       {
         from: "kiln-spawn:codex:outbox-thread",
         body: "Your message to codex:outbox-thread was not delivered: you cannot message yourself\n\nme",

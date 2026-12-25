@@ -242,6 +242,16 @@ export function awaySessionsOf(computer: string, path = mailboxPath()): string[]
 }
 
 /**
+ * Why a bare `@computer` peer reaches nobody, when sessions on that computer have written here. A computer collects only
+ * its own sessions' reply addresses, so mail to the bare name would wait forever.
+ */
+export function computerRefusal(peer: string, path = mailboxPath()): string | undefined {
+  const sessions = peer.includes(":") ? [] : awaySessionsOf(peer.slice(1), path);
+  if (sessions.length)
+    return `${peer} names a computer, not a session or peer, and nothing there reads it. Message one of its sessions that has written here: ${sessions.join(", ")}`;
+}
+
+/**
  * The address a session on another computer last wrote here from, by its full name. One that has since written under
  * its plain name has moved to this computer, so it has no such address.
  */
