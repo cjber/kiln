@@ -23,7 +23,6 @@ android {
     lint { abortOnError = true }
 }
 
-// cache probe
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.11.0")
