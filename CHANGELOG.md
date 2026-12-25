@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.49.3] - 2026-12-25
+
 - **A message to a bare `@computer` is refused with the addresses that work.** `kiln msg send @barry` queued the message for a peer named `@barry`, which nothing on that computer reads, so it waited forever. Kiln now refuses it and lists that computer's sessions that have written here, as `@barry:claude:<id>`, which their computer collects.
 
 ## [0.49.2] - 2026-12-25
