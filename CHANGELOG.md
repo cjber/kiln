@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.49.2] - 2026-12-25
+
 - **A phone message that fails at once stays in the conversation.** When delivery failed before kiln answered, the web and Android apps cleared what you typed and did not list the message. It now shows as "not confirmed" with the reason until you send another, as a message that fails later already did.
 
 ## [0.49.1] - 2026-12-24
