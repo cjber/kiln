@@ -26,6 +26,7 @@ import { spendsAccount } from "./limit-scope";
 import { detectLimit } from "./limits";
 import {
   awaySender,
+  computerRefusal,
   handoffBox,
   isPeer,
   outboxPath,
@@ -630,6 +631,8 @@ function drainOutbox(
         }
       // Its sandbox hid the child's own name from it, so it is checked here.
       if (sender === from && to === from) [sender, to, body] = notice(from, to, "you cannot message yourself", body);
+      const refusal = sender === from && isPeer(to) ? computerRefusal(to) : undefined;
+      if (refusal) [sender, to, body] = notice(from, message.to, refusal, body);
       try {
         post(sender, to, body, undefined, undefined, `outbox:${box}:${file}`);
       } catch {

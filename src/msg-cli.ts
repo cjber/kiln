@@ -5,6 +5,7 @@ import { conversationReader, namedConversationReader, type Page, remoteConversat
 import {
   acknowledge,
   awaySender,
+  computerRefusal,
   handoffBox,
   handoffReceipt,
   isAway,
@@ -352,6 +353,9 @@ export async function runMsgCli(args: string[]): Promise<void> {
         console.log(values.json ? JSON.stringify([result], null, 2) : `${result.to}: queued; ${result.reason}.`);
         return;
       }
+      // A child whose sandbox hides the mailbox never gets here: its outbox relay makes this check instead.
+      const refusal = peer === undefined ? undefined : computerRefusal(peer);
+      if (refusal) throw new Error(refusal);
       // Another kiln passed this on to a session here; a miss is its answer, not a reason to pass it on again.
       const passedOn = values.phone !== undefined || (as !== undefined && isAway(as));
       const located: Awaited<ReturnType<typeof locate>> =

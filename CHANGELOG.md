@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **A message to a bare `@computer` is refused with the addresses that work.** `kiln msg send @barry` queued the message for a peer named `@barry`, which nothing on that computer reads, so it waited forever. Kiln now refuses it and lists that computer's sessions that have written here, as `@barry:claude:<id>`, which their computer collects.
+
 ## [0.49.2] - 2026-12-25
 
 - **A phone message that fails at once stays in the conversation.** When delivery failed before kiln answered, the web and Android apps cleared what you typed and did not list the message. It now shows as "not confirmed" with the reason until you send another, as a message that fails later already did.
