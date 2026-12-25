@@ -68,7 +68,7 @@ type Row = {
 const database = () =>
   stateDatabase(
     "schedules.sqlite",
-    "CREATE TABLE IF NOT EXISTS runs (schedule TEXT NOT NULL, due REAL NOT NULL, startedAt REAL NOT NULL, endedAt REAL, state TEXT NOT NULL, session TEXT, detail TEXT, pid INTEGER NOT NULL, pidStart INTEGER, PRIMARY KEY (schedule, due)); CREATE TABLE IF NOT EXISTS seen (schedule TEXT PRIMARY KEY, at TEXT NOT NULL, since REAL NOT NULL); CREATE TABLE IF NOT EXISTS ticks (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL NOT NULL);",
+    "CREATE TABLE IF NOT EXISTS held (schedule TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS runs (schedule TEXT NOT NULL, due REAL NOT NULL, startedAt REAL NOT NULL, endedAt REAL, state TEXT NOT NULL, session TEXT, detail TEXT, pid INTEGER NOT NULL, pidStart INTEGER, PRIMARY KEY (schedule, due)); CREATE TABLE IF NOT EXISTS seen (schedule TEXT PRIMARY KEY, at TEXT NOT NULL, since REAL NOT NULL); CREATE TABLE IF NOT EXISTS ticks (id INTEGER PRIMARY KEY CHECK (id = 1), at REAL NOT NULL);",
   );
 
 const keptRuns = 50;
@@ -94,15 +94,40 @@ function shown(row: Row): Run {
 
 export const runsOf = (name: string): Run[] => rows(name).map(shown);
 
-/** When `kiln serve` last looked for due schedules, so a list can say that nothing is looking. */
-export const lastTick = (): number | undefined =>
+const lastTick = (): number | undefined =>
   database().query<{ at: number }, []>("SELECT at FROM ticks").get()?.at ?? undefined;
+
+/** `kiln serve` looks every 20 seconds, so silence for this long means it is not running. */
+const quietMs = 2 * 60_000;
+
+/** Whether a `kiln serve` is looking for due schedules, so a list can say when nothing would start. */
+export const schedulerRunning = (now = Date.now()): boolean => now - (lastTick() ?? 0) < quietMs;
+
+/** Paused in the settings file, or with `kiln schedule pause`, which leaves the file alone. */
+export const isPaused = (schedule: Schedule): boolean =>
+  schedule.paused || database().query("SELECT 1 FROM held WHERE schedule = ?").get(schedule.name) !== null;
+
+export function pauseSchedule(schedule: Schedule): void {
+  database().query("INSERT OR IGNORE INTO held VALUES (?)").run(schedule.name);
+}
+
+/** Resumed schedules start from now: the times that passed while paused were not missed. */
+export function resumeSchedule(schedule: Schedule, now = Date.now()): void {
+  if (schedule.paused) throw new Error(`${schedule.name} is paused in config.toml; remove its paused line`);
+  if (database().query("DELETE FROM held WHERE schedule = ?").run(schedule.name).changes) seen(schedule, now);
+}
+
+function seen(schedule: Schedule, now: number): void {
+  database()
+    .query("INSERT OR REPLACE INTO seen (schedule, at, since) VALUES (?, ?, ?)")
+    .run(schedule.name, schedule.at, now);
+}
 
 export const runsHere = (schedule: Schedule, computer = localComputerName()) =>
   schedule.computer === undefined || schedule.computer === computer;
 
 export const nextRun = (schedule: Schedule, now = Date.now()): number | undefined =>
-  schedule.paused || !runsHere(schedule) ? undefined : nextDue(schedule.cron, now);
+  isPaused(schedule) || !runsHere(schedule) ? undefined : nextDue(schedule.cron, now);
 
 /** The last lines a program printed, short enough for a list. */
 const lastLines = (text: string) => text.trim().split("\n").slice(-5).join("\n").slice(-1000);
@@ -248,17 +273,17 @@ export async function runSchedule(
  */
 export function dueRun(schedule: Schedule, now: number): number | undefined {
   const db = database();
-  const seen = db
+  const last = db
     .query<{ at: string; since: number }, [string]>("SELECT at, since FROM seen WHERE schedule = ?")
     .get(schedule.name);
-  if (seen?.at === schedule.at && !schedule.paused) {
-    const due = lastDue(schedule.cron, seen.since, now);
+  if (last?.at === schedule.at && !isPaused(schedule)) {
+    const due = lastDue(schedule.cron, last.since, now);
     if (due === undefined) return undefined;
     db.query("UPDATE seen SET since = ? WHERE schedule = ?").run(due, schedule.name);
     return due;
   }
   // A paused schedule moves on, so resuming it makes up nothing.
-  db.query("INSERT OR REPLACE INTO seen (schedule, at, since) VALUES (?, ?, ?)").run(schedule.name, schedule.at, now);
+  seen(schedule, now);
 }
 
 /** Look for due schedules every `interval` until stopped; `kiln serve` holds one of these. */

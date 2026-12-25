@@ -34,7 +34,8 @@ const usage = `usage: kiln            open the session list
        kiln msg list|send|inbox|whoami|spawn    let running agents message and start each other
        kiln project list|show|send|open|spawn|remember|brief
                                   run a stream of work through one coordinator session and its threads
-       kiln schedule list|log|run      work kiln serve starts at set times
+       kiln schedule list|log|run|pause|resume
+                                  work kiln serve starts at set times
        kiln mcp                   serve kiln messages and GitHub pull request and workflow run events to Claude Code
                                   over MCP (stdio); register with: claude mcp add -s user kiln -- kiln mcp
        kiln msg spawn <agent> [--dir PATH] [--title T] [--model M] [--account NAME] [--interactive] -- <prompt>

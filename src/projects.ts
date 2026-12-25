@@ -294,7 +294,7 @@ export async function spawnThread(
   }
 }
 
-type Thread = {
+export type Thread = {
   name: string;
   title: string;
   state: "waiting" | "working" | "idle" | "unknown" | "ended";
@@ -319,7 +319,10 @@ export async function overview(
   project: Project,
   { sessions = runningSessions }: Pick<Dependencies, "sessions"> = {},
 ): Promise<Overview> {
-  const listed = await sessions();
+  return overviewOf(project, await sessions());
+}
+
+export function overviewOf(project: Project, listed: readonly Session[]): Overview {
   const known = coordinatorId(project);
   const coordinator = findStarted(listed, known, coordinatorTitle(project), project.dir);
   const running = runningThreads(project, listed, coordinator).map(

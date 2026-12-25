@@ -123,7 +123,8 @@ A `[[projects]]` entry names a stream of work with one coordinator session. `kil
   the person decided, never a secret.
 
 `[[schedules]]` entries are work `kiln serve` starts at set times: `kiln schedule list` shows the next and last run of
-each, `kiln schedule log <name>` why one was skipped or failed. A message from `kiln-schedule` is such work.
+each, `kiln schedule log <name>` why one was skipped or failed. `kiln schedule pause|resume <name>` stops and restarts one;
+do that only when asked. A message from `kiln-schedule` is such work.
 
 ### Sending
 

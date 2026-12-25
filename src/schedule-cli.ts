@@ -1,16 +1,24 @@
-import { lastTick, nextRun, type Run, runSchedule, runsHere, runsOf } from "./schedules";
+import {
+  isPaused,
+  nextRun,
+  pauseSchedule,
+  type Run,
+  resumeSchedule,
+  runSchedule,
+  runsHere,
+  runsOf,
+  schedulerRunning,
+} from "./schedules";
 import { loadSettings } from "./settings";
 
 const usage = `usage: kiln schedule list [--json]         when each schedule runs next, and how its last run went
        kiln schedule log <name> [--json]   its latest runs
-       kiln schedule run <name> [--force]  run it now; --force skips its check and a run still going`;
+       kiln schedule run <name> [--force]  run it now; --force skips its check and a run still going
+       kiln schedule pause|resume <name>   stop and restart it without changing the settings file`;
 
 const when = (at: number) => new Date(at).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
 const firstLine = (text: string | undefined) => text?.split("\n")[0] ?? "";
 const describe = (run: Run) => [run.state, run.session, firstLine(run.detail)].filter(Boolean).join("  ");
-
-/** `kiln serve` looks every 20 seconds, so silence for this long means it is not running. */
-const quietMs = 2 * 60_000;
 
 export async function runScheduleCli(args: string[]): Promise<number> {
   const [command, name, flag, ...extra] = args;
@@ -21,8 +29,7 @@ export async function runScheduleCli(args: string[]): Promise<number> {
       next: nextRun(schedule),
       last: runsOf(schedule.name)[0],
     }));
-    const tick = lastTick();
-    const looking = tick !== undefined && Date.now() - tick < quietMs;
+    const looking = schedulerRunning();
     if (name)
       console.log(
         JSON.stringify(
@@ -31,7 +38,7 @@ export async function runScheduleCli(args: string[]): Promise<number> {
             at: schedule.at,
             computer: schedule.computer ?? null,
             here: runsHere(schedule),
-            paused: schedule.paused,
+            paused: isPaused(schedule),
             scheduler: looking,
             next: next ?? null,
             last: last ?? null,
@@ -47,7 +54,7 @@ export async function runScheduleCli(args: string[]): Promise<number> {
           [
             schedule.name,
             schedule.at,
-            schedule.paused
+            isPaused(schedule)
               ? "paused"
               : !runsHere(schedule)
                 ? `runs on ${schedule.computer}`
@@ -60,9 +67,16 @@ export async function runScheduleCli(args: string[]): Promise<number> {
     }
     return 0;
   }
-  if (!name || extra.length || (command !== "log" && command !== "run")) throw new Error(usage);
+  if (!name || extra.length || !["log", "run", "pause", "resume"].includes(command ?? "")) throw new Error(usage);
   const schedule = settings.schedules.find((item) => item.name === name);
   if (!schedule) throw new Error(`no schedule "${name}"; run kiln schedule list`);
+  if (command === "pause" || command === "resume") {
+    if (flag !== undefined) throw new Error(usage);
+    if (command === "pause") pauseSchedule(schedule);
+    else resumeSchedule(schedule);
+    console.log(`${name} ${command}d`);
+    return 0;
+  }
   if (command === "log") {
     if (flag !== undefined && flag !== "--json") throw new Error(usage);
     const runs = runsOf(name);

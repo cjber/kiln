@@ -64,3 +64,40 @@ export function openInEditor(path: string): number {
   if (result.exitCode === null) throw new Error(`editor terminated by signal ${result.signalCode ?? "unknown"}`);
   return result.exitCode;
 }
+
+/** How long ago a time was, in its largest unit. */
+export function age(time: number | undefined, now: number): string {
+  if (!time) return "unknown";
+  const seconds = Math.max(0, Math.floor((now - time) / 1_000));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+  return `${Math.floor(seconds / 86400)}d`;
+}
+
+const graphemes = new Intl.Segmenter();
+
+/** Shorten with an ellipsis by terminal columns, keeping the end of a path or the start of a title. */
+export function fit(value: string, width: number, cut: "start" | "end"): string {
+  if (displayWidth(value) <= width) return value;
+  const parts = Array.from(graphemes.segment(value), (part) => part.segment);
+  if (cut === "start") parts.reverse();
+  const kept: string[] = [];
+  let used = 1; // one column for the ellipsis
+  for (const part of parts) {
+    if (used + displayWidth(part) > width) break;
+    used += displayWidth(part);
+    kept.push(part);
+  }
+  return cut === "start" ? `…${kept.reverse().join("")}` : `${kept.join("")}…`;
+}
+
+/** Join hints in their written order, dropping the lowest priority ones (latest in `byPriority`) until they fit. */
+export function fitHints(hints: readonly string[], byPriority: readonly string[], width: number): string {
+  const kept = new Set(hints);
+  for (const hint of [...byPriority].reverse()) {
+    if (displayWidth([...kept].join(" · ")) <= width || kept.size === 1) break;
+    kept.delete(hint);
+  }
+  return fit([...kept].join(" · "), width, "end");
+}

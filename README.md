@@ -187,6 +187,23 @@ kiln project remember mods "Bake on the desktop, never the laptop"
 
 `send` starts the coordinator, an interactive Claude session, when none runs. It carries on the last conversation, or starts a new one with `--fresh`. The coordinator starts threads with `kiln project spawn`, on any agent, and they nest under it in the list. Each thread starts with the goal, the instructions file and the project's memory. The memory is a plain file of dated notes in kiln's state directory. Set `memory` to a path to keep it elsewhere, such as in a repository your computers share. `max_threads` (default 4) limits how many threads are busy at once. `model` and `effort` apply to the coordinator. Threads run on the coordinator's computer.
 
+Press `p` in the list to manage projects and schedules:
+
+![Projects and schedules](assets/projects.png)
+
+| Key | Action |
+|---|---|
+| `Enter` | Open the coordinator, the thread, or the session a schedule started last |
+| `a` | Give the project work, or message a thread |
+| `t` `m` | Start a thread; add a note to the project's memory |
+| `n` `N` | Add a project; add a schedule, for the selected project when there is one |
+| `r` `p` | Run a schedule now; pause or resume it |
+| `Space` | Show ended threads, or a schedule's latest runs |
+| `x` | Close the coordinator or thread after confirmation |
+| `s` | Edit the settings file |
+
+`n` and `N` add an entry to the end of `config.toml` and leave the rest of the file as it is.
+
 ### Schedules
 
 `kiln serve` (the service `kiln setup` installs) starts work at set times:
@@ -213,7 +230,7 @@ A schedule holds one of three things: a `prompt` for a session of its own, a `pr
 - A run is skipped while the last one's session is working or waiting. This does not apply to a project's schedule, whose work goes to its coordinator either way.
 - `check` runs first and skips the run only with exit status 3, so a check that breaks never silences its schedule.
 - After sleep or a restart, one run makes up for every time that was missed. A new schedule, or one whose time you change, waits for its next time.
-- When several computers share a settings file, set `computer` to the hostname of the one that runs it. `paused = true` stops a schedule without losing it.
+- When several computers share a settings file, set `computer` to the hostname of the one that runs it. `kiln schedule pause <name>` stops a schedule and `resume` restarts it, without changing the file; `paused = true` does the same in the file.
 - A `command` is stopped if `kiln serve` restarts, so use it to launch work rather than to do hours of it. Sessions keep running.
 
 `kiln schedule list` shows each schedule's next run and how the last one went, `kiln schedule log <name>` its history, and `kiln schedule run <name>` runs it now. A failed run sends a desktop notification and is not tried again until its next time.
@@ -275,6 +292,7 @@ Peer access trusts the local operating-system user: any program running as that 
 | `x` | Close a kiln-owned session after confirmation |
 | `s` | Edit settings |
 | `S` | Open shared skills |
+| `p` | Open projects and schedules |
 | `r` | Refresh |
 | `q` | Quit the list |
 

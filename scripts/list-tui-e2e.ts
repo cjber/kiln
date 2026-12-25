@@ -106,6 +106,8 @@ try {
   await press("l", "[Claude]");
   await press("l", "[Codex]");
   await press("esc", "q quit");
+  await press("p", "kiln projects");
+  await press("esc", "Review changes");
   await press("S", "kiln skills");
   await press("esc", "Review changes");
   for (const row of rows) if (row.activity === "waiting") row.activity = "idle";

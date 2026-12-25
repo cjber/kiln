@@ -212,6 +212,16 @@ export function ensureSettingsFile(): string {
   return path;
 }
 
+/** Append a `[[table]]` to the settings file, unless the file would no longer load with it. */
+export function addToSettings(table: "projects" | "schedules", entry: Record<string, string>): void {
+  const path = ensureSettingsFile();
+  // A JSON string is a TOML basic string.
+  const lines = Object.entries(entry).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+  const source = `${readFileSync(path, "utf8").trimEnd()}\n\n[[${table}]]\n${lines.join("\n")}\n`;
+  parseSettings(source, path);
+  writeFileSync(path, source);
+}
+
 /** A fault in the user's file, safe to show as written. */
 export class SettingsError extends Error {}
 

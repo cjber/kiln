@@ -4,7 +4,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scheduleSender } from "./messages";
 import type { Sent } from "./projects";
-import { dueRun, lastTick, patiently, type Run, runSchedule, runsOf, type Schedule, startScheduler } from "./schedules";
+import {
+  dueRun,
+  isPaused,
+  nextRun,
+  patiently,
+  pauseSchedule,
+  type Run,
+  resumeSchedule,
+  runSchedule,
+  runsOf,
+  type Schedule,
+  schedulerRunning,
+  startScheduler,
+} from "./schedules";
 import type { Session } from "./sessions";
 import { defaults, parseSettings } from "./settings";
 
@@ -126,6 +139,18 @@ test("a new, changed or paused schedule starts from now, and missed times are ma
   expect(dueRun({ ...schedule, at: "15 * * * *" }, start + 10 * hour)).toBeUndefined();
 });
 
+test("a schedule paused outside its settings starts nothing, and resuming it makes up nothing", () => {
+  const schedule = agent();
+  const start = new Date("2026-12-25T10:30:00Z").getTime();
+  dueRun(schedule, start);
+  pauseSchedule(schedule);
+  expect([isPaused(schedule), nextRun(schedule, start)]).toEqual([true, undefined]);
+  resumeSchedule(schedule, start + 3 * hour);
+  expect(dueRun(schedule, start + 3 * hour + 1)).toBeUndefined();
+  expect(dueRun(schedule, start + 4 * hour)).toBe(start + 3.5 * hour);
+  expect(() => resumeSchedule({ ...schedule, paused: true })).toThrow("paused in config.toml");
+});
+
 test("the scheduler runs what is due here, tells of failures, and survives a broken settings file", async () => {
   const here = agent();
   const elsewhere = agent('computer = "another-computer"');
@@ -158,7 +183,7 @@ test("the scheduler runs what is due here, tells of failures, and survives a bro
     await scheduler.tick();
     expect(ran).toEqual([here.name]);
     expect(told).toEqual([here.name]);
-    expect(lastTick()).toBe(now);
+    expect([schedulerRunning(now), schedulerRunning(now + hour)]).toEqual([true, false]);
   } finally {
     scheduler.stop();
   }

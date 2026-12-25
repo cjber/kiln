@@ -8,6 +8,7 @@ import { post } from "./mailbox";
 import { flushInBackground, reachable, route, terminal } from "./messages";
 import { isNebulaRun } from "./nebula-runs";
 import { nativeNotifications } from "./notifications";
+import { createProjectsView } from "./projects-view";
 import { type PullRequest, pullRequests, type Stage, stageOf } from "./pull-requests";
 import { type QuotaAccount, quotaFooter, readQuota } from "./quota";
 import { startComputers } from "./remotes";
@@ -40,22 +41,26 @@ import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
 import { createSkillsView } from "./skills-view";
 import { reapUnclaimed } from "./spawn";
 import { attach } from "./tmux";
-import { color, displayWidth, isTyped, openInEditor, padToWidth, shifted, tilde, typed, untilde } from "./tui";
+import {
+  age,
+  color,
+  displayWidth,
+  fit,
+  fitHints,
+  isTyped,
+  openInEditor,
+  padToWidth,
+  shifted,
+  tilde,
+  typed,
+  untilde,
+} from "./tui";
 import { changedFiles, checkout } from "./workdir";
 import { rankedDirectories, suggestedDirectories } from "./zoxide";
 
 type Mode = "normal" | "filter" | "agent" | "confirm";
 
 const refreshMs = 2_000;
-
-function age(time: number | undefined, now: number): string {
-  if (!time) return "unknown";
-  const seconds = Math.max(0, Math.floor((now - time) / 1_000));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
-  return `${Math.floor(seconds / 86400)}d`;
-}
 
 /** Fades the time since latest activity from green while fresh to the comment grey once stale. */
 export function ageColor(time: number | undefined, now: number): Color {
@@ -110,33 +115,6 @@ function label(session: Session): string {
   if (session.place.kind !== "cloud") return tilde(sessionDirectory(session));
   const { nebula, title } = session.place;
   return nebula ? [nebula.group, nebula.doing].filter(Boolean).join(" · ") : title;
-}
-
-const graphemes = new Intl.Segmenter();
-
-/** Shorten with an ellipsis by terminal columns, keeping the end of a path or the start of a title. */
-function fit(value: string, width: number, cut: "start" | "end"): string {
-  if (displayWidth(value) <= width) return value;
-  const parts = Array.from(graphemes.segment(value), (part) => part.segment);
-  if (cut === "start") parts.reverse();
-  const kept: string[] = [];
-  let used = 1; // one column for the ellipsis
-  for (const part of parts) {
-    if (used + displayWidth(part) > width) break;
-    used += displayWidth(part);
-    kept.push(part);
-  }
-  return cut === "start" ? `…${kept.reverse().join("")}` : `${kept.join("")}…`;
-}
-
-/** Join hints in their written order, dropping the lowest priority ones (latest in `byPriority`) until they fit. */
-function fitHints(hints: readonly string[], byPriority: readonly string[], width: number): string {
-  const kept = new Set(hints);
-  for (const hint of [...byPriority].reverse()) {
-    if (displayWidth([...kept].join(" · ")) <= width || kept.size === 1) break;
-    kept.delete(hint);
-  }
-  return fit([...kept].join(" · "), width, "end");
 }
 
 /** The first wording that fits, longest first; the last one is cut with an ellipsis when even it does not. */
@@ -208,6 +186,7 @@ export function createApp({
   let problem = "";
   let settings = initialSettings;
   let skills: ReturnType<typeof createSkillsView> | undefined;
+  let projects: ReturnType<typeof createProjectsView> | undefined;
   let reviewing: { session: Session; view: ReturnType<typeof createEditsView> } | undefined;
   let invalidate = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -335,6 +314,7 @@ export function createApp({
     }
     // Re-anchor the cursor so it rests beside its session if that session later goes away.
     selection = resolveSelection(visible(), selection);
+    projects?.refresh();
     invalidate();
   }
 
@@ -429,14 +409,50 @@ export function createApp({
     const path = ensureSettingsFile();
     await withTerminal(() => openInEditor(path));
     try {
-      const loaded = loadSettings();
-      settings = loaded;
-      order = loaded.sort;
-      await refresh();
+      await reloadSettings();
       setNotice("settings reloaded");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  async function reloadSettings() {
+    const loaded = loadSettings();
+    settings = loaded;
+    order = loaded.sort;
+    await refresh();
+  }
+
+  /** Send a session a message from the person at this terminal; returns what to tell them. */
+  function message(to: Session, body: string): string {
+    if (!reachable(to)) return `${sessionIdentity(to)} is not running; resume it to ask`;
+    const way = route(to);
+    if ("refused" in way) return `${sessionIdentity(to)} cannot receive messages: ${way.refused}`;
+    try {
+      post(terminal, sessionIdentity(to), body);
+    } catch (error) {
+      return error instanceof Error ? error.message : "could not send";
+    }
+    if (!loadSessions) flushInBackground(sessions);
+    return `asked ${sessionIdentity(to)}; it arrives when the agent is free`;
+  }
+
+  function openProjects() {
+    projects = createProjectsView({
+      getSessions: () => sessions,
+      getSettings: () => settings,
+      reloadSettings,
+      editSettings,
+      open: async (session) => follow(await openSession(session, settings)),
+      close,
+      message,
+      refreshSessions: refresh,
+      onNotice: setNotice,
+      redraw: () => invalidate(),
+      onBack: () => {
+        projects = undefined;
+      },
+    });
   }
 
   async function close(session: Session) {
@@ -456,6 +472,14 @@ export function createApp({
     if (reviewing) return reviewing.view.keys(key);
     if (!isTyped(key)) return false;
     if (skills) return skills.keys(key);
+    if (projects) {
+      if (key.ctrl && key.base === "c") {
+        onQuit();
+        return true;
+      }
+      notice = "";
+      return projects.keys(key);
+    }
     if (key.name === "paste") {
       if (mode !== "filter") return false;
       filter += key.text.replaceAll("\r", " ").replaceAll("\n", " ");
@@ -574,6 +598,9 @@ export function createApp({
           expanded = next;
         }
         break;
+      case "p":
+        openProjects();
+        break;
       case "r":
         runAction(refresh());
         break;
@@ -644,24 +671,14 @@ export function createApp({
         onBack: () => {
           reviewing = undefined;
         },
-        ask: async (to, body) => {
-          if (!reachable(to)) return `${sessionIdentity(to)} is not running; resume it to ask`;
-          const way = route(to);
-          if ("refused" in way) return `${sessionIdentity(to)} cannot receive messages: ${way.refused}`;
-          try {
-            post(terminal, sessionIdentity(to), body);
-          } catch (error) {
-            return error instanceof Error ? error.message : "could not send";
-          }
-          if (!loadSessions) flushInBackground(sessions);
-          return `asked ${sessionIdentity(to)}; it arrives when the agent is free`;
-        },
+        ask: async (to, body) => message(to, body),
       }),
     };
   }
 
   function view(frame: Frame) {
     if (skills) return skills.view(frame);
+    if (projects) return projects.view(frame, notice, problem);
     if (reviewing) return reviewing.view.view(frame);
     drawList(frame);
   }
@@ -979,6 +996,7 @@ function hints(
         "n new",
         close,
         "/ filter",
+        "p projects",
         "q quit",
       ].filter((hint): hint is string => Boolean(hint));
       return fitHints(
@@ -992,6 +1010,7 @@ function hints(
           "/ filter",
           "j/k move",
           close ?? "",
+          "p projects",
         ],
         width,
       );
