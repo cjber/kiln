@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **A phone message that fails at once stays in the conversation.** When delivery failed before kiln answered, the web and Android apps cleared what you typed and did not list the message. It now shows as "not confirmed" with the reason until you send another, as a message that fails later already did.
+
 ## [0.49.1] - 2026-12-24
 
 - **`kiln resume` works on a busy computer.** Right after a restart it could fail with "Stopped sessions unavailable: database is locked", again and again, because each kiln process held its session database while it looked up every stopped session. Kiln now does those lookups first and holds the database only to save a change.

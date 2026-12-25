@@ -1176,6 +1176,56 @@ test("a send whose delivery outlasts the wait answers that it is on its way and 
   }
 });
 
+test("a delivery that fails before the answer shows in the view until the next send", async () => {
+  let calls = 0;
+  const reason = "ssh: connection to work-box lost";
+  const ctx = remoteMessageFixture(async () => {
+    calls += 1;
+    if (calls === 1)
+      return pending().map((message) => {
+        release(message.id, true);
+        return { message, delivered: false as const, reason };
+      });
+    return pending().map((message) => {
+      claim(message.id);
+      return { message, delivered: true as const };
+    });
+  }, 5000);
+  try {
+    await ctx.ready();
+    const first = await ctx.send("first", "fast-fail-message-0001");
+    expect(first.status).toBe(200);
+    const firstBody = { delivered: false, reason };
+    expect(await first.json()).toEqual(firstBody);
+    expect(calls).toBe(1);
+    expect(pending()).toEqual([]);
+    const failedView = await ctx.view();
+    expect(failedView.queued).toEqual([
+      {
+        id: expect.any(String),
+        from: "phone:Pixel",
+        text: `first\n\n(Not confirmed: ${reason})`,
+        failed: true,
+        tagged: `first\n\n(${reason})`,
+        at: expect.any(Number),
+      },
+    ]);
+    expect(failedView.waiting).toBeNull();
+
+    // A retry of the same message answers the same without delivering it again.
+    expect(await (await ctx.send("first", "fast-fail-message-0001")).json()).toEqual(firstBody);
+    expect(calls).toBe(1);
+
+    const second = await ctx.send("second", "fast-fail-message-0002");
+    expect(await second.json()).toEqual({ delivered: true });
+    const nextView = await ctx.view();
+    expect(nextView.queued).toEqual([]);
+    expect(nextView.waiting).toBeNull();
+  } finally {
+    ctx.close();
+  }
+});
+
 test("a delivery that fails after the answer shows in the view until the next send", async () => {
   let failFirst!: () => void;
   const gate = new Promise<void>((resolve) => {
