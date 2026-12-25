@@ -17,9 +17,12 @@ import { type AppOptions, type Color, createTestApp } from "tui";
 import { createApp } from "../src/app";
 import type { Ledger } from "../src/edits";
 import { createEditsView } from "../src/edits-view";
+import { coordinatorTitle, sendToProject } from "../src/projects";
+import { createProjectsView } from "../src/projects-view";
 import type { QuotaAccount } from "../src/quota";
+import { runSchedule, startScheduler } from "../src/schedules";
 import { nestSessions, type Session } from "../src/sessions";
-import { defaults } from "../src/settings";
+import { defaults, parseSettings } from "../src/settings";
 import type { Skill } from "../src/skills";
 import { createSkillsView } from "../src/skills-view";
 import { color } from "../src/tui";
@@ -357,6 +360,104 @@ async function shoot(
   await capture(view, name, keys, expected, initial, rows);
 }
 
+/** The projects view: one project with its coordinator and threads, and schedules that ran, were skipped and wait. */
+async function shootProjects(): Promise<void> {
+  process.env.XDG_STATE_HOME = join(homedir(), ".local", "state");
+  const settings = parseSettings(`
+[[projects]]
+name = "atlas"
+dir = "~/code/atlas"
+goal = "Keep the map fast and its error rate under 1%"
+[[projects]]
+name = "blog"
+dir = "~/code/blog"
+goal = "One post a week"
+[[schedules]]
+name = "slow-tiles"
+at = "0 7 * * 1-5"
+project = "atlas"
+prompt = "Read last night's tile timings and fix the slowest."
+[[schedules]]
+name = "flaky-tests"
+at = "30 2 * * *"
+dir = "~/code/atlas"
+prompt = "Find and fix the root cause of each flaky test in CI."
+[[schedules]]
+name = "links"
+at = "0 9 * * mon"
+dir = "~/code/blog"
+prompt = "Fix every dead link."
+`);
+  const [atlas] = settings.projects;
+  if (!atlas) throw new Error("projects: no demo project");
+  const none = async () => [];
+  await sendToProject(atlas, "", undefined, { sessions: none, spawn: async () => "claude:7d1e40" });
+  const frozen = Date.now;
+  const ran = [
+    { hours: 6, detail: undefined },
+    { hours: 5, detail: "no flaky tests" },
+  ];
+  for (const [index, { hours, detail }] of ran.entries()) {
+    const schedule = settings.schedules[index];
+    if (!schedule) throw new Error("projects: no demo schedule");
+    Date.now = () => frozen() - hours * 3_600_000;
+    await runSchedule(
+      detail
+        ? {
+            ...schedule,
+            check: ["sh", "-c", `echo ${detail}; exit 3`],
+            work: { kind: "command", command: ["true"], dir: "/" },
+          }
+        : schedule,
+      settings,
+      {
+        sessions: none,
+        send: async () => ({ coordinator: "claude:7d1e40", started: false, delivered: true }),
+      },
+    );
+  }
+  Date.now = frozen;
+  const scheduler = startScheduler({ settings: () => ({ ...settings, schedules: [] }) });
+  scheduler.stop();
+  const thread = (id: string, title: string, agent: Session["agent"], activity: Session["activity"]): Session => ({
+    id,
+    title,
+    agent,
+    cwd: code("atlas"),
+    startedAt: minutes(30),
+    activity,
+    spawnParent: "claude:7d1e40",
+    place: kiln(id),
+  });
+  const sessions: Session[] = [
+    { ...thread("7d1e40", coordinatorTitle(atlas), "claude", "working"), spawnParent: undefined },
+    thread("91ac02", "Cache map tiles", "claude", "working"),
+    thread("019a7c", "Fix retry backoff", "codex", "waiting"),
+    thread("5be310", "Index search by area", "codex", "idle"),
+  ];
+  const view = createProjectsView({
+    getSessions: () => sessions,
+    getSettings: () => settings,
+    reloadSettings: async () => {},
+    editSettings: async () => {},
+    open: async () => {},
+    close: async () => {},
+    message: () => "",
+    refreshSessions: async () => {},
+    onNotice: () => {},
+    onBack: () => {},
+    redraw: () => {},
+  });
+  await capture(
+    { view: (frame) => view.view(frame, "", ""), keys: view.keys },
+    "projects",
+    [],
+    ["● needs input", "skipped: no flaky tests", "a give work"],
+    "kiln projects",
+    rows,
+  );
+}
+
 /** The edits view over a demo checkout: one prompt by Claude, a later doc comment by Codex. */
 async function shootEdits(
   name: string,
@@ -498,6 +599,7 @@ try {
   await shoot("archive", ["j", "x"], ["archive Codex in ~/code/atlas? y to confirm"]);
   await shoot("new", ["n", "l", "l", "tab", "tab"], ["[Codex]", "on ‹cloud-dev›"]);
   await shoot("skills", ["p"], ["kiln skills · project"], "kiln skills");
+  await shootProjects();
   await shootEdits("edits", [], ["f follow newest edit"]);
   await shootEdits("edits-file", ["enter"], ["]/[ next change"]);
 } finally {

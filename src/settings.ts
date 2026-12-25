@@ -11,9 +11,13 @@ import {
   isAccountAgent,
   type Pin,
 } from "./accounts";
+import { parseCron } from "./cron";
+import type { Project } from "./projects";
 import { nebulaTransport, type Remote } from "./remotes";
+import type { Schedule, ScheduledWork } from "./schedules";
 import { type SessionSort, sessionSorts } from "./session-sort";
 import { type Agent, agents } from "./sessions";
+import { projectMemory } from "./state-db";
 
 export type Settings = {
   /** tmux key syntax, e.g. `C-q` or `M-Escape`. */
@@ -51,6 +55,10 @@ export type Settings = {
   /** Directories whose sessions always start on one account. */
   pins: Pin[];
   remotes: Remote[];
+  /** Streams of work, each with a coordinator session. */
+  projects: Project[];
+  /** Work `kiln serve` starts at set times. */
+  schedules: Schedule[];
 };
 
 export const defaults: Settings = {
@@ -80,6 +88,8 @@ export const defaults: Settings = {
   defaultsOff: [],
   pins: [],
   remotes: [],
+  projects: [],
+  schedules: [],
 };
 
 const template = `# kiln settings. Delete a line to use its default.
@@ -163,6 +173,24 @@ agy = ["agy"]
 # balance = false
 # transport = ["nebula-ai", "devices", "ssh"]
 
+# A stream of work with one coordinator session, which starts threads for it: kiln project send mods "<work>".
+# Every thread starts with the goal, the instructions file and the notes kiln project remember adds.
+# [[projects]]
+# name = "mods"
+# dir = "~/mods"
+# goal = "Keep every mod working on the current game version"
+# instructions = "~/mods/PROJECT.md"
+# max_threads = 4
+
+# Work kiln serve (kiln setup) starts at set times: minute hour day month weekday, in local time.
+# Give it a prompt for a session of its own, a project and a prompt for that project's coordinator, or a command.
+# check runs first, and exit status 3 from it means there is nothing to do.
+# [[schedules]]
+# name = "nightly-tests"
+# at = "30 2 * * *"
+# dir = "~/projects/app"
+# prompt = "Find and fix the root cause of each flaky test in CI."
+
 # Let paired phones start sessions in your directories and send prompts to running ones.
 # A phone that can do this can run code on this computer.
 [phone]
@@ -182,6 +210,16 @@ export function ensureSettingsFile(): string {
     writeFileSync(path, template);
   }
   return path;
+}
+
+/** Append a `[[table]]` to the settings file, unless the file would no longer load with it. */
+export function addToSettings(table: "projects" | "schedules", entry: Record<string, string>): void {
+  const path = ensureSettingsFile();
+  // A JSON string is a TOML basic string.
+  const lines = Object.entries(entry).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+  const source = `${readFileSync(path, "utf8").trimEnd()}\n\n[[${table}]]\n${lines.join("\n")}\n`;
+  parseSettings(source, path);
+  writeFileSync(path, source);
 }
 
 /** A fault in the user's file, safe to show as written. */
@@ -284,10 +322,155 @@ function parseRemote(path: string, entry: unknown): Remote {
   };
 }
 
+type Table = Record<string, unknown>;
+
+/** The entries of an array of tables, with every key checked against `keys`. */
+function tables(path: string, name: string, value: unknown, keys: readonly string[]): Table[] {
+  if (!Array.isArray(value)) fail(path, `${name} must be [[${name}]] tables`);
+  return value.map((entry: unknown) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail(path, `each [[${name}]] must be a table`);
+    for (const key of Object.keys(entry)) if (!keys.includes(key)) fail(path, `unknown setting "${name}.${key}"`);
+    return entry as Table;
+  });
+}
+
+function optionalText(path: string, key: string, value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !value.trim()) fail(path, `${key} must be text`);
+  return value;
+}
+
+function text(path: string, key: string, value: unknown): string {
+  return optionalText(path, key, value) ?? fail(path, `${key} is required`);
+}
+
+function entryName(path: string, key: string, value: unknown): string {
+  if (typeof value !== "string" || !/^[\w][\w.-]*$/.test(value))
+    fail(path, `${key} must be letters, digits, ".", "_" or "-"`);
+  return value;
+}
+
+function absolute(path: string, key: string, value: unknown): string {
+  const place = expandHome(text(path, key, value));
+  if (!isAbsolute(place)) fail(path, `${key} must be an absolute path, or one under "~"`);
+  return resolve(place);
+}
+
+function argumentList(path: string, key: string, value: unknown): string[] {
+  const [program, ...rest] = stringList(path, key, value);
+  if (!program) fail(path, `${key} must start with an executable`);
+  return [expandHome(program), ...rest.map(expandHome)];
+}
+
+const projectKeys = ["name", "dir", "goal", "instructions", "memory", "model", "effort", "max_threads"];
+
+function parseProject(path: string, entry: Table): Project {
+  const name = entryName(path, "projects.name", entry.name);
+  const maxThreads = entry.max_threads ?? 4;
+  if (typeof maxThreads !== "number" || !Number.isInteger(maxThreads) || maxThreads < 1)
+    fail(path, "projects.max_threads must be a whole number of at least 1");
+  return {
+    name,
+    dir: absolute(path, "projects.dir", entry.dir),
+    goal: optionalText(path, "projects.goal", entry.goal),
+    instructions:
+      entry.instructions === undefined ? undefined : absolute(path, "projects.instructions", entry.instructions),
+    memory: entry.memory === undefined ? projectMemory(name) : absolute(path, "projects.memory", entry.memory),
+    model: optionalText(path, "projects.model", entry.model),
+    effort: optionalText(path, "projects.effort", entry.effort),
+    maxThreads,
+  };
+}
+
+/** The keys that say how a schedule's own session runs, which no other kind of work takes. */
+const sessionKeys = ["agent", "title", "model", "effort", "account", "interactive"];
+const scheduleKeys = [
+  "name",
+  "at",
+  "computer",
+  "paused",
+  "check",
+  "dir",
+  "prompt",
+  "project",
+  "command",
+  ...sessionKeys,
+];
+
+function parseWork(path: string, name: string, entry: Table): ScheduledWork {
+  const refuse = (keys: readonly string[], kind: string) => {
+    const extra = keys.find((key) => entry[key] !== undefined);
+    if (extra) fail(path, `schedules "${name}": ${kind} takes no ${extra}`);
+  };
+  if (entry.command !== undefined) {
+    refuse(["prompt", "project", ...sessionKeys], "a command");
+    return {
+      kind: "command",
+      command: argumentList(path, "schedules.command", entry.command),
+      dir: absolute(path, "schedules.dir", entry.dir ?? "~"),
+    };
+  }
+  const prompt = text(path, "schedules.prompt", entry.prompt);
+  if (entry.project !== undefined) {
+    refuse(["dir", ...sessionKeys], "work for a project");
+    return { kind: "project", project: text(path, "schedules.project", entry.project), prompt };
+  }
+  const agent = entry.agent ?? "auto";
+  if (typeof agent !== "string" || (agent !== "auto" && !agents.includes(agent as Agent)))
+    fail(path, `schedules.agent "${agent}" is not an agent`);
+  const { interactive } = entry;
+  if (interactive !== undefined && typeof interactive !== "boolean")
+    fail(path, "schedules.interactive must be true or false");
+  if (interactive && agent !== "claude") fail(path, "schedules.interactive is supported for claude only");
+  if (agent === "auto") refuse(["model", "effort", "account"], 'agent "auto"');
+  if (agent === "opencode") refuse(["effort"], 'agent "opencode"');
+  return {
+    kind: "agent",
+    agent: agent as Agent | "auto",
+    dir: absolute(path, "schedules.dir", entry.dir),
+    prompt,
+    title: optionalText(path, "schedules.title", entry.title) ?? `schedule ${name}`,
+    model: optionalText(path, "schedules.model", entry.model),
+    effort: optionalText(path, "schedules.effort", entry.effort),
+    account: optionalText(path, "schedules.account", entry.account),
+    interactive,
+  };
+}
+
+function parseSchedule(path: string, entry: Table): Schedule {
+  const name = entryName(path, "schedules.name", entry.name);
+  const at = text(path, "schedules.at", entry.at);
+  const paused = entry.paused ?? false;
+  if (typeof paused !== "boolean") fail(path, "schedules.paused must be true or false");
+  let cron: Schedule["cron"];
+  try {
+    cron = parseCron(at);
+  } catch (error) {
+    fail(path, `schedules "${name}": ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return {
+    name,
+    at,
+    cron,
+    computer: optionalText(path, "schedules.computer", entry.computer),
+    paused,
+    check: entry.check === undefined ? undefined : argumentList(path, "schedules.check", entry.check),
+    work: parseWork(path, name, entry),
+  };
+}
+
 /** A typo in the file is an error, not a silent default: a setting that does nothing is worse than a message. */
 export function parseSettings(source: string, path = settingsPath()): Settings {
   const raw = Bun.TOML.parse(source) as Record<string, unknown>;
-  const settings: Settings = { ...defaults, agents: { ...defaults.agents }, accounts: [], defaultsOff: [], pins: [] };
+  const settings: Settings = {
+    ...defaults,
+    agents: { ...defaults.agents },
+    accounts: [],
+    defaultsOff: [],
+    pins: [],
+    projects: [],
+    schedules: [],
+  };
   for (const [key, value] of Object.entries(raw)) {
     switch (key) {
       case "sort":
@@ -359,6 +542,12 @@ export function parseSettings(source: string, path = settingsPath()): Settings {
         if (!Array.isArray(value)) fail(path, "remotes must be [[remotes]] tables");
         settings.remotes = value.map((entry) => parseRemote(path, entry));
         break;
+      case "projects":
+        settings.projects = tables(path, key, value, projectKeys).map((entry) => parseProject(path, entry));
+        break;
+      case "schedules":
+        settings.schedules = tables(path, key, value, scheduleKeys).map((entry) => parseSchedule(path, entry));
+        break;
       case "phone":
         if (!value || typeof value !== "object" || Array.isArray(value)) fail(path, "[phone] must be a table");
         for (const [name, setting] of Object.entries(value)) {
@@ -389,6 +578,17 @@ export function parseSettings(source: string, path = settingsPath()): Settings {
     if (pinned.has(key)) fail(path, `pins: ${pin.dir} is pinned twice for ${pin.agent}`);
     pinned.add(key);
   }
+  for (const [kind, entries] of [
+    ["project", settings.projects],
+    ["schedule", settings.schedules],
+  ] as const) {
+    const names = entries.map((entry) => entry.name);
+    const twice = names.find((name, index) => names.indexOf(name) !== index);
+    if (twice) fail(path, `${kind} "${twice}" is listed twice`);
+  }
+  for (const { name, work } of settings.schedules)
+    if (work.kind === "project" && !settings.projects.some((project) => project.name === work.project))
+      fail(path, `schedules "${name}": no project "${work.project}"`);
   const remoteNames = new Set<string>();
   const remotePaths = new Set<string>();
   let preferred: string | undefined;

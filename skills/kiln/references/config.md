@@ -40,6 +40,14 @@ Supported top-level settings:
   wins and `--account` overrides it. A pinned run is never moved to another account: when its
   account is spent, the start is refused with the reason.
 
+- `[[projects]]`: `name`, `dir`, and optional `goal`, `instructions` (a file), `memory` (a file, default in
+  kiln's state directory), `model`, `effort` (both the coordinator's) and `max_threads` (default 4).
+- `[[schedules]]`: `name`, `at` (five-field cron, local time), optional `computer` (short hostname; without it every
+  computer with this file runs it), `paused` and `check` (an argument array; exit status 3 skips the run), and one of:
+  `prompt` with `dir` and optional `agent` (default `auto`), `title`, `model`, `effort`, `account`, `interactive`
+  (Claude only); `project` with `prompt`; or `command` (an argument array) with optional `dir`. `kiln serve` runs them
+  and reads the file again every 20 seconds. Check a change with `kiln schedule list`, and add one only when asked.
+
 A new session or `kiln msg spawn` uses the account with the most headroom and skips one at its limit;
 `--account NAME` pins one. A resumed Claude session keeps the account it last ran on while that account can start a run; when it cannot, kiln uses the account with the most headroom, or kiln's own. A pinned directory keeps its account. `--model M` and `--effort E` (Claude and Antigravity `--effort`, Codex `-c model_reasoning_effort`, Pi `--thinking`, Muse `--reasoning-effort`; refused for OpenCode) apply to that spawn only, not to a restart on another account. When a spawned run ends on the provider's usage-limit signal, kiln records
 the account as spent until its reset (shown red in the footer) and starts the work again on another

@@ -1,6 +1,6 @@
 ---
 name: kiln
-description: Messages other running Claude, Codex, OpenCode, Pi, Muse and Antigravity sessions through kiln, changes kiln's TOML config, and repairs its shared skills. Use to hand work to or ask another agent session, when a prompt starts with "[kiln message from", to change kiln settings, or to fix missing skill links.
+description: Messages other running Claude, Codex, OpenCode, Pi, Muse and Antigravity sessions through kiln, runs projects (one coordinator, many threads) and schedules, changes kiln's TOML config, and repairs its shared skills. Use to hand work to or ask another agent session, when a prompt starts with "[kiln message from", to run or schedule a stream of work, to change kiln settings, or to fix missing skill links.
 ---
 
 # kiln
@@ -110,6 +110,21 @@ When an OpenCode child stops to ask a question, kiln sends you the question as a
 child, since nobody else can see it. Your `kiln msg send <child>` reply answers it, so answer it
 rather than leaving the child waiting. Do not wait on a child in the foreground: you cannot take its
 question until your own turn ends.
+
+### Projects and schedules
+
+A `[[projects]]` entry names a stream of work with one coordinator session. `kiln project list` prints them.
+
+- To hand one work, `kiln project send <project> "<work>"`; it starts the coordinator when none runs.
+- As its coordinator, start threads with `kiln project spawn <project> <agent|auto> [--dir PATH] [--title T] -- "<brief>"`,
+  not `kiln msg spawn`: only that gives them the project's goal, instructions and memory and keeps to `max_threads`.
+- `kiln project show <project> --json` lists the threads and their states.
+- `kiln project remember <project> "<note>"` records a decision or pitfall every later thread starts with. Record what
+  the person decided, never a secret.
+
+`[[schedules]]` entries are work `kiln serve` starts at set times: `kiln schedule list` shows the next and last run of
+each, `kiln schedule log <name>` why one was skipped or failed. `kiln schedule pause|resume <name>` stops and restarts one;
+do that only when asked. A message from `kiln-schedule` is such work.
 
 ### Sending
 

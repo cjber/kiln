@@ -165,6 +165,76 @@ Messages are kept in `$XDG_STATE_HOME/kiln/mailbox.sqlite` for seven days. Kiln 
 
 Anything else, and a message whose recipient never becomes idle, waits for `kiln msg inbox`. A send delivers pending messages for its recipients; unrelated recipients deliver concurrently on each refresh of the list or phone server while one runs. Kiln never types into a session that is working, asking a question, or open in a terminal, where it could join a prompt you are writing. A sender can send at most 20 messages to one recipient in ten minutes. The `kiln` skill teaches agents to use these commands.
 
+### Projects
+
+A project is a stream of work with one coordinator session. You give the coordinator work as it comes up, and it starts threads, follows them and tells you what needs you.
+
+```toml
+[[projects]]
+name = "mods"
+dir = "~/mods"
+goal = "Keep every mod working on the current game version"
+instructions = "~/mods/PROJECT.md"   # optional: rules every session starts with
+max_threads = 4
+```
+
+```sh
+kiln project send mods "Players report a crash on login; find it and fix it"
+kiln project show mods          # the threads, those that need input first
+kiln project open mods          # the coordinator's terminal
+kiln project remember mods "Bake on the desktop, never the laptop"
+```
+
+`send` starts the coordinator, an interactive Claude session, when none runs. It carries on the last conversation, or starts a new one with `--fresh`. The coordinator starts threads with `kiln project spawn`, on any agent, and they nest under it in the list. Each thread starts with the goal, the instructions file and the project's memory. The memory is a plain file of dated notes in kiln's state directory. Set `memory` to a path to keep it elsewhere, such as in a repository your computers share. `max_threads` (default 4) limits how many threads are busy at once. `model` and `effort` apply to the coordinator. Threads run on the coordinator's computer.
+
+Press `p` in the list to manage projects and schedules:
+
+![Projects and schedules](assets/projects.png)
+
+| Key | Action |
+|---|---|
+| `Enter` | Open the coordinator, the thread, or the session a schedule started last |
+| `a` | Give the project work, or message a thread |
+| `t` `m` | Start a thread; add a note to the project's memory |
+| `n` `N` | Add a project; add a schedule, for the selected project when there is one |
+| `r` `p` | Run a schedule now; pause or resume it |
+| `Space` | Show ended threads, or a schedule's latest runs |
+| `x` | Close the coordinator or thread after confirmation |
+| `s` | Edit the settings file |
+
+`n` and `N` add an entry to the end of `config.toml` and leave the rest of the file as it is.
+
+### Schedules
+
+`kiln serve` (the service `kiln setup` installs) starts work at set times:
+
+```toml
+[[schedules]]
+name = "flaky-tests"
+at = "30 2 * * 1-5"             # minute hour day month weekday, in local time
+dir = "~/projects/app"
+agent = "claude"                # default: auto
+model = "sonnet"
+prompt = "Find and fix the root cause of each flaky test in CI."
+check = ["~/bin/any-flakes"]    # optional: exit status 3 means nothing to do
+
+[[schedules]]
+name = "mods-weekly"
+at = "0 9 * * mon"
+project = "mods"
+prompt = "Check the stores for new reports and work through them."
+```
+
+A schedule holds one of three things: a `prompt` for a session of its own, a `project` and a `prompt` for its coordinator, or a `command` that kiln runs itself. A session's own schedule also takes `title`, `model`, `effort`, `account` and, for Claude, `interactive`.
+
+- A run is skipped while the last one's session is working or waiting. This does not apply to a project's schedule, whose work goes to its coordinator either way.
+- `check` runs first and skips the run only with exit status 3, so a check that breaks never silences its schedule.
+- After sleep or a restart, one run makes up for every time that was missed. A new schedule, or one whose time you change, waits for its next time.
+- When several computers share a settings file, set `computer` to the hostname of the one that runs it. `kiln schedule pause <name>` stops a schedule and `resume` restarts it, without changing the file; `paused = true` does the same in the file.
+- A `command` is stopped if `kiln serve` restarts, so use it to launch work rather than to do hours of it. Sessions keep running.
+
+`kiln schedule list` shows each schedule's next run and how the last one went, `kiln schedule log <name>` its history, and `kiln schedule run <name>` runs it now. A failed run sends a desktop notification and is not tried again until its next time.
+
 ### Pull request messages
 
 With `pr_messages = true` in `config.toml`, `kiln serve` (the service `kiln setup` installs) watches each session's pull requests and sends its agent a kiln message when its checks fail, naming the failed checks; when it has merge conflicts; when it gets a new review; and when it merges. A pull request's messages go to the session that opened it, or else to the most recently active session on its branch. Each message is sent once, failures and conflicts once per commit, and follows the same delivery rules as other messages. A review message names the reviewer and verdict but never quotes them, since anyone can review a public pull request. Messages come from `kiln-autopilot`, which takes no replies. Pull requests are looked up once a minute with the GitHub CLI while this is on, whether or not a phone is open. OpenCode sessions keep their history in a database kiln does not scan, so only the pull request for their branch counts.
@@ -222,6 +292,7 @@ Peer access trusts the local operating-system user: any program running as that 
 | `x` | Close a kiln-owned session after confirmation |
 | `s` | Edit settings |
 | `S` | Open shared skills |
+| `p` | Open projects and schedules |
 | `r` | Refresh |
 | `q` | Quit the list |
 
