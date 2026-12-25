@@ -414,10 +414,10 @@ export function startServer({
     }
   };
   /**
-   * Phone messages answered before their delivery ended, by id. The mailbox counts them as delivered while they are
-   * being sent, so the phone sees them from here until they arrive, or until it sends again after a failure.
+   * Phone messages still being sent after their answer, or whose delivery failed, by id. The mailbox no longer lists
+   * either as waiting, so the phone sees them from here until they arrive, or until it sends again after a failure.
    */
-  const slow = new Map<string, { message: Message; reason: string; failed: boolean }>();
+  const unsettled = new Map<string, { message: Message; reason: string; failed: boolean }>();
   const sendMessage = async (device: { id: string; name: string }, id: string, request: Request) => {
     writeSettings();
     const body = await jsonBody(request, 4 * promptLimit, "Invalid message");
@@ -438,10 +438,17 @@ export function startServer({
     } catch (error) {
       throw new Refusal(429, error instanceof Error ? error.message : "Too many messages");
     }
-    const known = slow.get(message.id);
+    const known = unsettled.get(message.id);
     if (known) return { delivered: false, reason: known.reason };
-    for (const [key, entry] of slow)
-      if (entry.failed && entry.message.to === identity && entry.message.from === message.from) slow.delete(key);
+    for (const [key, entry] of unsettled)
+      if (entry.failed && entry.message.to === identity && entry.message.from === message.from) unsettled.delete(key);
+    const settle = (outcomes: Awaited<ReturnType<typeof deliver>>) => {
+      const outcome = outcomes.find((item) => item.message.id === message.id);
+      // One that was refused rather than failed waits in the mailbox, and the view lists it from there.
+      if (outcome && !outcome.delivered && posted(message.id)?.failedAt)
+        unsettled.set(message.id, { message, reason: outcome.reason, failed: true });
+      return outcome;
+    };
     // SSH delivery to another computer can take minutes, past Bun's quiet timeout and the phone's own.
     const delivery = Promise.resolve().then(() => deliver(listed, { recipients: new Set([identity]) }));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -454,19 +461,14 @@ export function startServer({
       ]);
       if (!outcomes) {
         const reason = recipient.remote ? `It is on its way to ${recipient.remote.device.name}` : "It is on its way";
-        slow.set(message.id, { message, reason, failed: false });
+        unsettled.set(message.id, { message, reason, failed: false });
         void delivery
-          .then((all) => {
-            const late = all.find((item) => item.message.id === message.id);
-            // One that was refused rather than failed waits in the mailbox, and the view lists it from there.
-            if (late && !late.delivered && posted(message.id)?.failedAt)
-              slow.set(message.id, { message, reason: late.reason, failed: true });
-            else slow.delete(message.id);
-          })
-          .catch(() => slow.delete(message.id));
+          .finally(() => unsettled.delete(message.id))
+          .then(settle)
+          .catch(() => {});
         return { delivered: false, reason };
       }
-      const outcome = outcomes.find((item) => item.message.id === message.id);
+      const outcome = settle(outcomes);
       // Another pass claimed it first, which is a delivery too, as `kiln msg send` reports it.
       if (outcome && !outcome.delivered) return { delivered: false, reason: outcome.reason };
       // Claude frames a message on its inbox socket as another session's, so it will not take it as the owner's approval.
@@ -515,7 +517,7 @@ export function startServer({
     const identity = sessionIdentity(session);
     // Mailbox messages are separate from the provider transcript until delivery, so the phone can show them now.
     const held = pending().filter((message) => message.to === identity);
-    const sending = [...slow.values()].filter(
+    const sending = [...unsettled.values()].filter(
       ({ message }) => message.to === identity && !held.some((item) => item.id === message.id),
     );
     const queued = [
