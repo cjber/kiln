@@ -7,6 +7,7 @@ import {
   acknowledge,
   addressedAfter,
   awaySender,
+  awaySessionsOf,
   claim,
   handoffReceipt,
   peekUnread,
@@ -183,6 +184,10 @@ test("sendersTo matches prefixes literally, and awaySender finds the latest comp
   post("@plain", "claude:local", "plain peer", path, 8_000);
   post("@with:colon:claude:x", "claude:local", "colon in computer", path, 9_000);
   expect(awaySender("claude:x", path)).toBe("@pc2:claude:x");
+  post("@pc1:claude:y", "claude:local", "later from pc1", path, 10_000);
+  expect(awaySessionsOf("pc1", path)).toEqual(["@pc1:claude:y", "@pc1:claude:x"]);
+  expect(awaySessionsOf("plain", path)).toEqual([]);
+  expect(awaySessionsOf("with", path)).toEqual([]);
   expect(awaySender("pc2", path)).toBeUndefined();
   expect(awaySender("claude:unknown", path)).toBeUndefined();
 

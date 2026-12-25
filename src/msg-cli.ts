@@ -5,6 +5,7 @@ import { conversationReader, namedConversationReader, type Page, remoteConversat
 import {
   acknowledge,
   awaySender,
+  awaySessionsOf,
   handoffBox,
   handoffReceipt,
   isAway,
@@ -345,6 +346,13 @@ export async function runMsgCli(args: string[]): Promise<void> {
       // A peer is not in the roster, so it is never typed into: the message waits in its mailbox.
       const peer = name !== undefined && isPeer(name) ? peerName(name) : undefined;
       if (peer !== undefined && peer === me) throw new Error("you cannot message yourself");
+      // A bare `@computer` looks like a way to reach that computer, but no kiln there reads it: it collects only the
+      // reply addresses of its own sessions, so such a message would wait forever.
+      const computerSessions = peer !== undefined && !peer.includes(":") ? awaySessionsOf(peer.slice(1)) : [];
+      if (computerSessions.length)
+        throw new Error(
+          `${peer} names a computer, not a session or peer, and nothing there reads it. Message one of its sessions that has written here: ${computerSessions.join(", ")}`,
+        );
       // A peer needs no discovery, but a sandboxed child cannot write the mailbox: it leaves the message in its outbox.
       const hidden = peer === undefined || process.env.KILN_OUTBOX ? await sessionsHidden() : undefined;
       if (hidden) {

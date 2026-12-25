@@ -228,6 +228,19 @@ function awayName(peer: string): string | undefined {
   return name && isFullName(name) ? name : undefined;
 }
 
+/** The `@computer:agent:id` addresses sessions on `computer` have written here from, the latest writer first. */
+export function awaySessionsOf(computer: string, path = mailboxPath()): string[] {
+  if (!existsSync(path)) return [];
+  const prefix = `@${computer}:`;
+  return open(path)
+    .query<{ from: string }, [number, string]>(
+      'SELECT "from" FROM messages WHERE substr("from", 1, ?) = ? GROUP BY "from" ORDER BY max(createdAt) DESC',
+    )
+    .all(prefix.length, prefix)
+    .map((row) => row.from)
+    .filter((from) => awayName(from) !== undefined);
+}
+
 /**
  * The address a session on another computer last wrote here from, by its full name. One that has since written under
  * its plain name has moved to this computer, so it has no such address.
