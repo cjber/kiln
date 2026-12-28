@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Share capacity across sessions.** `kiln run -- PROGRAM` queues work until memory, disk and CPU slots are available. Use `--exclusive` for a benchmark, `kiln room` to see who is waiting and `kiln room --last` for recent results. Automatic computer selection accounts for reservations.
+
 ## [0.50.1] - 2026-12-28
 
 - **Session labels show the repository name.** The terminal list uses the owning repository in the expanded row and footer, even when you work in a linked worktree without a Git remote.

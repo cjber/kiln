@@ -1,6 +1,6 @@
 ---
 name: kiln
-description: Messages other running Claude, Codex, OpenCode, Pi, Muse and Antigravity sessions through kiln, runs projects (one coordinator, many threads) and schedules, changes kiln's TOML config, and repairs its shared skills. Use to hand work to or ask another agent session, when a prompt starts with "[kiln message from", to run or schedule a stream of work, to change kiln settings, or to fix missing skill links.
+description: Messages other running Claude, Codex, OpenCode, Pi, Muse and Antigravity sessions through kiln, runs projects (one coordinator, many threads) and schedules, changes kiln's TOML config, and repairs its shared skills. Use to queue resource-intensive commands, hand work to or ask another agent session, when a prompt starts with "[kiln message from", to run or schedule a stream of work, to change kiln settings, or to fix missing skill links.
 ---
 
 # kiln
@@ -18,6 +18,14 @@ where they are: a deployed page, or your server shared on their private network,
 serve --bg --https=PORT http://127.0.0.1:PORT`, which also reaches their phone. Open the link yourself
 before handing it over. Send files through the conversation, and say which computer each command runs on.
 Keep the server itself on `127.0.0.1`: a public tunnel needs their agreement.
+
+## Share capacity
+
+For a heavy build, test or browser run, use `kiln run -- PROGRAM ARG...`. Set `--memory MiB`,
+`--disk MiB` and `--cores N` before `--` when you know the cost. Use `--exclusive` for benchmarks.
+Only wrapped commands coordinate. Check `kiln room --json` for load, jobs and wait reasons, or add
+`--plan --json` to the run to check without starting. Allow for the queue in your tool timeout.
+`--max-wait SEC` defaults to 600. A wait that expires returns 75. Check `kiln room --last` for results.
 
 ## Message other agents
 

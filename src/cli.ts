@@ -6,6 +6,8 @@ import { cachedStatus } from "./status-cache";
 const usage = `usage: kiln            open the session list
        kiln sessions --json       print this device's sessions as JSON
        kiln start <agent|auto> --dir PATH [--prompt TEXT] [--account NAME] [--phone] --json
+       kiln run [--plan] [--exclusive] [--memory MiB] [--disk MiB] [--cores N] [--max-wait SEC] -- PROGRAM [ARG...]
+       kiln room [--json] [--last]   show local capacity and jobs or recent results
        kiln room --json --dir PATH --branch NAME
                                    print available memory and whether PATH is ready to start in
        kiln status     print session counts (used by the in-session status bar)
@@ -64,12 +66,12 @@ export async function runCli(args: string[]): Promise<number | undefined> {
       return 2;
     }
   }
-  if (command === "room") {
+  if (command === "run" || command === "room") {
     try {
-      const { runRoomCli } = await import("./room");
-      return runRoomCli(args.slice(1));
+      const { runJobsCli } = await import("./jobs-cli");
+      return await runJobsCli(command, args.slice(1));
     } catch (error) {
-      console.error(`kiln: ${error instanceof Error ? error.message : "room failed"}`);
+      console.error(`kiln: ${error instanceof Error ? error.message : "job failed"}`);
       return 2;
     }
   }

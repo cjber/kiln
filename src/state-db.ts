@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-const kilnState = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln");
+export const kilnState = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "kiln");
 
 /** Where a project keeps its notes unless its settings name a file. */
 export const projectMemory = (name: string) => join(kilnState(), "projects", `${name}.md`);
