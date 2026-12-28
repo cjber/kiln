@@ -1,5 +1,5 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { availableMemory, cleanCheckout } from "./room";
+import { cleanCheckout, placementMemory } from "./room";
 import { localComputerName } from "./session-list";
 import { isFullName } from "./sessions";
 import type { Settings } from "./settings";
@@ -82,7 +82,7 @@ export async function balancedDirectory(
   for (const answer of answers) {
     if (answer && (!best || answer.available > best.available)) best = answer;
   }
-  return best && best.available > availableMemory() ? { remote: best.remote, cwd, checkout } : undefined;
+  return best && best.available > placementMemory() ? { remote: best.remote, cwd, checkout } : undefined;
 }
 
 /** The preferred device, when it answers that it has `directory`. */

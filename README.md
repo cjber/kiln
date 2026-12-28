@@ -259,6 +259,34 @@ Claude Code subscribes in an interactive session with `CLAUDE_CODE_EXPERIMENTAL_
 
 GitHub reads go through `ghp` when it is installed and share kiln's rate-limit hold-off.
 
+## Sharing a computer
+
+Wrap a build, test or browser run in `kiln run` so other sessions can see its reservation. Use the
+same command array in a schedule. Only commands using this queue under the same user state directory
+take turns. A benchmark still competes with unrelated programs, so check the load in `kiln room`.
+
+```sh
+kiln room
+kiln run --plan --json -- bun test
+kiln run --memory 3072 --cores 2 --disk 1024 -- bun test
+kiln run --exclusive --max-wait 90 -- bun scripts/perf.ts
+kiln room --last
+```
+
+Jobs start in arrival order as space opens. The defaults are 1536 MiB of memory, 512 MiB of disk
+in the working directory and up to four CPU slots. Kiln subtracts running reservations from live
+free space, keeping another 512 MiB of memory and 1024 MiB of disk spare. It waits below 20% on a
+discharging Linux battery. CPU slots limit reservations, and the one-minute load is advisory.
+These estimates do not constrain the child. Automatic session balancing discounts reserved memory
+and treats a computer with an exclusive job pending or running as having no spare memory.
+
+`--plan` checks without launching. `--exclusive` waits for all earlier jobs and runs alone.
+Waiting expires after 600 seconds with exit 75. Use `--max-wait 0` to try once. Kiln passes arguments
+directly, inherits the terminal, returns the program's exit code and writes timing, CPU and peak RSS
+to stderr. Peak RSS is the operating system's report for the child, not a sum across workers.
+`kiln room --json` lists jobs by PID and `kiln room --last --json` shows the latest 20 outcomes.
+Kiln keeps recent results locally without arguments or command output.
+
 ## Cloud agents and peer programs
 
 Nebula reaches kiln through its local device daemon. The daemon runs the same mailbox CLI as other programs on the computer; `nebula-ai kiln list`, `send` and `inbox` expose that bridge. Give each cloud task a distinct peer name, such as `@nebula:fix-tests`, so replies reach its own inbox.

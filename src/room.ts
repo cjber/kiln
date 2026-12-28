@@ -1,6 +1,11 @@
 import { readFileSync, statSync } from "node:fs";
 import { freemem } from "node:os";
 import { parseArgs } from "node:util";
+import { unreserved } from "./jobs";
+
+export function placementMemory() {
+  return unreserved(availableMemory());
+}
 
 export function availableMemory(): number {
   try {
@@ -64,7 +69,7 @@ export function runRoomCli(args: string[]): number {
   if (!json || !dir) throw new Error("use kiln room --json --dir PATH [--branch NAME]");
   console.log(
     JSON.stringify({
-      available: availableMemory(),
+      available: placementMemory(),
       directory: isDirectory(dir),
       ready: branch !== undefined && cleanCheckout(dir)?.branch === branch,
     }),

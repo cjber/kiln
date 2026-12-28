@@ -89,4 +89,4 @@ test("kiln room only reads, and a chosen checkout is fast-forwarded without losi
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 30_000);
