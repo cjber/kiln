@@ -9,6 +9,10 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-28
+
+- **Session labels show the repository name.** The terminal list uses the owning repository in the expanded row and footer, even when you work in a linked worktree without a Git remote.
+
 ## [0.50.0] - 2026-12-26
 
 - **Projects run a stream of work through one coordinator.** Add a `[[projects]]` entry with a name, a directory and a goal, then `kiln project send <project> "<work>"`. Kiln starts a Claude session that hands the work to threads on any agent, or passes the work to it when it already runs. Every thread starts with the project's goal, its instructions file and the notes `kiln project remember` adds, and at most `max_threads` are busy at once. `kiln project show` lists the threads that need input first.
