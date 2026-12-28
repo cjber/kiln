@@ -219,9 +219,10 @@ test("Space expands children, turns the cursor into the open mark and gives both
     frame = screen(setup);
     expect(frame.split("\n").find((line) => line.includes("Review changes"))).toContain("⌄");
     // Only the expanded row shows its detail line; its collapsed child does not.
-    expect(frame).toContain("    atlas · /tmp/atlas · no PR yet");
+    expect(frame).toContain("    atlas · no PR yet");
+    expect(frame).toContain("Codex · atlas · working");
     expect(frame).toContain("space collapse");
-    expect(frame).not.toContain("      atlas · /tmp/atlas · no PR yet");
+    expect(frame).not.toContain("      atlas · no PR yet");
 
     setup.press("space");
     await waitForFrame(setup, (frame) => !frame.includes("Check tests"));

@@ -215,15 +215,16 @@ export function sessionRepository(session: Session): string {
   return repository;
 }
 
-/**
- * The name a repository's remote gives it, such as `kiln` from `git@github.com:cjber/kiln.git`, or the
- * directory's own name when it has no remote. Cached like `sessionRepository`.
- */
-export function repositoryName(directory: string): string {
+/** Use the Git remote name when available. Paths reported by other computers belong to their filesystems. */
+export function sessionRepositoryLabel(session: Session): string {
+  const repository = sessionRepository(session);
+  const fallback = basename(repository) || repository;
+  if (session.remote) return fallback;
   const now = Date.now();
+  const directory = sessionDirectory(session);
   const cached = repositoryNames.get(directory);
   if (cached && now - cached.at < repositoryTtlMs) return cached.name;
-  const name = remoteRepositoryName(directory) ?? (basename(directory) || directory);
+  const name = remoteRepositoryName(directory) ?? fallback;
   repositoryNames.set(directory, { name, at: now });
   return name;
 }

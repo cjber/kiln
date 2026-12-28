@@ -304,7 +304,7 @@ Directory headings are orange. Sessions needing permission are yellow, ready ses
 
 When `[[remotes]]` is configured or a remote session is listed, a `pc` column names each session's computer: this computer's short hostname for local rows and the configured device name for remote rows. It sizes to the longest computer name and drops on narrow terminals like the other optional columns.
 
-Each session row carries a dim line with its repository, worktree, branch, pull request and count of changed files. An expanded session shows `⌄` in place of `›` and its children under it, each with the same line.
+Expand a session with `Space` to see its repository name, branch, pull requests and number of changed files. The marker changes from `›` to `⌄` and the children appear below it.
 
 New sessions run inside kiln's private tmux server. `Ctrl+Q` returns to the list and leaves the session running. Existing Kitty sessions can be focused; loaded Codex daemon threads and Claude background sessions can be attached through their native commands. Sessions in other terminals show their location.
 
