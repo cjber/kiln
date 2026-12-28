@@ -35,6 +35,7 @@ import {
   type Session,
   sessionDirectory,
   sessionIdentity,
+  sessionRepositoryLabel,
   treeParents,
 } from "./sessions";
 import { ensureSettingsFile, loadSettings, type Settings } from "./settings";
@@ -112,7 +113,7 @@ function startChoices(settings: Settings): AgentChoice[] {
 }
 
 function label(session: Session): string {
-  if (session.place.kind !== "cloud") return tilde(sessionDirectory(session));
+  if (session.place.kind !== "cloud") return sessionRepositoryLabel(session);
   const { nebula, title } = session.place;
   return nebula ? [nebula.group, nebula.doing].filter(Boolean).join(" · ") : title;
 }

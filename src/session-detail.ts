@@ -1,6 +1,5 @@
 import { type PullRequest, type Stage, stageOf } from "./pull-requests";
-import { repositoryName, type Session, sessionDirectory } from "./sessions";
-import { tilde } from "./tui";
+import { type Session, sessionRepositoryLabel } from "./sessions";
 
 export type DetailOptions = {
   /** The session's pull requests. */
@@ -9,8 +8,6 @@ export type DetailOptions = {
   changes?: number;
   /** Files the session's agent has edited, from its transcript. */
   edited?: number;
-  /** A repository name already worked out for the directory. */
-  repository?: string;
 };
 
 /** One `·`-separated part of the detail line; a pull request carries its stage so the caller can colour its dot. */
@@ -21,12 +18,11 @@ export function newestFirst(prs: readonly PullRequest[]): PullRequest[] {
   return [...prs].sort((a, b) => b.number - a.number);
 }
 
-/** The expanded line under a session: which repository, worktree, branch, every pull request and how much changed. */
+/** The expanded line under a session: which repository, branch, every pull request and how much changed. */
 export function sessionDetail(
   session: Session,
-  { prs = [], changes = 0, edited = 0, repository }: DetailOptions = {},
+  { prs = [], changes = 0, edited = 0 }: DetailOptions = {},
 ): DetailPart[] {
-  const directory = sessionDirectory(session);
   const branch = session.branch;
   const defaultBranch = branch === "main" || branch === "master";
   const pulls: DetailPart[] = defaultBranch
@@ -35,8 +31,7 @@ export function sessionDetail(
       ? newestFirst(prs).map((pr) => ({ text: `#${pr.number} ●`, stage: stageOf(pr) }))
       : [{ text: "no PR yet" }];
   return [
-    { text: repository ?? repositoryName(directory) },
-    { text: tilde(directory) },
+    { text: sessionRepositoryLabel(session) },
     ...(branch ? [{ text: branch }] : []),
     ...pulls,
     ...(changes ? [{ text: `${changes} changed` }] : []),
