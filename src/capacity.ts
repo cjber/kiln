@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statfsSync } from "node:fs";
+import { readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { availableMemory } from "./room";
 
@@ -22,7 +22,12 @@ function batteryLevel(): number | undefined {
   }
   for (const entry of entries) {
     const path = `${POWER_SUPPLY}/${entry}`;
-    if (readSysfs(`${path}/type`) !== "Battery" || readSysfs(`${path}/status`) !== "Discharging") continue;
+    if (
+      readSysfs(`${path}/scope`) === "Device" ||
+      readSysfs(`${path}/type`) !== "Battery" ||
+      readSysfs(`${path}/status`) !== "Discharging"
+    )
+      continue;
     const capacity = readSysfs(`${path}/capacity`);
     if (!capacity) continue;
     const value = Number(capacity);
@@ -32,6 +37,7 @@ function batteryLevel(): number | undefined {
 }
 
 export function capacity(): {
+  device: number;
   memory: number;
   disk: number;
   cores: number;
@@ -41,6 +47,7 @@ export function capacity(): {
   const filesystem = statfsSync(process.cwd());
   const battery = batteryLevel();
   return {
+    device: statSync(".").dev,
     memory: availableMemory() / MIB,
     disk: (Number(filesystem.bavail) * Number(filesystem.bsize)) / MIB,
     cores: availableParallelism(),

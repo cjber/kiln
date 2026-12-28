@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { processStartTicks } from "./sessions";
 import { kilnState, stateDatabase } from "./state-db";
 
-export type Request = { memory: number; disk: number; cores: number; exclusive: boolean };
+export type Request = { device: number; memory: number; disk: number; cores: number; exclusive: boolean };
 type Job = Request & {
   id: number;
   pid: number;
   ticks: number | null;
   child: number | null;
   childTicks: number | null;
+  reason: string | null;
   queued: number;
   started: number | null;
 };
@@ -21,7 +22,7 @@ export const jobs = () =>
     `
 CREATE TABLE IF NOT EXISTS jobs (
  id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER, ticks INTEGER, child INTEGER, childTicks INTEGER,
- queued INTEGER, started INTEGER, memory INTEGER, disk INTEGER, cores INTEGER, exclusive INTEGER,
+ reason TEXT, device INTEGER, queued INTEGER, started INTEGER, memory INTEGER, disk INTEGER, cores INTEGER, exclusive INTEGER,
  ended INTEGER, code INTEGER, peak INTEGER, cpu INTEGER
 );`,
   );
@@ -43,7 +44,10 @@ export function active(db: Database, reap = false) {
     .all()
     .filter((job) => {
       if (alive(job.pid, job.ticks) || alive(job.child, job.childTicks)) return true;
-      if (reap) db.run("UPDATE jobs SET ended=? WHERE id=?", [Date.now(), job.id]);
+      if (reap) {
+        if (job.started === null) db.run("DELETE FROM jobs WHERE id=?", [job.id]);
+        else db.run("UPDATE jobs SET ended=? WHERE id=?", [Date.now(), job.id]);
+      }
       return false;
     })
     .map((job) => ({ ...job, exclusive: Boolean(job.exclusive) }));
@@ -65,12 +69,15 @@ export function unreserved(bytes: number) {
   }
 }
 
-export function remaining(host: { memory: number; disk: number; cores: number; battery?: number }, running: Request[]) {
+export function remaining(
+  host: { device: number; memory: number; disk: number; cores: number; battery?: number },
+  running: Request[],
+) {
   const free = { ...host };
   // Reserve the entire estimate even while a job is still warming up. This deliberately errs on the safe side.
   for (const job of running) {
     free.memory -= job.memory;
-    free.disk -= job.disk;
+    if (job.device === host.device) free.disk -= job.disk;
     free.cores -= job.cores;
   }
   return free;

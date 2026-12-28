@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { blocked } from "./jobs";
 
 test("a reservation protects startup even before the child uses its resources", () => {
-  const job = { memory: 1024, disk: 512, cores: 2, exclusive: false };
-  const host = { memory: 2560, disk: 2048, cores: 4 };
+  const job = { device: 1, memory: 1024, disk: 512, cores: 2, exclusive: false };
+  const host = { device: 1, memory: 2560, disk: 2048, cores: 4 };
   expect(blocked(host, [job], job)).toBeUndefined();
   expect(blocked({ ...host, memory: 2559 }, [job], job)).toBe("memory");
   expect(blocked({ ...host, disk: 2047 }, [job], job)).toBe("disk");
+  expect(blocked({ ...host, disk: 1536 }, [{ ...job, device: 2 }], job)).toBeUndefined();
   expect(blocked({ ...host, cores: 3 }, [job], job)).toBe("CPU slots");
   expect(blocked({ ...host, battery: 19 }, [], job)).toBe("low battery");
   const bench = { ...job, exclusive: true };

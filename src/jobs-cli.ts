@@ -52,12 +52,7 @@ function board(args: string[]) {
     disk: j.disk,
     cores: j.cores,
     exclusive: j.exclusive,
-    reason:
-      j.started !== null
-        ? undefined
-        : list.some((other) => other.id < j.id && other.started === null)
-          ? "queue"
-          : blocked(host, running, j),
+    reason: j.reason ?? undefined,
   }));
   if (values.json) console.log(JSON.stringify({ host, free, queue }));
   else {
@@ -75,16 +70,28 @@ function board(args: string[]) {
 async function execute(id: number, cmd: string[]) {
   const db = jobs();
   const child = Bun.spawn(cmd, {
+    // Own a process group so a terminal interrupt reaches each worker once, via kiln.
+    detached: true,
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
-    env: { ...process.env, KILN_JOB_ID: String(id) },
+    env: { ...process.env, KILN_JOB_ID: `${process.pid}:${id}` },
   });
-  const forward = (signal: NodeJS.Signals) => child.kill(signal);
+  const forward = (signal: NodeJS.Signals) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      if (child.exitCode === null) child.kill(signal);
+    }
+  };
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const signal of signals) process.on(signal, forward);
   try {
-    db.run("UPDATE jobs SET child=?,childTicks=? WHERE id=?", [child.pid, processStartTicks(child.pid) ?? null, id]);
+    try {
+      db.run("UPDATE jobs SET child=?,childTicks=? WHERE id=?", [child.pid, processStartTicks(child.pid) ?? null, id]);
+    } catch {
+      console.error("kiln: could not record child PID, keeping the reservation until exit");
+    }
     const status = await child.exited;
     const signal = child.signalCode;
     const code = signal ? 128 + (typeof signal === "number" ? signal : constants.signals[signal]) : status;
@@ -92,12 +99,18 @@ async function execute(id: number, cmd: string[]) {
     const peak = usage ? Math.ceil(usage.maxRSS / 1048576) : null;
     const cpu = usage ? Math.round(Number(usage.cpuTime.total) / 1000) : null;
     const now = Date.now();
-    const result = db
-      .query<{ elapsed: number }, [number, number, number | null, number | null, number]>(
-        "UPDATE jobs SET ended=?,code=?,peak=?,cpu=? WHERE id=? RETURNING ended-started AS elapsed",
-      )
-      .get(now, code, peak, cpu, id);
-    console.error(`kiln: #${id} exit ${code} · ${result?.elapsed} ms · ${peak ?? "?"} MiB peak · ${cpu ?? "?"} ms CPU`);
+    try {
+      const result = db
+        .query<{ elapsed: number }, [number, number, number | null, number | null, number]>(
+          "UPDATE jobs SET ended=?,code=?,peak=?,cpu=? WHERE id=? RETURNING ended-started AS elapsed",
+        )
+        .get(now, code, peak, cpu, id);
+      console.error(
+        `kiln: #${id} exit ${code} · ${result?.elapsed} ms · ${peak ?? "?"} MiB peak · ${cpu ?? "?"} ms CPU`,
+      );
+    } catch {
+      console.error(`kiln: #${id} exit ${code}, could not save resource usage`);
+    }
     return code;
   } finally {
     for (const signal of signals) process.off(signal, forward);
@@ -123,6 +136,7 @@ export async function runJobsCli(command: string, args: string[]) {
   if (values.json && !values.plan) throw new Error("--json requires --plan");
   const host = capacity();
   const request: Request = {
+    device: host.device,
     memory: integer(values.memory, 1536),
     disk: integer(values.disk, 512),
     cores: integer(values.cores, Math.min(4, host.cores)),
@@ -131,7 +145,7 @@ export async function runJobsCli(command: string, args: string[]) {
   if (request.cores > host.cores) throw new Error(`only ${host.cores} CPU slots`);
   const timeout = integer(values["max-wait"], 600, 0) * 1000;
   const db = jobs();
-  if (process.env.KILN_JOB_ID && active(db).some((j) => String(j.id) === process.env.KILN_JOB_ID))
+  if (process.env.KILN_JOB_ID && active(db).some((j) => `${j.pid}:${j.id}` === process.env.KILN_JOB_ID))
     throw new Error("already inside kiln run");
   const start = performance.now();
   let id: number | undefined;
@@ -139,7 +153,7 @@ export async function runJobsCli(command: string, args: string[]) {
   try {
     const attempt = db.transaction(() => {
       const list = active(db, !values.plan);
-      const reason = list.some((j) => j.started === null && j.id !== id && (id === undefined || j.id < id))
+      const reason = list.some((j) => j.started === null && (id === undefined || j.id < id))
         ? "queue"
         : blocked(
             capacity(),
@@ -152,7 +166,7 @@ export async function runJobsCli(command: string, args: string[]) {
           "DELETE FROM jobs WHERE ended IS NOT NULL AND id NOT IN (SELECT id FROM jobs WHERE ended IS NOT NULL ORDER BY ended DESC LIMIT 100)",
         );
         id = Number(
-          db.run("INSERT INTO jobs(pid,ticks,queued,memory,disk,cores,exclusive) VALUES(?,?,?,?,?,?,?)", [
+          db.run("INSERT INTO jobs(pid,ticks,queued,memory,disk,cores,exclusive,device) VALUES(?,?,?,?,?,?,?,?)", [
             process.pid,
             processStartTicks(process.pid) ?? null,
             Date.now(),
@@ -160,10 +174,12 @@ export async function runJobsCli(command: string, args: string[]) {
             request.disk,
             request.cores,
             Number(request.exclusive),
+            request.device,
           ]).lastInsertRowid,
         );
       }
-      if (!reason) db.run("UPDATE jobs SET started=? WHERE id=?", [Date.now(), id]);
+      if (!reason) db.run("UPDATE jobs SET started=?,reason=NULL WHERE id=?", [Date.now(), id]);
+      else if (reason !== previous) db.run("UPDATE jobs SET reason=? WHERE id=?", [reason, id]);
       return reason;
     });
     while (id === undefined || performance.now() - start < timeout) {
@@ -184,6 +200,12 @@ export async function runJobsCli(command: string, args: string[]) {
     console.error("kiln: wait expired");
     return 75;
   } finally {
-    if (id !== undefined) db.run("DELETE FROM jobs WHERE id=? AND ended IS NULL", [id]);
+    if (id !== undefined) {
+      try {
+        db.run("DELETE FROM jobs WHERE id=? AND pid=? AND ended IS NULL", [id, process.pid]);
+      } catch {
+        console.error("kiln: reservation will expire on process exit");
+      }
+    }
   }
 }
