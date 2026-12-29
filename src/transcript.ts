@@ -159,18 +159,23 @@ export type TranscriptMode = "full" | "snapshot" | "skip";
  * No reader holds the shared cache write lock while scanning a transcript. */
 export function refreshTranscripts() {
   const db = store();
-  const lock = new Database(`${storePath()}.lock`);
-  try {
-    lock.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE");
-    const next = db.query<{ path: string }, []>("SELECT path FROM pending ORDER BY rowid LIMIT 1");
-    const done = db.query("DELETE FROM pending WHERE path = ?");
-    for (let row = next.get(); row; row = next.get()) {
-      shared(readTranscript, row.path);
-      done.run(row.path);
+  // Take the request before reading so a snapshot can queue a change during the scan.
+  const next = db.query<{ path: string }, []>(
+    "DELETE FROM pending WHERE rowid = (SELECT min(rowid) FROM pending) RETURNING path",
+  );
+  do {
+    const lock = new Database(`${storePath()}.lock`);
+    try {
+      lock.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE");
+      for (let row = next.get(); row; row = next.get()) {
+        cache.delete(row.path);
+        shared(readTranscript, row.path);
+      }
+    } finally {
+      lock.close();
     }
-  } finally {
-    lock.close();
-  }
+    // A competing reader may have lost the lock just after we saw an empty queue.
+  } while (db.query("SELECT 1 FROM pending LIMIT 1").get());
 }
 
 /** Batch the paths from a listing before starting a reader. Overlapping listings share the queue. */
@@ -322,11 +327,8 @@ export function readTranscript(path: string, defer?: (path: string) => void): Tr
     }
     if (saved.lineEnd !== saved.stored) {
       const after = statSync(path);
-      if (
-        after.ino !== info.ino ||
-        after.size < info.size ||
-        (after.size === info.size && after.mtimeMs !== info.mtimeMs)
-      ) {
+      // A larger file could also be a rewrite followed by an append during this scan.
+      if (after.ino !== info.ino || after.size !== info.size || after.mtimeMs !== info.mtimeMs) {
         cache.delete(key);
         return {};
       }
