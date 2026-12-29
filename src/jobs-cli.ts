@@ -182,8 +182,21 @@ export async function runJobsCli(command: string, args: string[]) {
       else if (reason !== previous) db.run("UPDATE jobs SET reason=? WHERE id=?", [reason, id]);
       return reason;
     });
-    while (id === undefined || performance.now() - start < timeout) {
-      const reason = attempt.immediate();
+    const remainingWait = () => timeout - (performance.now() - start);
+    do {
+      let reason: ReturnType<typeof attempt>;
+      const queuedId = id;
+      try {
+        reason = attempt.immediate();
+      } catch (error) {
+        if (values.plan || !(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")) throw error;
+        // A rolled-back insert must not replace our last committed queue position.
+        id = queuedId;
+        const left = remainingWait();
+        if (left <= 0) break;
+        await Bun.sleep(Math.min(left, 500));
+        continue;
+      }
       if (values.plan) {
         console.log(
           values.json ? JSON.stringify({ request, reason, ready: !reason }) : reason ? `wait: ${reason}` : "ready",
@@ -194,9 +207,9 @@ export async function runJobsCli(command: string, args: string[]) {
       if (!reason) return await execute(id, args.slice(split + 1));
       if (reason !== previous) console.error(`kiln: #${id} waiting for ${reason}`);
       previous = reason;
-      const left = timeout - (performance.now() - start);
+      const left = remainingWait();
       if (left > 0) await Bun.sleep(Math.min(left, 500));
-    }
+    } while (remainingWait() > 0);
     console.error("kiln: wait expired");
     return 75;
   } finally {
