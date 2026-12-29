@@ -148,13 +148,22 @@ export async function runJobsCli(command: string, args: string[]) {
   if (process.env.KILN_JOB_ID && active(db).some((j) => `${j.pid}:${j.id}` === process.env.KILN_JOB_ID))
     throw new Error("already inside kiln run");
   const start = performance.now();
+  // The queue owns the wait budget. Keep SQLite's normal timeout for child
+  // bookkeeping and restore it before yielding the shared connection.
+  const busyTimeout = db.query("PRAGMA busy_timeout").values()[0][0];
+  function tryNow<T>(operation: () => T) {
+    db.exec("PRAGMA busy_timeout=0");
+    try {
+      return operation();
+    } finally {
+      db.exec(`PRAGMA busy_timeout=${busyTimeout}`);
+    }
+  }
   let id: number | undefined;
   let previous: string | undefined;
   try {
     const remainingWait = () => timeout - (performance.now() - start);
     const attempt = db.transaction(() => {
-      // BEGIN IMMEDIATE can finish waiting after the queue deadline.
-      if (!values.plan && timeout > 0 && remainingWait() <= 0) return null;
       const list = active(db, !values.plan);
       const reason = list.some((j) => j.started === null && (id === undefined || j.id < id))
         ? "queue"
@@ -189,7 +198,7 @@ export async function runJobsCli(command: string, args: string[]) {
       let reason: ReturnType<typeof attempt>;
       const queuedId = id;
       try {
-        reason = attempt.immediate();
+        reason = values.plan ? attempt.deferred() : tryNow(() => attempt.immediate());
       } catch (error) {
         if (values.plan || !(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")) throw error;
         // A rolled-back insert must not replace our last committed queue position.
@@ -199,7 +208,6 @@ export async function runJobsCli(command: string, args: string[]) {
         await Bun.sleep(Math.min(left, 500));
         continue;
       }
-      if (reason === null) break;
       if (values.plan) {
         console.log(
           values.json ? JSON.stringify({ request, reason, ready: !reason }) : reason ? `wait: ${reason}` : "ready",
@@ -218,7 +226,8 @@ export async function runJobsCli(command: string, args: string[]) {
   } finally {
     if (id !== undefined) {
       try {
-        db.run("DELETE FROM jobs WHERE id=? AND pid=? AND ended IS NULL", [id, process.pid]);
+        const reservation = id;
+        tryNow(() => db.run("DELETE FROM jobs WHERE id=? AND pid=? AND ended IS NULL", [reservation, process.pid]));
       } catch {
         console.error("kiln: reservation will expire on process exit");
       }

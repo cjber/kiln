@@ -51,20 +51,22 @@ test("separate clients plan, time out and release an exclusive reservation", asy
   }
 }, 30000);
 
+const smallRun = [
+  process.execPath,
+  join(import.meta.dir, "index.ts"),
+  "run",
+  "--memory",
+  "1",
+  "--disk",
+  "1",
+  "--cores",
+  "1",
+];
+
 test("queued clients survive a writer outlasting SQLite's busy timeout", async () => {
   const root = mkdtempSync(join(tmpdir(), "kiln-jobs-"));
   const env = { ...process.env, XDG_STATE_HOME: root };
-  const cli = [
-    process.execPath,
-    join(import.meta.dir, "index.ts"),
-    "run",
-    "--memory",
-    "1",
-    "--disk",
-    "1",
-    "--cores",
-    "1",
-  ];
+  const cli = smallRun;
   const holder = Bun.spawn([...cli, "--exclusive", "--", "sh", "-c", "echo ready; read line"], {
     env,
     stdin: "pipe",
@@ -110,20 +112,10 @@ test("queued clients survive a writer outlasting SQLite's busy timeout", async (
   }
 }, 30000);
 
-test("a queued command cannot start when the write lock clears after its deadline", async () => {
+test("a queued command expires while the write lock is still held", async () => {
   const root = mkdtempSync(join(tmpdir(), "kiln-jobs-"));
   const env = { ...process.env, XDG_STATE_HOME: root };
-  const cli = [
-    process.execPath,
-    join(import.meta.dir, "index.ts"),
-    "run",
-    "--memory",
-    "1",
-    "--disk",
-    "1",
-    "--cores",
-    "1",
-  ];
+  const cli = smallRun;
   try {
     expect(Bun.spawnSync([...cli, "--plan", "--", "true"], { env }).exitCode).toBe(0);
     const db = new Database(join(root, "kiln", "jobs.sqlite"));
@@ -137,9 +129,10 @@ test("a queued command cannot start when the write lock clears after its deadlin
       try {
         expect(new TextDecoder().decode((await child.stderr.getReader().read()).value)).toContain("waiting for");
         db.exec("BEGIN IMMEDIATE; UPDATE jobs SET ended=2 WHERE id=1");
-        await Bun.sleep(1800);
+        expect(await Promise.race([child.exited, Bun.sleep(3000)])).toBe(75);
+        const plan = Bun.spawnSync([...cli, "--plan", "--json", "--", "true"], { env });
+        expect(JSON.parse(plan.stdout.toString()).reason).toBe("exclusive run");
         db.exec("COMMIT");
-        expect(await child.exited).toBe(75);
         expect(await new Response(child.stdout).text()).toBe("");
       } finally {
         if (child.exitCode === null) child.kill();
