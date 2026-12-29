@@ -9,7 +9,11 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-29
+
 - **Share capacity across sessions.** `kiln run -- PROGRAM` queues work until memory, disk and CPU slots are available. Use `--exclusive` for a benchmark, `kiln room` to see who is waiting and `kiln room --last` for recent results. Automatic computer selection accounts for reservations.
+
+- **Keep remote sessions responsive.** Remote status updates can show agent activity while Kiln reads large Claude transcripts in the background. Closing a session by name skips transcript reads.
 
 ## [0.50.1] - 2026-12-28
 
