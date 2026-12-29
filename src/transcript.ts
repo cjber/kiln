@@ -58,6 +58,7 @@ function store(): Database {
     db.exec(
       "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS transcripts (path TEXT PRIMARY KEY, inode INTEGER NOT NULL, offset INTEGER NOT NULL, modified REAL NOT NULL, facts TEXT NOT NULL, used REAL NOT NULL);",
     );
+    db.exec("CREATE TABLE IF NOT EXISTS pending (path TEXT PRIMARY KEY)");
     db.query("DELETE FROM transcripts WHERE used < ?").run(Date.now() - forgetAfterMs);
     stores.set(path, db);
   }
@@ -154,28 +155,46 @@ export type TranscriptDetails = {
 
 export type TranscriptMode = "full" | "snapshot" | "skip";
 
-/** One batch per Claude listing. A named close needs identity and ownership only. */
+/** A separate SQLite file provides a process lock that is released on exit, even after a crash.
+ * No reader holds the shared cache write lock while scanning a transcript. */
+export function refreshTranscripts() {
+  const db = store();
+  const lock = new Database(`${storePath()}.lock`);
+  try {
+    lock.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE");
+    const next = db.query<{ path: string }, []>("SELECT path FROM pending ORDER BY rowid LIMIT 1");
+    const done = db.query("DELETE FROM pending WHERE path = ?");
+    for (let row = next.get(); row; row = next.get()) {
+      shared(readTranscript, row.path);
+      done.run(row.path);
+    }
+  } finally {
+    lock.close();
+  }
+}
+
+/** Batch the paths from a listing before starting a reader. Overlapping listings share the queue. */
 export function transcriptReader(mode: TranscriptMode): (path: string) => TranscriptDetails {
   if (mode === "skip") return () => ({});
   if (mode === "full") return readTranscript;
-  const pending = new Set<string>();
-  return (path) =>
-    readTranscript(path, (file) => {
-      if (!pending.size)
-        queueMicrotask(() => {
-          // The lock spans the scan, never a SQLite transaction. Competing snapshots return immediately.
-          // The next refresh retries if the worker or the cache is unavailable.
-          shared(() =>
-            Bun.spawn(["flock", "-n", `${storePath()}.lock`, kiln, "_transcripts", ...pending], {
-              stdin: "ignore",
-              stdout: "ignore",
-              stderr: "ignore",
-              detached: true,
-            }).unref(),
-          );
-        });
-      pending.add(file);
+  let scheduled = false;
+  function defer(path: string) {
+    store().query("INSERT OR IGNORE INTO pending (path) VALUES (?)").run(path);
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      shared(() =>
+        Bun.spawn([kiln, "_transcripts"], {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          detached: true,
+        }).unref(),
+      );
     });
+  }
+  return (path) => readTranscript(path, defer);
 }
 
 /**
@@ -216,8 +235,9 @@ export function readTranscript(path: string, defer?: (path: string) => void): Tr
     }
     // A snapshot can afford a short tail, not an unbounded scan over a slow disk.
     if (defer && info.size - saved.offset > 1024 * 1024) {
-      defer(path);
-      return {};
+      shared(defer, path);
+      // Keep labels from an appended prefix, never a prior turn or usage limit.
+      return { title: saved.title ?? saved.generated, forkedFromId: saved.forkedFromId, workdir: saved.workdir };
     }
     cache.set(key, saved);
     if (saved.modified === info.mtimeMs && saved.offset === info.size) return details(saved);
@@ -300,7 +320,18 @@ export function readTranscript(path: string, defer?: (path: string) => void): Tr
     } finally {
       closeSync(fd);
     }
-    if (saved.lineEnd !== saved.stored) shared(persist, key, saved, info.size);
+    if (saved.lineEnd !== saved.stored) {
+      const after = statSync(path);
+      if (
+        after.ino !== info.ino ||
+        after.size < info.size ||
+        (after.size === info.size && after.mtimeMs !== info.mtimeMs)
+      ) {
+        cache.delete(key);
+        return {};
+      }
+      shared(persist, key, saved, info.size);
+    }
     if (cache.size > 128) cache.delete(cache.keys().next().value ?? "");
     return details(saved);
   } catch (error) {

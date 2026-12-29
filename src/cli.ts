@@ -51,9 +51,14 @@ export async function runCli(args: string[]): Promise<number | undefined> {
   const [command] = args;
   if (command === undefined) return undefined;
   if (command === "_transcripts") {
-    const { readTranscript } = await import("./transcript");
-    for (const path of args.slice(1)) readTranscript(path);
-    return 0;
+    const { refreshTranscripts } = await import("./transcript");
+    try {
+      refreshTranscripts();
+      return 0;
+    } catch {
+      // Another reader owns the queue, or a later snapshot will retry.
+      return 1;
+    }
   }
   if (command === "sessions" || command === "start") {
     try {

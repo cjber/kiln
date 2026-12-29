@@ -286,7 +286,7 @@ export function claudeListing(
 
 async function claudeSessions(
   owned: Promise<{ name: string; pid: number }[]>,
-  readClaudeTranscript: (path: string) => TranscriptDetails = readTranscript,
+  readClaudeTranscript: (path: string) => TranscriptDetails,
 ): Promise<{ processes: AgentProcess[]; finished: Session[]; kept: boolean }> {
   if (!Bun.which("claude")) return { processes: [], finished: [], kept: false };
   const process = Bun.spawn(["claude", "agents", "--json", "--all"], { stdout: "pipe", stderr: "ignore" });
