@@ -6,7 +6,7 @@ import { nebulaRunsSnapshot, withoutListedRuns } from "./nebula-runs";
 import type { Question } from "./opencode";
 import { type RemoteSession, remoteSources } from "./remote-sessions";
 import type { Remote } from "./remotes";
-import type { Limited } from "./transcript";
+import type { Limited, TranscriptMode } from "./transcript";
 
 /** `nebula` is Nebula's own engine, or a harness kiln has no name for. Kiln lists it and never starts it. */
 export type Agent = "claude" | "codex" | "opencode" | "pi" | "muse" | "agy" | "nebula";
@@ -365,9 +365,9 @@ export function openable(session: Session): boolean {
  * live, and the failed one keeps its last rows. The TUI and the phone server each hold one.
  */
 export function discovery(remoteRefreshMs = 5_000, remoteFirstMs = 1_000) {
-  const observed = keepLast(async (kitty: boolean) => {
+  const observed = keepLast(async (kitty: boolean, transcripts: TranscriptMode) => {
     const { listNativeSessions } = await import("./native-sessions");
-    return listNativeSessions({ kitty });
+    return listNativeSessions({ kitty, transcripts });
   }, "Native session discovery");
   const remote = remoteSources(remoteRefreshMs, remoteFirstMs);
   return async ({
@@ -376,6 +376,7 @@ export function discovery(remoteRefreshMs = 5_000, remoteFirstMs = 1_000) {
     claudeCloud = false,
     nebula = false,
     kitty = true,
+    transcripts = "full",
     accounts = [],
     defaultsOff,
   }: {
@@ -383,9 +384,10 @@ export function discovery(remoteRefreshMs = 5_000, remoteFirstMs = 1_000) {
     claudeCloud?: boolean;
     nebula?: boolean;
     kitty?: boolean;
+    transcripts?: TranscriptMode;
     remotes?: readonly Remote[];
   } & Partial<Routing> = {}): Promise<Discovered> => {
-    const [seen, devices] = await Promise.all([observed(kitty), remote(remotes)]);
+    const [seen, devices] = await Promise.all([observed(kitty, transcripts), remote(remotes)]);
     const clouds = [
       ...(cloud && claudeCloud ? [claudeCloudSnapshot({ accounts, defaultsOff })] : []),
       ...(cloud && nebula ? [nebulaRunsSnapshot()] : []),

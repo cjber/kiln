@@ -213,3 +213,45 @@ test("a Claude fork keeps the source session across subsequent messages", () => 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("snapshots defer a large rewrite, share the refreshed facts and never need them to close", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-snapshot-"));
+  const path = join(root, "session.jsonl");
+  const source = require.resolve("./transcript");
+  const env = { ...Bun.env, XDG_CACHE_HOME: root };
+  const read = (mode: string) => {
+    const child = Bun.spawnSync(
+      [
+        "bun",
+        "-e",
+        `const { transcriptReader } = require(${JSON.stringify(source)});
+       console.log(JSON.stringify(transcriptReader("${mode}")(${JSON.stringify(path)})))`,
+      ],
+      { env },
+    );
+    expect(child.exitCode).toBe(0);
+    return JSON.parse(child.stdout.toString());
+  };
+  const write = (title: string) =>
+    writeFileSync(path, record({ type: "custom-title", customTitle: title }) + "{}\n".repeat(360000));
+  try {
+    write("first");
+    expect(read("full").title).toBe("first");
+    write("other");
+    expect(read("skip")).toEqual({});
+    expect(read("snapshot")).toEqual({});
+    for (let i = 0; i < 60; i++) {
+      await Bun.sleep(30);
+      const result = read("snapshot");
+      if (result.title) {
+        expect(result.title).toBe("other");
+        appendFileSync(path, record({ type: "user", message: { role: "user", content: "next" } }));
+        expect(read("snapshot")).toEqual({ title: "other", turnEnded: false });
+        return;
+      }
+    }
+    throw new Error("the background reader did not refresh the shared cache");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

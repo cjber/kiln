@@ -50,6 +50,11 @@ const usage = `usage: kiln            open the session list
 export async function runCli(args: string[]): Promise<number | undefined> {
   const [command] = args;
   if (command === undefined) return undefined;
+  if (command === "_transcripts") {
+    const { readTranscript } = await import("./transcript");
+    for (const path of args.slice(1)) readTranscript(path);
+    return 0;
+  }
   if (command === "sessions" || command === "start") {
     try {
       if (command === "start") {
@@ -298,9 +303,9 @@ export async function runCli(args: string[]): Promise<number | undefined> {
   if (command === "status") {
     // The counts need no terminal ownership, and every tmux client asks every few seconds.
     const unknown = "kiln: unknown";
-    const line = await cachedStatus(() => listSessions({ kitty: false }).then(summarise, () => unknown)).catch(
-      () => unknown,
-    );
+    const line = await cachedStatus(() =>
+      listSessions({ kitty: false, transcripts: "snapshot" }).then(summarise, () => unknown),
+    ).catch(() => unknown);
     console.log(line);
     return 0;
   }

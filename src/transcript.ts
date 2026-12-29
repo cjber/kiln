@@ -3,6 +3,7 @@ import { chmodSync, closeSync, mkdirSync, openSync, readSync, statSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeLimitScope, claudeRateLimit, type LimitScope } from "./limit-scope";
+import { kiln } from "./tmux";
 import { checkout, toolPath } from "./workdir";
 
 /** What the records read so far say; the later records only ever replace a field. */
@@ -151,21 +152,58 @@ export type TranscriptDetails = {
   limited?: Limited;
 };
 
+export type TranscriptMode = "full" | "snapshot" | "skip";
+
+/** One batch per Claude listing. A named close needs identity and ownership only. */
+export function transcriptReader(mode: TranscriptMode): (path: string) => TranscriptDetails {
+  if (mode === "skip") return () => ({});
+  if (mode === "full") return readTranscript;
+  const pending = new Set<string>();
+  return (path) =>
+    readTranscript(path, (file) => {
+      if (!pending.size)
+        queueMicrotask(() => {
+          // The lock spans the scan, never a SQLite transaction. Competing snapshots return immediately.
+          // The next refresh retries if the worker or the cache is unavailable.
+          shared(() =>
+            Bun.spawn(["flock", "-n", `${storePath()}.lock`, kiln, "_transcripts", ...pending], {
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "ignore",
+              detached: true,
+            }).unref(),
+          );
+        });
+      pending.add(file);
+    });
+}
+
 /**
  * Read only title and tool-call records, retaining the last complete line while a transcript is being appended.
  * A title the user set wins over the one Claude generates. `workdir` is the checkout the latest edit or `cd` was in.
  */
-export function readTranscript(path: string): TranscriptDetails {
+export function readTranscript(path: string, defer?: (path: string) => void): TranscriptDetails {
   try {
     const info = statSync(path);
+    if (!info.isFile()) return {};
     const key = path;
-    let saved = cache.get(key) ?? shared(restore, key);
+    let saved = (defer ? undefined : cache.get(key)) ?? shared(restore, key);
     if (
       !saved ||
       saved.inode !== info.ino ||
       info.size < saved.offset ||
       (info.size === saved.offset && info.mtimeMs !== saved.modified)
     ) {
+      if (defer && saved) {
+        // An append before the worker starts must not make a rewritten prefix look valid again.
+        const old = saved;
+        shared(() =>
+          store()
+            .query("DELETE FROM transcripts WHERE path = ? AND inode = ? AND offset = ? AND modified = ?")
+            .run(rowKey(key), old.inode, old.offset, old.modified),
+        );
+        cache.delete(key);
+      }
       saved = {
         inode: info.ino,
         offset: 0,
@@ -175,6 +213,11 @@ export function readTranscript(path: string): TranscriptDetails {
         lineEnd: 0,
         stored: -1,
       };
+    }
+    // A snapshot can afford a short tail, not an unbounded scan over a slow disk.
+    if (defer && info.size - saved.offset > 1024 * 1024) {
+      defer(path);
+      return {};
     }
     cache.set(key, saved);
     if (saved.modified === info.mtimeMs && saved.offset === info.size) return details(saved);
