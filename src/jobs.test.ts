@@ -89,7 +89,7 @@ test("queued clients survive a writer outlasting SQLite's busy timeout", async (
     }
     const db = new Database(join(root, "kiln", "jobs.sqlite"));
     try {
-      db.exec("BEGIN IMMEDIATE");
+      db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
       // Both clients poll every 500 ms and SQLite waits up to five seconds.
       await Bun.sleep(6500);
       db.exec("COMMIT");
@@ -128,7 +128,7 @@ test("a queued command expires while the write lock is still held", async () => 
       });
       try {
         expect(new TextDecoder().decode((await child.stderr.getReader().read()).value)).toContain("waiting for");
-        db.exec("BEGIN IMMEDIATE; UPDATE jobs SET ended=2 WHERE id=1");
+        db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE; UPDATE jobs SET ended=2 WHERE id=1");
         expect(await Promise.race([child.exited, Bun.sleep(3000)])).toBe(75);
         const plan = Bun.spawnSync([...cli, "--plan", "--json", "--", "true"], { env });
         expect(JSON.parse(plan.stdout.toString()).reason).toBe("exclusive run");
