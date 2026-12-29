@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,3 +50,98 @@ test("separate clients plan, time out and release an exclusive reservation", asy
     rmSync(root, { recursive: true, force: true });
   }
 }, 30000);
+
+const smallRun = [
+  process.execPath,
+  join(import.meta.dir, "index.ts"),
+  "run",
+  "--memory",
+  "1",
+  "--disk",
+  "1",
+  "--cores",
+  "1",
+];
+
+test("queued clients survive a writer outlasting SQLite's busy timeout", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-jobs-"));
+  const env = { ...process.env, XDG_STATE_HOME: root };
+  const cli = smallRun;
+  const holder = Bun.spawn([...cli, "--exclusive", "--", "sh", "-c", "echo ready; read line"], {
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const follower = (name: string) =>
+    Bun.spawn([...cli, "--max-wait", "18", "--", "echo", name], {
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  const waiting: ReturnType<typeof follower>[] = [];
+  try {
+    expect(new TextDecoder().decode((await holder.stdout.getReader().read()).value)).toBe("ready\n");
+    for (const name of ["first", "second"]) {
+      const child = follower(name);
+      waiting.push(child);
+      expect(new TextDecoder().decode((await child.stderr.getReader().read()).value)).toContain("waiting for");
+    }
+    const db = new Database(join(root, "kiln", "jobs.sqlite"));
+    try {
+      db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+      // Both clients poll every 500 ms and SQLite waits up to five seconds.
+      await Bun.sleep(6500);
+      db.exec("COMMIT");
+      holder.stdin.end();
+      await holder.exited;
+      expect(await Promise.all(waiting.map((child) => child.exited))).toEqual([0, 0]);
+      expect(await Promise.all(waiting.map((child) => new Response(child.stdout).text()))).toEqual([
+        "first\n",
+        "second\n",
+      ]);
+      expect(db.query("SELECT id FROM jobs WHERE code=0 ORDER BY started,id").values()).toEqual([[2], [3]]);
+    } finally {
+      db.close();
+    }
+  } finally {
+    holder.stdin.end();
+    for (const child of waiting) if (child.exitCode === null) child.kill();
+    await Promise.all([holder.exited, ...waiting.map((child) => child.exited)]);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("a queued command expires while the write lock is still held", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-jobs-"));
+  const env = { ...process.env, XDG_STATE_HOME: root };
+  const cli = smallRun;
+  try {
+    expect(Bun.spawnSync([...cli, "--plan", "--", "true"], { env }).exitCode).toBe(0);
+    const db = new Database(join(root, "kiln", "jobs.sqlite"));
+    try {
+      db.run("INSERT INTO jobs(pid,exclusive,queued,started) VALUES(?,1,1,1)", [process.pid]);
+      const child = Bun.spawn([...cli, "--max-wait", "1", "--", "echo", "late"], {
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      try {
+        expect(new TextDecoder().decode((await child.stderr.getReader().read()).value)).toContain("waiting for");
+        db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE; UPDATE jobs SET ended=2 WHERE id=1");
+        expect(await Promise.race([child.exited, Bun.sleep(3000)])).toBe(75);
+        const plan = Bun.spawnSync([...cli, "--plan", "--json", "--", "true"], { env });
+        expect(JSON.parse(plan.stdout.toString()).reason).toBe("exclusive run");
+        db.exec("COMMIT");
+        expect(await new Response(child.stdout).text()).toBe("");
+      } finally {
+        if (child.exitCode === null) child.kill();
+        await child.exited;
+      }
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 15000);

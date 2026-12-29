@@ -148,10 +148,25 @@ export async function runJobsCli(command: string, args: string[]) {
   if (process.env.KILN_JOB_ID && active(db).some((j) => `${j.pid}:${j.id}` === process.env.KILN_JOB_ID))
     throw new Error("already inside kiln run");
   const start = performance.now();
+  // The queue owns the wait budget. Keep SQLite's normal timeout for child
+  // bookkeeping and restore it before yielding the shared connection.
+  const busyTimeout = Number(db.query("PRAGMA busy_timeout").values()[0][0]);
+  function withLockBudget<T>(left: number, operation: () => T) {
+    if (left >= busyTimeout) return operation();
+    db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.ceil(left))}`);
+    try {
+      return operation();
+    } finally {
+      db.exec(`PRAGMA busy_timeout=${busyTimeout}`);
+    }
+  }
   let id: number | undefined;
   let previous: string | undefined;
+  let expired = false;
   try {
+    const remainingWait = () => timeout - (performance.now() - start);
     const attempt = db.transaction(() => {
+      if (!values.plan && timeout > 0 && remainingWait() <= 0) return null;
       const list = active(db, !values.plan);
       const reason = list.some((j) => j.started === null && (id === undefined || j.id < id))
         ? "queue"
@@ -182,8 +197,21 @@ export async function runJobsCli(command: string, args: string[]) {
       else if (reason !== previous) db.run("UPDATE jobs SET reason=? WHERE id=?", [reason, id]);
       return reason;
     });
-    while (id === undefined || performance.now() - start < timeout) {
-      const reason = attempt.immediate();
+    do {
+      let reason: ReturnType<typeof attempt>;
+      const queuedId = id;
+      try {
+        // Zero means one normal attempt, without joining a polling loop.
+        reason = values.plan
+          ? attempt.deferred()
+          : withLockBudget(timeout === 0 ? busyTimeout : remainingWait(), () => attempt.immediate());
+      } catch (error) {
+        if (values.plan || !(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")) throw error;
+        // A rolled-back insert must not replace our last committed queue position.
+        id = queuedId;
+        continue;
+      }
+      if (reason === null) break;
       if (values.plan) {
         console.log(
           values.json ? JSON.stringify({ request, reason, ready: !reason }) : reason ? `wait: ${reason}` : "ready",
@@ -194,15 +222,19 @@ export async function runJobsCli(command: string, args: string[]) {
       if (!reason) return await execute(id, args.slice(split + 1));
       if (reason !== previous) console.error(`kiln: #${id} waiting for ${reason}`);
       previous = reason;
-      const left = timeout - (performance.now() - start);
+      const left = remainingWait();
       if (left > 0) await Bun.sleep(Math.min(left, 500));
-    }
+    } while (remainingWait() > 0);
+    expired = true;
     console.error("kiln: wait expired");
     return 75;
   } finally {
     if (id !== undefined) {
       try {
-        db.run("DELETE FROM jobs WHERE id=? AND pid=? AND ended IS NULL", [id, process.pid]);
+        const reservation = id;
+        withLockBudget(expired ? 0 : busyTimeout, () =>
+          db.run("DELETE FROM jobs WHERE id=? AND pid=? AND ended IS NULL", [reservation, process.pid]),
+        );
       } catch {
         console.error("kiln: reservation will expire on process exit");
       }

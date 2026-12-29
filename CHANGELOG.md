@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Keep your place in the queue.** When another process holds the reservation database busy, `kiln run` retries within the wait limit instead of dropping queued commands.
+
 ## [0.51.0] - 2026-12-29
 
 - **Share capacity across sessions.** `kiln run -- PROGRAM` queues work until memory, disk and CPU slots are available. Use `--exclusive` for a benchmark, `kiln room` to see who is waiting and `kiln room --last` for recent results. Automatic computer selection accounts for reservations.
