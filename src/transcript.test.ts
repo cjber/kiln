@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -209,6 +210,60 @@ test("a Claude fork keeps the source session across subsequent messages", () => 
     expect(readTranscript(path).forkedFromId).toBe("parent");
     appendFileSync(path, record({ type: "user", parentUuid: "other" }));
     expect(readTranscript(path).forkedFromId).toBe("parent");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("snapshots defer a large rewrite, share the refreshed facts and never need them to close", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-snapshot-"));
+  const path = join(root, "session.jsonl");
+  const source = require.resolve("./transcript");
+  const env = { ...Bun.env, XDG_CACHE_HOME: root };
+  const read = (mode: string) => {
+    const child = Bun.spawnSync(
+      [
+        "bun",
+        "-e",
+        `const { transcriptReader } = require(${JSON.stringify(source)});
+       console.log(JSON.stringify(transcriptReader("${mode}")(${JSON.stringify(path)})))`,
+      ],
+      { env },
+    );
+    expect(child.exitCode).toBe(0);
+    return JSON.parse(child.stdout.toString());
+  };
+  const write = (title: string) =>
+    writeFileSync(path, record({ type: "custom-title", customTitle: title }) + "{}\n".repeat(360000));
+  try {
+    write("first");
+    expect(read("full").title).toBe("first");
+    const lock = new Database(join(root, "kiln", "transcripts.sqlite.lock"));
+    try {
+      lock.exec("BEGIN IMMEDIATE");
+      write("other");
+      expect(read("skip")).toEqual({});
+      expect(read("snapshot")).toEqual({});
+      const competing = Bun.spawnSync(["bun", join(import.meta.dir, "index.ts"), "_transcripts"], { env });
+      expect(competing.exitCode).toBe(1);
+      appendFileSync(path, record({ type: "assistant", message: { stop_reason: "end_turn" } }));
+    } finally {
+      lock.close();
+    }
+    const refreshed = async () => {
+      for (let i = 0; i < 60; i++) {
+        const result = read("snapshot");
+        if (result.turnEnded !== undefined) return result;
+        await Bun.sleep(30);
+      }
+      throw new Error("the background reader did not refresh the shared cache");
+    };
+    expect(await refreshed()).toEqual({ title: "other", turnEnded: true });
+    appendFileSync(path, record({ type: "user", message: { role: "user", content: "next" } }));
+    expect(read("snapshot")).toEqual({ title: "other", turnEnded: false });
+    appendFileSync(path, "{}\n".repeat(360000));
+    expect(read("snapshot")).toEqual({ title: "other" });
+    expect(await refreshed()).toEqual({ title: "other", turnEnded: false });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

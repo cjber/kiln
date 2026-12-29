@@ -47,7 +47,7 @@ type Row = Pick<
 
 /** The device owns process discovery, status and parent links. Export only what a client needs to show and address. */
 export async function localSessionRows(): Promise<Row[]> {
-  const rows = (await listSessions({}, true, true)).filter(openable);
+  const rows = (await listSessions({ transcripts: "snapshot" }, true, true)).filter(openable);
   const parents = sessionParents(rows);
   return rows.map((row) => {
     const parent = parents.get(row);

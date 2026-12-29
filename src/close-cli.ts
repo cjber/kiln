@@ -14,9 +14,9 @@ export async function runCloseCli(names: string[]): Promise<number> {
         names.some((name) => isRemoteName(name) && name.startsWith(`${remote.name}/`)),
       )
     : [];
-  const closable = (await listSessions({ kitty: false, remotes }, true)).filter(
-    (session) => !("reason" in sessionAction(session)),
-  );
+  const closable = (
+    await listSessions({ kitty: false, remotes, transcripts: names.length ? "skip" : "snapshot" }, true)
+  ).filter((session) => !("reason" in sessionAction(session)));
   if (!names.length) {
     for (const session of closable) console.log(`${sessionIdentity(session)}  ${sessionTitle(session)}`);
     if (!closable.length) console.log("no sessions kiln can close");

@@ -41,7 +41,7 @@ import {
 } from "./sessions";
 import { loadSettings } from "./settings";
 import { panes, screen, sessionsHidden } from "./tmux";
-import { readTranscript } from "./transcript";
+import { readTranscript, type TranscriptDetails, type TranscriptMode, transcriptReader } from "./transcript";
 
 /**
  * A listed session's status. `claude agents` reports `shell` (a turn that ended with background shells running) as
@@ -222,7 +222,10 @@ function claudeTranscriptActivity(item: ClaudeAgent): number | undefined {
 }
 
 /** A finished job has no process; `claude attach` reopens it by its short job id. */
-export function finishedClaudeJobs(listed: readonly ClaudeAgent[]): Session[] {
+export function finishedClaudeJobs(
+  listed: readonly ClaudeAgent[],
+  readClaudeTranscript: (path: string) => TranscriptDetails = readTranscript,
+): Session[] {
   return listed.flatMap((item) => {
     const lifecycle = claudeLifecycle(item.state);
     if (
@@ -236,7 +239,7 @@ export function finishedClaudeJobs(listed: readonly ClaudeAgent[]): Session[] {
     )
       return [];
     const transcript = claudeTranscript(item.cwd, item.sessionId);
-    const { title, forkedFromId, workdir } = transcript ? readTranscript(transcript) : {};
+    const { title, forkedFromId, workdir } = transcript ? readClaudeTranscript(transcript) : {};
     return [
       {
         agent: "claude" as const,
@@ -283,6 +286,7 @@ export function claudeListing(
 
 async function claudeSessions(
   owned: Promise<{ name: string; pid: number }[]>,
+  readClaudeTranscript: (path: string) => TranscriptDetails,
 ): Promise<{ processes: AgentProcess[]; finished: Session[]; kept: boolean }> {
   if (!Bun.which("claude")) return { processes: [], finished: [], kept: false };
   const process = Bun.spawn(["claude", "agents", "--json", "--all"], { stdout: "pipe", stderr: "ignore" });
@@ -312,7 +316,7 @@ async function claudeSessions(
     )
     .flatMap((item) => {
       const transcript = claudeTranscript(item.cwd, item.sessionId);
-      const { title, forkedFromId, workdir, turnEnded, limited } = transcript ? readTranscript(transcript) : {};
+      const { title, forkedFromId, workdir, turnEnded, limited } = transcript ? readClaudeTranscript(transcript) : {};
       const status = claudeStatus(
         item.status,
         claudeRecord(item.pid),
@@ -368,7 +372,7 @@ async function claudeSessions(
   return {
     processes,
     kept,
-    finished: finishedClaudeJobs(listed).filter((job) => !job.id || !live.has(job.id)),
+    finished: finishedClaudeJobs(listed, readClaudeTranscript).filter((job) => !job.id || !live.has(job.id)),
   };
 }
 
@@ -863,7 +867,15 @@ function stamped<Process extends { pid: number }>(process: Process): Process & {
  */
 export async function listNativeSessions({
   kitty = true,
-} = {}): Promise<{ sessions: Session[]; problem: string; missing?: Missing }> {
+  transcripts = "full",
+}: {
+  kitty?: boolean;
+  transcripts?: TranscriptMode;
+} = {}): Promise<{
+  sessions: Session[];
+  problem: string;
+  missing?: Missing;
+}> {
   const readCodex = async () => {
     const processes = (await codexProcesses()).map(stamped).map((process) => {
       const files = openFiles(process.pid);
@@ -884,7 +896,10 @@ export async function listNativeSessions({
   if (hidden) throw new SessionDiscoveryUnavailable(hidden);
   const ownedPanes = panes();
   const [claude, owned, windows, codex, codexExec, pi, opencode, muse, agy] = await Promise.all([
-    claudeSessions(ownedPanes.then((found) => found ?? [])),
+    claudeSessions(
+      ownedPanes.then((found) => found ?? []),
+      transcriptReader(transcripts),
+    ),
     ownedPanes,
     kitty ? kittyWindows() : [],
     readCodex(),

@@ -3,6 +3,7 @@ import { chmodSync, closeSync, mkdirSync, openSync, readSync, statSync } from "n
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeLimitScope, claudeRateLimit, type LimitScope } from "./limit-scope";
+import { kiln } from "./tmux";
 import { checkout, toolPath } from "./workdir";
 
 /** What the records read so far say; the later records only ever replace a field. */
@@ -57,6 +58,7 @@ function store(): Database {
     db.exec(
       "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS transcripts (path TEXT PRIMARY KEY, inode INTEGER NOT NULL, offset INTEGER NOT NULL, modified REAL NOT NULL, facts TEXT NOT NULL, used REAL NOT NULL);",
     );
+    db.exec("CREATE TABLE IF NOT EXISTS pending (path TEXT PRIMARY KEY)");
     db.query("DELETE FROM transcripts WHERE used < ?").run(Date.now() - forgetAfterMs);
     stores.set(path, db);
   }
@@ -151,21 +153,81 @@ export type TranscriptDetails = {
   limited?: Limited;
 };
 
+export type TranscriptMode = "full" | "snapshot" | "skip";
+
+/** A separate SQLite file provides a process lock that is released on exit, even after a crash.
+ * No reader holds the shared cache write lock while scanning a transcript. */
+export function refreshTranscripts() {
+  const db = store();
+  // Take the request before reading so a snapshot can queue a change during the scan.
+  const next = db.query<{ path: string }, []>(
+    "DELETE FROM pending WHERE rowid = (SELECT min(rowid) FROM pending) RETURNING path",
+  );
+  do {
+    const lock = new Database(`${storePath()}.lock`);
+    try {
+      lock.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE");
+      for (let row = next.get(); row; row = next.get()) {
+        cache.delete(row.path);
+        shared(readTranscript, row.path);
+      }
+    } finally {
+      lock.close();
+    }
+    // A competing reader may have lost the lock just after we saw an empty queue.
+  } while (db.query("SELECT 1 FROM pending LIMIT 1").get());
+}
+
+/** Batch the paths from a listing before starting a reader. Overlapping listings share the queue. */
+export function transcriptReader(mode: TranscriptMode): (path: string) => TranscriptDetails {
+  if (mode === "skip") return () => ({});
+  if (mode === "full") return readTranscript;
+  let scheduled = false;
+  function defer(path: string) {
+    store().query("INSERT OR IGNORE INTO pending (path) VALUES (?)").run(path);
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      shared(() =>
+        Bun.spawn([kiln, "_transcripts"], {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          detached: true,
+        }).unref(),
+      );
+    });
+  }
+  return (path) => readTranscript(path, defer);
+}
+
 /**
  * Read only title and tool-call records, retaining the last complete line while a transcript is being appended.
  * A title the user set wins over the one Claude generates. `workdir` is the checkout the latest edit or `cd` was in.
  */
-export function readTranscript(path: string): TranscriptDetails {
+export function readTranscript(path: string, defer?: (path: string) => void): TranscriptDetails {
   try {
     const info = statSync(path);
+    if (!info.isFile()) return {};
     const key = path;
-    let saved = cache.get(key) ?? shared(restore, key);
+    let saved = (defer ? undefined : cache.get(key)) ?? shared(restore, key);
     if (
       !saved ||
       saved.inode !== info.ino ||
       info.size < saved.offset ||
       (info.size === saved.offset && info.mtimeMs !== saved.modified)
     ) {
+      if (defer && saved) {
+        // An append before the worker starts must not make a rewritten prefix look valid again.
+        const old = saved;
+        shared(() =>
+          store()
+            .query("DELETE FROM transcripts WHERE path = ? AND inode = ? AND offset = ? AND modified = ?")
+            .run(rowKey(key), old.inode, old.offset, old.modified),
+        );
+        cache.delete(key);
+      }
       saved = {
         inode: info.ino,
         offset: 0,
@@ -175,6 +237,12 @@ export function readTranscript(path: string): TranscriptDetails {
         lineEnd: 0,
         stored: -1,
       };
+    }
+    // A snapshot can afford a short tail, not an unbounded scan over a slow disk.
+    if (defer && info.size - saved.offset > 1024 * 1024) {
+      shared(defer, path);
+      // Keep labels from an appended prefix, never a prior turn or usage limit.
+      return { title: saved.title ?? saved.generated, forkedFromId: saved.forkedFromId, workdir: saved.workdir };
     }
     cache.set(key, saved);
     if (saved.modified === info.mtimeMs && saved.offset === info.size) return details(saved);
@@ -257,7 +325,15 @@ export function readTranscript(path: string): TranscriptDetails {
     } finally {
       closeSync(fd);
     }
-    if (saved.lineEnd !== saved.stored) shared(persist, key, saved, info.size);
+    if (saved.lineEnd !== saved.stored) {
+      const after = statSync(path);
+      // A larger file could also be a rewrite followed by an append during this scan.
+      if (after.ino !== info.ino || after.size !== info.size || after.mtimeMs !== info.mtimeMs) {
+        cache.delete(key);
+        return {};
+      }
+      shared(persist, key, saved, info.size);
+    }
     if (cache.size > 128) cache.delete(cache.keys().next().value ?? "");
     return details(saved);
   } catch (error) {
