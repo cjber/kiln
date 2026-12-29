@@ -151,7 +151,10 @@ export async function runJobsCli(command: string, args: string[]) {
   let id: number | undefined;
   let previous: string | undefined;
   try {
+    const remainingWait = () => timeout - (performance.now() - start);
     const attempt = db.transaction(() => {
+      // BEGIN IMMEDIATE can finish waiting after the queue deadline.
+      if (!values.plan && timeout > 0 && remainingWait() <= 0) return null;
       const list = active(db, !values.plan);
       const reason = list.some((j) => j.started === null && (id === undefined || j.id < id))
         ? "queue"
@@ -182,7 +185,6 @@ export async function runJobsCli(command: string, args: string[]) {
       else if (reason !== previous) db.run("UPDATE jobs SET reason=? WHERE id=?", [reason, id]);
       return reason;
     });
-    const remainingWait = () => timeout - (performance.now() - start);
     do {
       let reason: ReturnType<typeof attempt>;
       const queuedId = id;
@@ -197,6 +199,7 @@ export async function runJobsCli(command: string, args: string[]) {
         await Bun.sleep(Math.min(left, 500));
         continue;
       }
+      if (reason === null) break;
       if (values.plan) {
         console.log(
           values.json ? JSON.stringify({ request, reason, ready: !reason }) : reason ? `wait: ${reason}` : "ready",

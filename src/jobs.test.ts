@@ -109,3 +109,46 @@ test("queued clients survive a writer outlasting SQLite's busy timeout", async (
     rmSync(root, { recursive: true, force: true });
   }
 }, 30000);
+
+test("a queued command cannot start when the write lock clears after its deadline", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kiln-jobs-"));
+  const env = { ...process.env, XDG_STATE_HOME: root };
+  const cli = [
+    process.execPath,
+    join(import.meta.dir, "index.ts"),
+    "run",
+    "--memory",
+    "1",
+    "--disk",
+    "1",
+    "--cores",
+    "1",
+  ];
+  try {
+    expect(Bun.spawnSync([...cli, "--plan", "--", "true"], { env }).exitCode).toBe(0);
+    const db = new Database(join(root, "kiln", "jobs.sqlite"));
+    try {
+      db.run("INSERT INTO jobs(pid,exclusive,queued,started) VALUES(?,1,1,1)", [process.pid]);
+      const child = Bun.spawn([...cli, "--max-wait", "1", "--", "echo", "late"], {
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      try {
+        expect(new TextDecoder().decode((await child.stderr.getReader().read()).value)).toContain("waiting for");
+        db.exec("BEGIN IMMEDIATE; UPDATE jobs SET ended=2 WHERE id=1");
+        await Bun.sleep(1800);
+        db.exec("COMMIT");
+        expect(await child.exited).toBe(75);
+        expect(await new Response(child.stdout).text()).toBe("");
+      } finally {
+        if (child.exitCode === null) child.kill();
+        await child.exited;
+      }
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 15000);
