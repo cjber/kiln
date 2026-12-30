@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  archiveOpencodeSession,
   describeForm,
   formAnswer,
   headlessIdleMs,
@@ -371,4 +372,38 @@ test("one reply fills a form with a single text field, or names one of a closed 
   expect(formAnswer(short, "no.")).toEqual({ q0: "a" });
   const two = { ...question, fields: [...question.fields, { key: "q1", type: "boolean" }] };
   expect(formAnswer(two, "yes")).toBeUndefined();
+});
+
+test("closing a session writes to the running service without starting a CLI process", async () => {
+  const requests: string[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      requests.push(`${request.method} ${pathname} ${await request.text()}`.trim());
+      if (pathname.includes("ses_missing"))
+        return Response.json({ _tag: "SessionNotFoundError", message: "Session not found" }, { status: 404 });
+      if (pathname.includes("ses_refused")) return new Response("refused", { status: 400 });
+      return new Response(null, { status: 204 });
+    },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "kiln-opencode-"));
+  const state = Bun.env.XDG_STATE_HOME;
+  serviceFile(dir, { url: `http://127.0.0.1:${server.port}`, password: "pw" });
+  Bun.env.XDG_STATE_HOME = dir;
+  const spawn = spyOn(Bun, "spawn");
+  try {
+    await archiveOpencodeSession("ses_a");
+    expect(requests).toEqual(["POST /api/session/ses_a/interrupt", 'PATCH /api/session/ses_a {"archived":true}']);
+    await archiveOpencodeSession("ses_missing");
+    await expect(archiveOpencodeSession("ses_refused")).rejects.toThrow("refused");
+    expect(spawn).not.toHaveBeenCalled();
+  } finally {
+    spawn.mockRestore();
+    if (state === undefined) delete Bun.env.XDG_STATE_HOME;
+    else Bun.env.XDG_STATE_HOME = state;
+    server.stop(true);
+    rmSync(dir, { recursive: true });
+  }
 });

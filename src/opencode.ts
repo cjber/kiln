@@ -92,6 +92,9 @@ type Info = {
 type Active = { type?: string };
 
 const timeoutMs = 2_000;
+/** A write is something a person asked for, so a busy machine gets longer than a status read before it fails. */
+const writeTimeoutMs = 10_000;
+const cliTimeoutMs = 30_000;
 const listLimit = 100;
 
 /** The commands that do something other than open a terminal session; `mini` is a smaller TUI. */
@@ -275,10 +278,10 @@ async function get<T>(operation: keyof typeof routes, params: Record<string, str
   return JSON.parse(source) as T;
 }
 
-/** Writes go through the CLI, which starts the service when it is not running, so closing never loses one. */
+/** The fallback for a write while the service is not running: the CLI starts it, which takes seconds on a busy machine. */
 async function cli(...args: string[]): Promise<void> {
   const child = Bun.spawn(["opencode", "api", ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const timeout = setTimeout(() => child.kill(), timeoutMs);
+  const timeout = setTimeout(() => child.kill(), cliTimeoutMs);
   const [source, problem, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
@@ -425,30 +428,48 @@ export async function opencodeWorkdir(session: OpencodeSession, now = Date.now()
 
 /** Stop the session's turn in progress, if any; the conversation stays open. */
 export async function interruptOpencodeSession(id: string): Promise<void> {
-  await cli("session.interrupt", "--param", `sessionID=${id}`);
+  const session = `/api/session/${encodeURIComponent(id)}`;
+  await writeOrStart(["POST", `${session}/interrupt`], ["session.interrupt", "--param", `sessionID=${id}`]);
 }
 
 /** Stop any turn, then hide the conversation; a session that never took a prompt was never stored. */
 export async function archiveOpencodeSession(id: string): Promise<void> {
   try {
-    await cli("session.interrupt", "--param", `sessionID=${id}`);
-    await cli("session.update", "--param", `sessionID=${id}`, "--data", '{"archived":true}');
+    await interruptOpencodeSession(id);
+    await writeOrStart(
+      ["PATCH", `/api/session/${encodeURIComponent(id)}`, { archived: true }],
+      ["session.update", "--param", `sessionID=${id}`, "--data", '{"archived":true}'],
+    );
   } catch (error) {
     if (!(error instanceof Error && error.message.includes("SessionNotFoundError"))) throw error;
   }
 }
 
-async function write(method: "POST" | "DELETE", path: string, body?: unknown): Promise<void> {
+/** One write to the running service. Only a service that is not there falls back to the CLI, which starts it. */
+async function writeOrStart(request: Parameters<typeof write>, command: string[]): Promise<void> {
+  try {
+    await write(...request);
+  } catch (error) {
+    // A refusal or a timeout came from a running service, so starting one would not help.
+    if (error instanceof ServiceError || (error instanceof Error && error.name === "TimeoutError")) throw error;
+    await cli(...command);
+  }
+}
+
+async function write(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<void> {
   const { url, authorization } = opencodeService();
   const response = await fetch(`${url}${path}`, {
     method,
     headers: { Authorization: authorization, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: "error",
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(writeTimeoutMs),
   });
   if (!response.ok)
-    throw new Error((await response.text()).split("\n")[0] || `the OpenCode service answered ${response.status}`);
+    throw new ServiceError(
+      (await response.text()).split("\n")[0] || `the OpenCode service answered ${response.status}`,
+      response.status,
+    );
 }
 
 /**

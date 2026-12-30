@@ -153,6 +153,11 @@ beforeEach(() => {
               return;
             }
             if (stallArchive) return;
+            if (archived.has(request.params.threadId)) {
+              const message = `no rollout found for thread id ${request.params.threadId}`;
+              ws.send(JSON.stringify({ id: request.id, error: { message } }));
+              return;
+            }
             archived.add(request.params.threadId);
             if (dropArchiveReply) return;
             break;
@@ -234,6 +239,17 @@ describe("Codex archive", () => {
       rejectArchive = false;
       expect(await closeSession({ ...ownedSession, place: { kind: "thread", id: "active", attach: [] } })).toBe(true);
       expect(await codexThreads()).toEqual([]);
+    } finally {
+      spawn.mockRestore();
+    }
+  });
+
+  test("a terminal left open on an already archived thread still closes", async () => {
+    const spawn = spyOn(Bun, "spawnSync").mockImplementation((() => ({
+      exitCode: 0,
+    })) as unknown as typeof Bun.spawnSync);
+    try {
+      expect(await closeSession({ ...ownedSession, id: "already-archived" })).toBe(true);
     } finally {
       spawn.mockRestore();
     }
