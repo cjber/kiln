@@ -71,6 +71,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           no-cache: true
+      - uses: ./.github/actions/setup-tmux # zizmor: ignore[self-repository] actionlint 1.7.12 does not support $/ calls
       - run: bun install --frozen-lockfile --os linux --cpu "*"
       - run: bunx tsc --noEmit -p .
       - run: bun test
