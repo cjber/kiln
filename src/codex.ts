@@ -230,7 +230,7 @@ export async function codexThreads(localIds: readonly string[] = []): Promise<Co
   });
 }
 
-/** Only a fresh match can confirm the timed-out write. Bound the scan like discovery. */
+/** Only a fresh match can confirm a timed-out or refused write. Bound the scan like discovery. */
 async function archiveConfirmed(socket: string, threadId: string): Promise<boolean> {
   return rpc(socket, async (call) => {
     let cursor: string | null = null;
@@ -258,8 +258,10 @@ export async function archiveCodexThread(threadId: string, ifRunning = false): P
     });
   } catch (error) {
     if (ifRunning && error instanceof CodexConnectionError) return;
-    if (!requested || !(error instanceof CodexTimeout)) throw error;
+    if (!requested || !(error instanceof CodexTimeout || error instanceof CodexRequestError)) throw error;
+    // Codex refuses to archive a thread that is already archived, which is the state a close asks for.
     if (!(await archiveConfirmed(socket, threadId))) {
+      if (error instanceof CodexRequestError) throw error;
       throw new CodexArchiveUnconfirmed("Codex archive outcome unconfirmed after the request timed out");
     }
   }

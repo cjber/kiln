@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+- **Closing a session works on a busy machine and on archived Codex threads.** Kiln closes an OpenCode session through its running service instead of starting an `opencode` process that had two seconds to answer. A Codex terminal left open on a thread that is already archived now closes and leaves the list, where it used to report `no rollout found` and stay.
+
 ## [0.51.1] - 2026-12-30
 
 - **Keep your place in the queue.** When another process holds the reservation database busy, `kiln run` retries within the wait limit instead of dropping queued commands.
