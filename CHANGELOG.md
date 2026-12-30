@@ -9,6 +9,8 @@ verbatim.
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-30
+
 - **Keep your place in the queue.** When another process holds the reservation database busy, `kiln run` retries within the wait limit instead of dropping queued commands.
 
 ## [0.51.0] - 2026-12-29
